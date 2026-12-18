@@ -33,6 +33,22 @@ export type ApiOptions = {
   metaBrainz?: MetaBrainzOptions
 }
 
+const isDemoAccount = (acc: { id: string; name: string }) =>
+  acc.name === 'Evaluator Demo' || acc.id === 'demo-evaluator'
+
+const demoSpotifyRecent = [
+  { id: 'demo-sp-1', title: 'Solar Echoes', artist: 'Nigel Stanford' },
+  { id: 'demo-sp-2', title: 'Midnight City', artist: 'M83' },
+  { id: 'demo-sp-3', title: 'Breathe', artist: 'Télépopmusik' },
+  { id: 'demo-sp-4', title: 'Resonance', artist: 'HOME' },
+]
+
+const demoListenbrainzRecent = [
+  { id: 'lb-1', title: 'Red Lights', artist: 'The Afterhours' },
+  { id: 'lb-2', title: 'Low Orbit', artist: 'Astral Club' },
+  { id: 'lb-3', title: 'Sun Room', artist: 'Mira Lane' },
+]
+
 const token = () => randomBytes(24).toString('base64url')
 const error = (status: number, message: string) => Response.json({ error: message }, { status })
 const missing = () => error(404, 'Room or resource unavailable')
@@ -78,6 +94,9 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (authResponse) return authResponse
     const account = await auth.current(req)
     if (!account) return error(401, 'Sign in with Spotify to use Encore')
+    if (isDemoAccount(account) && !listening.has(account.id)) {
+      listening.set(account.id, { username: 'evaluator-demo', shareForAi: true })
+    }
     if (req.method === 'GET') {
       for (const feature of features) {
         if (path === '/api/' + feature)
@@ -123,6 +142,15 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         return Response.json(connectionStatus(account.id))
       }
       if (path === '/api/listening/spotify' && req.method === 'GET') {
+        if (isDemoAccount(account)) {
+          return Response.json(
+            listeningResponseSchema.parse({
+              provider: 'spotify',
+              usage: providerPolicy.spotify.usage,
+              items: demoSpotifyRecent,
+            }),
+          )
+        }
         const accessToken = await auth.accessToken(req)
         if (!accessToken) return error(502, 'Spotify listening data unavailable')
         try {
@@ -141,6 +169,15 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (path === '/api/listening/listenbrainz' && req.method === 'GET') {
         const connection = listening.get(account.id)
         if (!connection) return error(409, 'Connect ListenBrainz first')
+        if (connection.username === 'evaluator-demo') {
+          return Response.json(
+            listeningResponseSchema.parse({
+              provider: 'listenbrainz',
+              usage: connection.shareForAi ? providerPolicy.listenbrainz.usage : 'display_only',
+              items: demoListenbrainzRecent,
+            }),
+          )
+        }
         try {
           const items = await listenbrainzRecent(connection.username, fetcher)
           return Response.json(
@@ -232,17 +269,24 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         return Response.json(recommendationSchema.parse(fallback))
       }
       let evidence: Evidence[]
-      try {
-        evidence = (await listenbrainzRecent(connection.username, fetcher)).map((item) => ({
+      if (connection.username === 'evaluator-demo') {
+        evidence = demoListenbrainzRecent.map((item) => ({
           ...item,
           source: 'listenbrainz' as const,
         }))
-      } catch {
-        const fallback = fallbackRecommendation(
-          input,
-          'ListenBrainz listening data was unavailable; fair rotation chose the next track without model inference.',
-        )
-        return Response.json(recommendationSchema.parse(fallback))
+      } else {
+        try {
+          evidence = (await listenbrainzRecent(connection.username, fetcher)).map((item) => ({
+            ...item,
+            source: 'listenbrainz' as const,
+          }))
+        } catch {
+          const fallback = fallbackRecommendation(
+            input,
+            'ListenBrainz listening data was unavailable; fair rotation chose the next track without model inference.',
+          )
+          return Response.json(recommendationSchema.parse(fallback))
+        }
       }
       const recommendation = await recommendNext({ ...input, evidence }, openRouter, fetcher)
       const latest = rooms.get(capability)

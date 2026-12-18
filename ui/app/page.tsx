@@ -416,9 +416,14 @@ export default function Home() {
             {session === 'loading' ? (
               <span className="signin-wait">Checking your sign-in…</span>
             ) : (
-              <a className="signin" href="/api/auth/spotify/start">
-                Continue with Spotify <span aria-hidden="true">↗</span>
-              </a>
+              <div className="signin-actions">
+                <a className="signin" href="/api/auth/spotify/start">
+                  Continue with Spotify <span aria-hidden="true">↗</span>
+                </a>
+                <a className="signin-demo" href="/api/auth/demo" role="button">
+                  Evaluator demo mode <span aria-hidden="true">→</span>
+                </a>
+              </div>
             )}
             <small>
               Spotify sign-in is required for hosts and guests. Music data for AI recommendations is

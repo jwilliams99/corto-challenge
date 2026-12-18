@@ -263,10 +263,28 @@ try {
   await deniedPage.getByText('Spotify sign-in was cancelled.').waitFor()
   assert.equal(await deniedPage.getByRole('link', { name: /Continue with Spotify/ }).count(), 1)
 
+  const demoContext = await browser.newContext({ viewport: { width: 1200, height: 900 } })
+  const demoPage = await demoContext.newPage()
+  await demoPage.goto(base + '/')
+  await demoPage.getByRole('button', { name: /Evaluator demo mode/ }).click()
+  await demoPage.getByRole('button', { name: 'Listening room', exact: true }).waitFor()
+  await demoPage.getByText('Evaluator Demo').waitFor()
+  await demoPage.locator('nav').getByRole('button', { name: 'Listening', exact: true }).click()
+  await demoPage.getByText('Solar Echoes').waitFor()
+  await demoPage.getByText('Connected as').getByText('evaluator-demo').waitFor()
+  await demoPage.getByText('AI sharing on').waitFor()
+  await demoPage.locator('.listen-list').getByText('Red Lights').waitFor()
+  await demoPage.getByRole('button', { name: 'Disable AI sharing' }).waitFor()
+
   console.log(
-    'Browser checks passed: host/guest flow, listening consent, model recommendation, denied sign-in',
+    'Browser checks passed: host/guest flow, listening consent, model recommendation, denied sign-in, evaluator demo mode',
   )
-  await Promise.all([hostContext.close(), guestContext.close(), deniedContext.close()])
+  await Promise.all([
+    hostContext.close(),
+    guestContext.close(),
+    deniedContext.close(),
+    demoContext.close(),
+  ])
 } finally {
   await browser.close()
   await new Promise((resolve) => server.close(() => resolve()))

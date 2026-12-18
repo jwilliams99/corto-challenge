@@ -94,9 +94,9 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5**.
 - **Acceptance criteria:** Sign-in, session reading, token refresh, and logout all operate against PostgreSQL; sessions survive server restart.
 - **Required validation:** Unit and integration tests in `api/src/auth.test.ts` and `api/src/repositories/repositories.test.ts`.
 
-### 📝 🎭 MU4 · Evaluator demo mode
+### ✅ 🎭 MU4 · Evaluator demo mode
 
-- **Status:** 📝 Pending Approval
+- **Status:** ✅ Complete — /api/auth/demo endpoint and welcome screen demo entry implemented with preloaded curated Spotify and ListenBrainz listening history and AI sharing
 - **Scope:** Add `/api/auth/demo` endpoint creating an authenticated reviewer session preloaded with curated listening history.
 - **Acceptance criteria:** Evaluators can click demo mode on welcome screen and enter app without Spotify credentials.
 - **Required validation:** Browser test in `tests/e2e/party.mjs` and integration test in `api/src/api.test.ts`.
@@ -114,7 +114,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5**.
 | ------------------------------------------------------ | ---------- | ------------------- |
 | Knex migrations on clean and existing DB with rollback | MU1, MU2   | 📝 Pending Approval |
 | Persistent sessions across restart                     | MU3        | 📝 Pending Approval |
-| Evaluator demo mode without external credentials       | MU4        | 📝 Pending Approval |
+| Evaluator demo mode without external credentials       | MU4        | ✅ Complete         |
 | Full test suite green (`check` + `e2e`)                | MU5        | 📝 Pending Approval |
 
 ## ⚠️ Risks and unresolved decisions

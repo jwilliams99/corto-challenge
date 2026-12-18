@@ -229,7 +229,9 @@ test('evaluator demo mode provides curated listening history and connected AI sh
   assert.equal(connStatus.provider, 'listenbrainz')
   assert.equal(connStatus.shareForAi, true)
 
-  const spotifyRes = await stack.api(makeRequest('/api/listening/spotify', { cookie: sessionCookie }))
+  const spotifyRes = await stack.api(
+    makeRequest('/api/listening/spotify', { cookie: sessionCookie }),
+  )
   assert.equal(spotifyRes.status, 200)
   const spotifyData = await spotifyRes.json()
   assert.equal(spotifyData.provider, 'spotify')

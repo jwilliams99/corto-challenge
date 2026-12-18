@@ -377,6 +377,36 @@ small {
   font-size: 23px;
   line-height: 12px;
 }
+.signin-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+.signin-demo {
+  display: inline-flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  background: #322b34;
+  color: #ffb599;
+  border: 1px solid #5a4b5d;
+  border-radius: 50px;
+  padding: 12px 20px;
+  min-width: 250px;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+  text-decoration: none;
+}
+.signin-demo:hover {
+  background: #423845;
+  color: #ffc4af;
+}
+.signin-demo span {
+  font-size: 18px;
+  line-height: 12px;
+}
 .signin-wait {
   padding: 17px 0;
   color: #e0d9da;
