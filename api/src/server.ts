@@ -1,10 +1,19 @@
 import { createApi } from './api.ts'
 import { createAuth } from './auth.ts'
+import { getDb } from './db/connection.ts'
 import { createEncoreServer } from './http.ts'
+import { KnexAccountRepository } from './repositories/account-repository.ts'
+import { KnexSessionRepository } from './repositories/session-repository.ts'
+
+const db = getDb()
+const accountRepo = new KnexAccountRepository(db)
+const sessionRepo = new KnexSessionRepository(db)
 
 const auth = createAuth({
   clientId: process.env.SPOTIFY_CLIENT_ID ?? '',
   redirectUri: process.env.SPOTIFY_REDIRECT_URI ?? '',
+  accountRepo,
+  sessionRepo,
 })
 const api = createApi(auth, {
   openRouter: {

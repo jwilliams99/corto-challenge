@@ -301,7 +301,9 @@ test('KnexSessionRepository invalidates sessions and returns null when key rotat
     const sessionB = await sessionRepoB.find(key, Date.now())
     assert.equal(sessionB, null)
 
-    const rawRow = await db('sessions').where({ key: hashSessionKey(key) }).first()
+    const rawRow = await db('sessions')
+      .where({ key: hashSessionKey(key) })
+      .first()
     assert.equal(rawRow, undefined)
   } finally {
     const account = await db('accounts').where({ spotify_id: 'sp-rotated-user' }).first()
