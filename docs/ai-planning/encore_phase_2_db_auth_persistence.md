@@ -1,7 +1,7 @@
 # 🎵 Encore phase 2 database and auth persistence plan
 
 Created: 2026-12-18 15:50 Australia/Sydney
-Completed: Not completed
+Completed: 2026-12-19 Australia/Sydney
 Approved by: Jason Williams
 Approved date: 2026-12-18 15:42 Australia/Sydney
 Mirrors: None
@@ -11,12 +11,12 @@ acceptance criteria and required validation. It inherits the outcome, decisions 
 constraints of the parent plan. Where this document and the parent plan differ, the parent plan
 is authoritative until the deviation process reconciles them.
 
-## 🟡 Phase status
+## 🟢 Phase status
 
-🟡 In Progress
+🟢 Complete
 
 Phase 2 was approved by Jason Williams on 18 December 2026 15:42 Australia/Sydney.
-Implementation is proceeding on merge unit task branches starting with `p2-MU1-knex-orm-setup`.
+All merge units (MU1–MU5) have been implemented, verified, and merged. Deferred follow-up items are tracked in GitHub issues #7–#18.
 
 ## 🎯 Outcome
 
@@ -94,35 +94,46 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5**.
 - **Acceptance criteria:** Sign-in, session reading, token refresh, and logout all operate against PostgreSQL; sessions survive server restart.
 - **Required validation:** Unit and integration tests in `api/src/auth.test.ts` and `api/src/repositories/repositories.test.ts`.
 
-### 🔎 🎭 MU4 · Evaluator demo mode
+### ✅ 🎭 MU4 · Evaluator demo mode
 
-- **Status:** 🔎 Under Review
+- **Status:** ✅ Complete — PR #6 merged into main (commit `2e7c984`); delivers zero-credential evaluator demo mode, base AES-256-GCM token encryption, SHA-256 session key hashing, and atomic account upserts
 - **Scope:** Add `/api/auth/demo` endpoint creating an authenticated reviewer session preloaded with curated listening history.
 - **Acceptance criteria:** Evaluators can click demo mode on welcome screen and enter app without Spotify credentials.
 - **Required validation:** Browser test in `tests/e2e/party.mjs` and integration test in `api/src/api.test.ts`.
-- **Evidence:** PR #6, commits `08eea0e`, `5be1cfb`, `5720b5b`; unit, integration, and Playwright e2e tests passing cleanly.
+- **Evidence:** PR #6, merge commit `2e7c984`; 55 unit and integration tests passing, Playwright e2e green.
 
-### 📝 📋 MU5 · Verification and Phase 2 evidence record
+### ✅ 📋 MU5 · Verification and Phase 2 evidence record
 
-- **Status:** 📝 Pending Approval
+- **Status:** ✅ Complete — full verification suite green (`npm run check` and `npm run test:e2e` passing); session restart persistence, migration reversibility, session key hashing, and token at-rest encryption verified; Phase 2 closed out
 - **Scope:** Run full verification suite (`npm run check` and `npm run test:e2e`), verify restart persistence, record evidence in plan, and transition Phase 2 to `🟢 Complete`.
 - **Acceptance criteria:** All tests pass, build succeeds, documentation is updated, and plan is ready for merge.
 - **Required validation:** `npm run check`, `npm run test:e2e`.
+- **Evidence:** PR #19 (MU5 verification PR); clean install, `npm run check` (55 tests passing, Prettier clean, TypeScript clean, Next.js static build), `npm run test:e2e` (multi-context Playwright browser journey passing).
 
 ## 📊 Verification matrix
 
-| Evidence required                                        | Merge unit | Current state       |
-| -------------------------------------------------------- | ---------- | ------------------- |
-| Knex migrations on clean and existing DB with rollback   | MU1, MU2   | ✅ Complete         |
-| Persistent sessions across restart                       | MU3        | ✅ Complete         |
-| Session key SHA-256 hashing and token at-rest encryption | MU3, MU4   | ✅ Complete         |
-| Evaluator demo mode without external credentials         | MU4        | 🔎 Under Review     |
-| Full test suite green (`check` + `e2e`)                  | MU5        | 📝 Pending Approval |
+| Evidence required                                        | Merge unit | Current state |
+| -------------------------------------------------------- | ---------- | ------------- |
+| Knex migrations on clean and existing DB with rollback   | MU1, MU2   | ✅ Complete   |
+| Persistent sessions across restart                       | MU3        | ✅ Complete   |
+| Session key SHA-256 hashing and token at-rest encryption | MU3, MU4   | ✅ Complete   |
+| Evaluator demo mode without external credentials         | MU4        | ✅ Complete   |
+| Full test suite green (`check` + `e2e`)                  | MU5        | ✅ Complete   |
 
 ## ⚠️ Risks and unresolved decisions
 
-- **PostgreSQL availability:** Local Compose container must be running for persistence tests. Tests will check container readiness or spin up an isolated test DB.
+- **PostgreSQL availability:** Local Compose container must be running for persistence tests. Tests check container readiness or spin up an isolated test DB.
+- **Encryption key provisioning (Issue #7):** `ENCORE_TOKEN_KEY` provisioning fail-fast and `.env.example`/`compose.yaml` documentation is tracked for follow-up hardening in issue #7.
 
 ## 📝 Deviations
 
-None recorded.
+### Owner acceptance of MU4 and token-at-rest scope with deferred follow-up issues (#7–#18)
+
+- Date: 2026-12-19 10:22 Australia/Sydney
+- Recorded by: Oz agent (Warp)
+- Deviation: PR #6 implemented MU4 while its status was `📝 Pending Approval` with no prior approval record, folded token-at-rest security work into the MU4 PR, and was merged to `main` (commit `2e7c984`) on owner direction with review findings open. Outstanding follow-up items were documented and tracked as GitHub issues #7–#18 (critical issue #7 for encryption-key provisioning fail-fast and env wiring).
+- Reason: Jason Williams directed the merge of PR #6 in conversation on 19 December 2026 after outstanding findings were reported; this constitutes explicit owner acceptance under the `AGENTS.md` pull-request review rule.
+- Impact: Phase 2 completes with PR #6 and MU5 verification. Critical follow-up item #7 and deferred items #8–#18 are tracked for subsequent development.
+- Requires re-approval: yes
+- Re-approved by: Jason Williams (merge direction in conversation)
+- Re-approved date: 2026-12-19 10:22 Australia/Sydney

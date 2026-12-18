@@ -10,6 +10,7 @@ This is the **MySubscriptions take-home project**. Phase 1 foundation work is im
 2. The listener can inspect recent Spotify plays (display-only) and separately connect a MetaBrainz identity with explicit consent so ListenBrainz recent listens can be used as DJ evidence.
 3. The host chooses a DJ preset, plays original browser synth loops and shares an expiring invitation.
 4. A registered guest makes a request. The host can ask the DJ for a next-track recommendation; the API validates the model's track and evidence IDs and falls back to deterministic fair rotation when consent, configuration, provider data or valid model output is unavailable.
+5. Reviewers and evaluators can also enter via **Evaluator demo mode** directly from the welcome screen to explore the app preloaded with curated listening data without third-party credentials.
 
 A sample/fallback result is clearly labelled separately from a connected model result. Concerts and Merch remain visible `coming_soon` screens and API responses.
 
@@ -79,7 +80,7 @@ npm start          # after build; serves ui/out and the API
 
 ## Limitations and known gaps
 
-- Accounts, sessions, rooms and listening connections are still in memory; a restart loses them. PostgreSQL is provisioned as a container only until Phase 2 persistence work.
+- Accounts and sessions are persistently stored in PostgreSQL via Knex repositories with SHA-256 session key hashing and AES-256-GCM token at-rest encryption, surviving server restarts. Party rooms and listening connection mappings remain in-memory pending Phase 3 persistence.
 - Live Spotify sign-in has been verified in the browser. The end-to-end connected run (MetaBrainz OAuth consent → ListenBrainz evidence → grounded model recommendation in the browser) is not yet verified; browser and API tests otherwise use mocks. Spotify app access limits and a real permitted ListenBrainz account must be confirmed for reviewer access.
 - User-created DJ personality prompts and speech are Phase 3 work; Phase 1 uses three deterministic presets.
 - Playback uses one host browser with original synth loops. Remote synchronised playback, commercial recordings, mobile background playback and WebSockets are not implemented.
