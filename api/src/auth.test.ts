@@ -1,0 +1,291 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createAuth } from './auth.ts'
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+const base = 'https://app.example'
+
+async function handle(auth: ReturnType<typeof createAuth>, request: Request): Promise<Response> {
+  const response = await auth.handle(request)
+  assert.ok(response)
+  return response
+}
+
+function cookies(response: Response, name: string) {
+  const value = response.headers
+    .getSetCookie()
+    .find((cookie) => cookie.startsWith(name + '='))
+    ?.split(';')[0]
+  return value
+}
+
+async function start(auth: ReturnType<typeof createAuth>) {
+  const response = await handle(auth, new Request(base + '/api/auth/spotify/start'))
+  assert.equal(response.status, 302)
+  const location = new URL(response.headers.get('location')!)
+  const state = location.searchParams.get('state')!
+  const stateCookie = cookies(response, 'encore_oauth_state')!
+  return { response, location, state, stateCookie }
+}
+
+function callbackRequest(state: string, stateCookie: string, extra = 'code=good') {
+  return new Request(
+    `${base}/api/auth/spotify/callback?state=${encodeURIComponent(state)}&${extra}`,
+    {
+      headers: { cookie: stateCookie },
+    },
+  )
+}
+
+test('start redirects to Spotify with PKCE, state and single-scope cookie', async () => {
+  const auth = createAuth({
+    clientId: 'client-1',
+    redirectUri: base + '/api/auth/spotify/callback',
+    clock: () => 0,
+  })
+  const { response, location, stateCookie } = await start(auth)
+  assert.equal(location.origin, 'https://accounts.spotify.com')
+  assert.equal(location.pathname, '/authorize')
+  assert.equal(location.searchParams.get('client_id'), 'client-1')
+  assert.equal(location.searchParams.get('response_type'), 'code')
+  assert.equal(location.searchParams.get('redirect_uri'), base + '/api/auth/spotify/callback')
+  assert.equal(location.searchParams.get('scope'), 'user-read-recently-played')
+  assert.equal(location.searchParams.get('code_challenge_method'), 'S256')
+  assert.match(location.searchParams.get('code_challenge') ?? '', /^[\w-]{43}$/)
+  assert.match(location.searchParams.get('state') ?? '', /^[\w-]{32}$/)
+  const cookie = response.headers
+    .getSetCookie()
+    .find((value) => value.startsWith('encore_oauth_state='))
+  assert.ok(cookie)
+  assert.match(cookie, /HttpOnly/)
+  assert.match(cookie, /SameSite=Lax/)
+  assert.match(cookie, /Path=\/api\/auth\/spotify/)
+  assert.match(cookie, /Max-Age=600/)
+  assert.match(cookie, /Secure/)
+  assert.equal(stateCookie.startsWith('encore_oauth_state='), true)
+  const session = await handle(auth, new Request(base + '/api/auth/session'))
+  assert.deepEqual(await session.json(), { authenticated: false, user: null })
+})
+
+test('start is unavailable when Spotify sign-in is not configured', async () => {
+  const auth = createAuth({ clientId: '', redirectUri: '', clock: () => 0 })
+  const response = await handle(auth, new Request(base + '/api/auth/spotify/start'))
+  assert.equal(response.status, 503)
+  assert.deepEqual(await response.json(), { error: 'Spotify sign-in is not configured' })
+})
+
+test('callback rejects missing, mismatched, expired and denied states', async () => {
+  let now = 0
+  let fetches = 0
+  const fetcher = (async () => {
+    fetches++
+    throw new Error('should not be called')
+  }) as typeof fetch
+  const auth = createAuth({
+    clientId: 'client-1',
+    redirectUri: base + '/api/auth/spotify/callback',
+    fetcher,
+    clock: () => now,
+  })
+  const { state, stateCookie } = await start(auth)
+
+  const missing = await handle(
+    auth,
+    new Request(`${base}/api/auth/spotify/callback?code=x`, { headers: { cookie: stateCookie } }),
+  )
+  assert.equal(missing.status, 302)
+  assert.equal(missing.headers.get('location'), '/?auth=invalid')
+
+  const mismatched = await handle(auth, callbackRequest(state, 'encore_oauth_state=wrong'))
+  assert.equal(mismatched.headers.get('location'), '/?auth=invalid')
+
+  const noCookie = await handle(auth, callbackRequest(state, ''))
+  assert.equal(noCookie.headers.get('location'), '/?auth=invalid')
+
+  const { state: secondState, stateCookie: secondCookie } = await start(auth)
+  const denied = await handle(
+    auth,
+    callbackRequest(secondState, secondCookie, 'error=access_denied'),
+  )
+  assert.equal(denied.headers.get('location'), '/?auth=denied')
+
+  const { state: thirdState, stateCookie: thirdCookie } = await start(auth)
+  now = 600001
+  const expired = await handle(auth, callbackRequest(thirdState, thirdCookie))
+  assert.equal(expired.headers.get('location'), '/?auth=invalid')
+  assert.equal(fetches, 0)
+  for (const response of [missing, mismatched, noCookie, denied, expired]) {
+    assert.equal(cookies(response, 'encore_session'), undefined)
+  }
+})
+
+test('successful callback creates account and session, then logout invalidates it', async () => {
+  let tokenBody = ''
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === 'https://accounts.spotify.com/api/token') {
+      tokenBody = String(init?.body)
+      return json({ access_token: 'access-1', refresh_token: 'refresh-1', expires_in: 3600 })
+    }
+    if (String(input) === 'https://api.spotify.com/v1/me') {
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer access-1')
+      return json({ id: 'spotify-user-1', display_name: 'Alex' })
+    }
+    throw new Error('unexpected URL ' + String(input))
+  }) as typeof fetch
+  const auth = createAuth({
+    clientId: 'client-1',
+    redirectUri: base + '/api/auth/spotify/callback',
+    fetcher,
+    clock: () => 1000,
+  })
+  const { state, stateCookie } = await start(auth)
+  const callback = await handle(auth, callbackRequest(state, stateCookie))
+  assert.equal(callback.status, 302)
+  assert.equal(callback.headers.get('location'), '/')
+  const params = new URLSearchParams(tokenBody)
+  assert.equal(params.get('grant_type'), 'authorization_code')
+  assert.equal(params.get('code'), 'good')
+  assert.equal(params.get('redirect_uri'), base + '/api/auth/spotify/callback')
+  assert.equal(params.get('client_id'), 'client-1')
+  assert.match(params.get('code_verifier') ?? '', /^[\w-]{43}$/)
+  const sessionCookie = cookies(callback, 'encore_session')
+  assert.ok(sessionCookie)
+  const setCookies = callback.headers.getSetCookie()
+  assert.ok(
+    setCookies.some(
+      (value) => value.startsWith('encore_oauth_state=;') && value.includes('Max-Age=0'),
+    ),
+  )
+  const rawSession = setCookies.find((value) => value.startsWith('encore_session='))!
+  assert.match(rawSession, /HttpOnly/)
+  assert.match(rawSession, /SameSite=Lax/)
+  assert.match(rawSession, /Path=\//)
+  assert.match(rawSession, /Secure/)
+
+  const session = await handle(
+    auth,
+    new Request(base + '/api/auth/session', { headers: { cookie: sessionCookie } }),
+  )
+  const info = await session.json()
+  assert.equal(info.authenticated, true)
+  assert.equal(info.user.name, 'Alex')
+  assert.equal(typeof info.user.id, 'string')
+  assert.equal(
+    auth.current(new Request(base + '/api/none', { headers: { cookie: sessionCookie } }))?.name,
+    'Alex',
+  )
+
+  const logout = await handle(
+    auth,
+    new Request(base + '/api/auth/logout', { method: 'POST', headers: { cookie: sessionCookie } }),
+  )
+  assert.equal(logout.status, 204)
+  assert.equal(
+    auth.current(new Request(base + '/api/none', { headers: { cookie: sessionCookie } })),
+    null,
+  )
+  const after = await handle(
+    auth,
+    new Request(base + '/api/auth/session', { headers: { cookie: sessionCookie } }),
+  )
+  assert.deepEqual(await after.json(), { authenticated: false, user: null })
+})
+
+test('callback maps token, profile and provider failures to auth states', async () => {
+  const scenarios: Array<{ name: string; fetcher: typeof fetch; location: string }> = [
+    {
+      name: 'missing refresh token',
+      fetcher: (async () => json({ access_token: 'a', expires_in: 3600 })) as typeof fetch,
+      location: '/?auth=failed',
+    },
+    {
+      name: 'not allowed profile',
+      fetcher: (async (input: RequestInfo | URL) =>
+        String(input).includes('/token')
+          ? json({ access_token: 'a', refresh_token: 'r', expires_in: 3600 })
+          : json({ error: 'forbidden' }, 403)) as typeof fetch,
+      location: '/?auth=not-allowed',
+    },
+    {
+      name: 'profile error',
+      fetcher: (async (input: RequestInfo | URL) =>
+        String(input).includes('/token')
+          ? json({ access_token: 'a', refresh_token: 'r', expires_in: 3600 })
+          : json({ error: 'boom' }, 500)) as typeof fetch,
+      location: '/?auth=failed',
+    },
+    {
+      name: 'missing profile id',
+      fetcher: (async (input: RequestInfo | URL) =>
+        String(input).includes('/token')
+          ? json({ access_token: 'a', refresh_token: 'r', expires_in: 3600 })
+          : json({ display_name: 'No Id' })) as typeof fetch,
+      location: '/?auth=failed',
+    },
+    {
+      name: 'network throw',
+      fetcher: (async () => {
+        throw new DOMException('timed out', 'TimeoutError')
+      }) as typeof fetch,
+      location: '/?auth=failed',
+    },
+  ]
+  for (const scenario of scenarios) {
+    const auth = createAuth({
+      clientId: 'client-1',
+      redirectUri: base + '/api/auth/spotify/callback',
+      fetcher: scenario.fetcher,
+      clock: () => 0,
+    })
+    const { state, stateCookie } = await start(auth)
+    const response = await handle(auth, callbackRequest(state, stateCookie))
+    assert.equal(response.headers.get('location'), scenario.location, scenario.name)
+    assert.equal(cookies(response, 'encore_session'), undefined, scenario.name)
+  }
+})
+
+test('accessToken refreshes expiring tokens and fails closed when refresh fails', async () => {
+  let now = 0
+  let refreshCalls = 0
+  let refreshBody = ''
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === 'https://accounts.spotify.com/api/token') {
+      const body = new URLSearchParams(String(init?.body))
+      if (body.get('grant_type') === 'authorization_code') {
+        return json({ access_token: 'a1', refresh_token: 'r1', expires_in: 30 })
+      }
+      refreshCalls++
+      refreshBody = String(init?.body)
+      if (refreshCalls === 1) return json({ access_token: 'a2', expires_in: 3600 })
+      return json({ error: 'invalid' }, 400)
+    }
+    return json({ id: 'sp-1', display_name: 'Alex' })
+  }) as typeof fetch
+  const auth = createAuth({
+    clientId: 'client-1',
+    redirectUri: base + '/api/auth/spotify/callback',
+    fetcher,
+    clock: () => now,
+  })
+  const { state, stateCookie } = await start(auth)
+  const callback = await handle(auth, callbackRequest(state, stateCookie))
+  const sessionCookie = cookies(callback, 'encore_session')!
+  const request = new Request(base + '/api/data', { headers: { cookie: sessionCookie } })
+
+  const refreshed = await auth.accessToken(request)
+  assert.equal(refreshed, 'a2')
+  assert.equal(refreshCalls, 1)
+  assert.equal(new URLSearchParams(refreshBody).get('grant_type'), 'refresh_token')
+  assert.equal(new URLSearchParams(refreshBody).get('refresh_token'), 'r1')
+  assert.equal(new URLSearchParams(refreshBody).get('client_id'), 'client-1')
+
+  assert.equal(await auth.accessToken(request), 'a2')
+  assert.equal(refreshCalls, 1)
+
+  now = 3600 * 1000 + 61000
+  assert.equal(await auth.accessToken(request), null)
+  assert.equal(refreshCalls, 2)
+  assert.equal(await auth.accessToken(new Request(base + '/api/data')), null)
+})
