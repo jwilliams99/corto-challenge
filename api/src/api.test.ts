@@ -41,7 +41,8 @@ function setup(
     if (url === 'https://api.spotify.com/v1/me') {
       const token = (new Headers(init?.headers).get('authorization') ?? '').replace(/^Bearer /, '')
       const code = token.replace(/^at-/, '')
-      return json({ id: `sp-${code}`, display_name: `User ${code.toUpperCase()}` })
+      const displayName = code === 'demo-name' ? 'Evaluator Demo' : `User ${code.toUpperCase()}`
+      return json({ id: `sp-${code}`, display_name: displayName })
     }
     throw new Error('unexpected auth fetch ' + url)
   }) as typeof fetch
@@ -248,6 +249,46 @@ test('evaluator demo mode provides curated listening history and connected AI sh
   assert.equal(lbData.usage, 'ai_eligible')
   assert.ok(Array.isArray(lbData.items))
   assert.ok(lbData.items.length > 0)
+
+  // Disconnecting ListenBrainz removes connection and does not re-seed on subsequent requests
+  const delRes = await stack.api(
+    makeRequest('/api/listening/listenbrainz', { method: 'DELETE', cookie: sessionCookie }),
+  )
+  assert.equal(delRes.status, 200)
+  const afterDelStatus = await (
+    await stack.api(makeRequest('/api/listening/connection', { cookie: sessionCookie }))
+  ).json()
+  assert.equal(afterDelStatus.connected, false)
+  assert.equal(afterDelStatus.provider, null)
+})
+
+test('Spotify account named Evaluator Demo does not receive demo data without demo spotify_id', async () => {
+  const stack = setup()
+  const { sessionCookie, account } = await signIn(stack, 'demo-name')
+  assert.equal(account.name, 'Evaluator Demo')
+
+  const connStatus = await (
+    await stack.api(makeRequest('/api/listening/connection', { cookie: sessionCookie }))
+  ).json()
+  assert.equal(connStatus.connected, false)
+  assert.equal(connStatus.provider, null)
+
+  stack.setHandler(async (url) => {
+    if (url.startsWith('https://api.spotify.com/v1/me/player/recently-played')) {
+      return json({
+        items: [
+          { track: { id: 'real-1', name: 'Real Track', artists: [{ name: 'Real Artist' }] } },
+        ],
+      })
+    }
+    throw new Error('unexpected URL ' + url)
+  })
+  const spotifyRes = await stack.api(
+    makeRequest('/api/listening/spotify', { cookie: sessionCookie }),
+  )
+  assert.equal(spotifyRes.status, 200)
+  const spotifyData = await spotifyRes.json()
+  assert.equal(spotifyData.items[0].title, 'Real Track')
 })
 
 test('health is public and all app routes require a registered account', async () => {

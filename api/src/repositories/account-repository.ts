@@ -4,6 +4,7 @@ import type { Knex } from 'knex'
 export type Account = {
   id: string
   name: string
+  spotifyId?: string | null
 }
 
 export interface AccountRepository {
@@ -28,14 +29,22 @@ export class KnexAccountRepository implements AccountRepository {
       })
       .onConflict('spotify_id')
       .merge({ name, updated_at: this.db.fn.now() })
-      .returning(['id', 'name'])
-    return { id: String(row.id), name: String(row.name) }
+      .returning(['id', 'name', 'spotify_id'])
+    return {
+      id: String(row.id),
+      name: String(row.name),
+      spotifyId: row.spotify_id ? String(row.spotify_id) : null,
+    }
   }
 
   async findById(id: string): Promise<Account | null> {
     const row = await this.db('accounts').where({ id }).first()
     if (!row) return null
-    return { id: String(row.id), name: String(row.name) }
+    return {
+      id: String(row.id),
+      name: String(row.name),
+      spotifyId: row.spotify_id ? String(row.spotify_id) : null,
+    }
   }
 }
 
@@ -51,7 +60,7 @@ export class InMemoryAccountRepository implements AccountRepository {
       return existing
     }
     const id = randomBytes(16).toString('base64url')
-    const account = { id, name }
+    const account = { id, name, spotifyId }
     this.accounts.set(id, account)
     this.bySpotify.set(spotifyId, id)
     return account

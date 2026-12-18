@@ -91,13 +91,18 @@ export class KnexSessionRepository implements SessionRepository {
         'sessions.expires_at as expires',
         'accounts.id as accountId',
         'accounts.name as accountName',
+        'accounts.spotify_id as accountSpotifyId',
       )
       .first()
 
     if (!row) return null
 
     return {
-      account: { id: String(row.accountId), name: String(row.accountName) },
+      account: {
+        id: String(row.accountId),
+        name: String(row.accountName),
+        spotifyId: row.accountSpotifyId ? String(row.accountSpotifyId) : null,
+      },
       access: decryptToken(String(row.access)),
       refresh: decryptToken(String(row.refresh)),
       tokenExpires: Number(row.tokenExpires),

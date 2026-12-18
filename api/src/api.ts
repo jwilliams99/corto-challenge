@@ -33,8 +33,8 @@ export type ApiOptions = {
   metaBrainz?: MetaBrainzOptions
 }
 
-const isDemoAccount = (acc: { id: string; name: string }) =>
-  acc.name === 'Evaluator Demo' || acc.id === 'demo-evaluator'
+const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
+  acc.spotifyId === 'demo-evaluator'
 
 const demoSpotifyRecent = [
   { id: 'demo-sp-1', title: 'Solar Echoes', artist: 'Nigel Stanford' },
@@ -67,6 +67,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const { clock = Date.now, fetcher = fetch, openRouter = { apiKey: '', model: '' } } = options
   const rooms = new Map<string, Room>()
   const listening = new Map<string, ListeningConnection>()
+  const initializedDemoAccounts = new Set<string>()
   const metaBrainz = createMetaBrainz({
     clientId: '',
     clientSecret: '',
@@ -94,7 +95,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (authResponse) return authResponse
     const account = await auth.current(req)
     if (!account) return error(401, 'Sign in with Spotify to use Encore')
-    if (isDemoAccount(account) && !listening.has(account.id)) {
+    if (isDemoAccount(account) && !initializedDemoAccounts.has(account.id)) {
+      initializedDemoAccounts.add(account.id)
       listening.set(account.id, { username: 'evaluator-demo', shareForAi: true })
     }
     if (req.method === 'GET') {
