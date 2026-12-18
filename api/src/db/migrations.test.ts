@@ -1,64 +1,70 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { getDb, closeDb } from './connection.ts'
+import { createDb, createDbConfig, getDb, closeDb } from './connection.ts'
 
 test('migration 0001 creates accounts, sessions and listening_connections tables reversibly', async () => {
   const db = getDb()
+  const schemaName = 'mig_test_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
 
   try {
-    // Roll back to start from a clean database state
-    await db.migrate.rollback(undefined, true)
-
-    // Run latest migrations
-    const [batchNo, log] = await db.migrate.latest()
+    // Run latest migrations in isolated test schema
+    const [batchNo, log] = await testDb.migrate.latest()
     assert.ok(Array.isArray(log))
     assert.ok(log.length > 0, 'Migration should run at least one file')
 
     // Verify accounts table exists and has required columns
-    const hasAccounts = await db.schema.hasTable('accounts')
+    const hasAccounts = await testDb.schema.hasTable('accounts')
     assert.equal(hasAccounts, true, 'accounts table must exist')
-    const hasAccountsId = await db.schema.hasColumn('accounts', 'id')
+    const hasAccountsId = await testDb.schema.hasColumn('accounts', 'id')
     assert.equal(hasAccountsId, true, 'accounts.id must exist')
-    const hasSpotifyId = await db.schema.hasColumn('accounts', 'spotify_id')
+    const hasSpotifyId = await testDb.schema.hasColumn('accounts', 'spotify_id')
     assert.equal(hasSpotifyId, true, 'accounts.spotify_id must exist')
-    const hasAccountsName = await db.schema.hasColumn('accounts', 'name')
+    const hasAccountsName = await testDb.schema.hasColumn('accounts', 'name')
     assert.equal(hasAccountsName, true, 'accounts.name must exist')
 
     // Verify sessions table exists and has required columns
-    const hasSessions = await db.schema.hasTable('sessions')
+    const hasSessions = await testDb.schema.hasTable('sessions')
     assert.equal(hasSessions, true, 'sessions table must exist')
-    const hasSessionKey = await db.schema.hasColumn('sessions', 'key')
+    const hasSessionKey = await testDb.schema.hasColumn('sessions', 'key')
     assert.equal(hasSessionKey, true, 'sessions.key must exist')
-    const hasAccountId = await db.schema.hasColumn('sessions', 'account_id')
+    const hasAccountId = await testDb.schema.hasColumn('sessions', 'account_id')
     assert.equal(hasAccountId, true, 'sessions.account_id must exist')
-    const hasAccessToken = await db.schema.hasColumn('sessions', 'access_token')
+    const hasAccessToken = await testDb.schema.hasColumn('sessions', 'access_token')
     assert.equal(hasAccessToken, true, 'sessions.access_token must exist')
-    const hasRefreshToken = await db.schema.hasColumn('sessions', 'refresh_token')
+    const hasRefreshToken = await testDb.schema.hasColumn('sessions', 'refresh_token')
     assert.equal(hasRefreshToken, true, 'sessions.refresh_token must exist')
-    const hasExpiresAt = await db.schema.hasColumn('sessions', 'expires_at')
+    const hasExpiresAt = await testDb.schema.hasColumn('sessions', 'expires_at')
     assert.equal(hasExpiresAt, true, 'sessions.expires_at must exist')
 
     // Verify listening_connections table exists and has required columns
-    const hasConnections = await db.schema.hasTable('listening_connections')
+    const hasConnections = await testDb.schema.hasTable('listening_connections')
     assert.equal(hasConnections, true, 'listening_connections table must exist')
-    const hasConnUsername = await db.schema.hasColumn('listening_connections', 'username')
+    const hasConnUsername = await testDb.schema.hasColumn('listening_connections', 'username')
     assert.equal(hasConnUsername, true, 'listening_connections.username must exist')
-    const hasShareForAi = await db.schema.hasColumn('listening_connections', 'share_for_ai')
+    const hasShareForAi = await testDb.schema.hasColumn('listening_connections', 'share_for_ai')
     assert.equal(hasShareForAi, true, 'listening_connections.share_for_ai must exist')
 
-    // Test rollback
-    await db.migrate.rollback()
-    assert.equal(await db.schema.hasTable('listening_connections'), false)
-    assert.equal(await db.schema.hasTable('sessions'), false)
-    assert.equal(await db.schema.hasTable('accounts'), false)
+    // Test rollback in isolated test schema
+    await testDb.migrate.rollback()
+    assert.equal(await testDb.schema.hasTable('listening_connections'), false)
+    assert.equal(await testDb.schema.hasTable('sessions'), false)
+    assert.equal(await testDb.schema.hasTable('accounts'), false)
 
     // Re-run latest migration cleanly
-    const [reBatch, reLog] = await db.migrate.latest()
+    const [reBatch, reLog] = await testDb.migrate.latest()
     assert.ok(reLog.length > 0, 'Migration should re-run cleanly after rollback')
-    assert.equal(await db.schema.hasTable('accounts'), true)
-    assert.equal(await db.schema.hasTable('sessions'), true)
-    assert.equal(await db.schema.hasTable('listening_connections'), true)
+    assert.equal(await testDb.schema.hasTable('accounts'), true)
+    assert.equal(await testDb.schema.hasTable('sessions'), true)
+    assert.equal(await testDb.schema.hasTable('listening_connections'), true)
   } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
     await closeDb()
   }
 })

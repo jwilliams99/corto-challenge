@@ -1,14 +1,16 @@
 import { createHash, randomBytes } from 'node:crypto'
+import {
+  type Account,
+  type AccountRepository,
+  InMemoryAccountRepository,
+} from './repositories/account-repository.ts'
+import {
+  type SessionRepository,
+  InMemorySessionRepository,
+} from './repositories/session-repository.ts'
 
-export type Account = { id: string; name: string }
+export type { Account }
 type Pending = { verifier: string; expires: number }
-type Session = {
-  account: Account
-  expires: number
-  access: string
-  refresh: string
-  tokenExpires: number
-}
 type SpotifyToken = { access_token: string; refresh_token?: string; expires_in: number }
 
 const random = (bytes = 32) => randomBytes(bytes).toString('base64url')
@@ -27,6 +29,8 @@ export function createAuth(options: {
   authorizeUrl?: string
   fetcher?: typeof fetch
   clock?: () => number
+  accountRepo?: AccountRepository
+  sessionRepo?: SessionRepository
 }) {
   const {
     clientId,
@@ -35,10 +39,10 @@ export function createAuth(options: {
     fetcher = fetch,
     clock = Date.now,
   } = options
+  const accountRepo = options.accountRepo ?? new InMemoryAccountRepository()
+  const sessionRepo = options.sessionRepo ?? new InMemorySessionRepository(accountRepo)
   const secure = redirectUri.startsWith('https://')
   const pending = new Map<string, Pending>()
-  const accounts = new Map<string, Account>()
-  const sessions = new Map<string, Session>()
   const stateCookie = (value: string, maxAge: number) =>
     `encore_oauth_state=${value}; HttpOnly; SameSite=Lax; Path=/api/auth/spotify; Max-Age=${maxAge}${secure ? '; Secure' : ''}`
   const sessionCookie = (value: string, maxAge: number) =>
@@ -48,15 +52,12 @@ export function createAuth(options: {
     for (const value of cookies) headers.append('Set-Cookie', value)
     return new Response(null, { status: 302, headers })
   }
-  const readSession = (request: Request) => {
+  const readSession = async (request: Request) => {
     const key = cookie(request, 'encore_session')
-    const session = key && sessions.get(key)
+    if (!key) return null
+    const session = await sessionRepo.find(key, clock())
     if (!session) return null
-    if (session.expires <= clock()) {
-      sessions.delete(key!)
-      return null
-    }
-    return session
+    return { ...session, key }
   }
   async function tokenRequest(body: URLSearchParams): Promise<SpotifyToken | null> {
     try {
@@ -80,7 +81,7 @@ export function createAuth(options: {
     }
   }
   async function accessToken(request: Request): Promise<string | null> {
-    const session = readSession(request)
+    const session = await readSession(request)
     if (!session) return null
     if (session.tokenExpires > clock() + 60000) return session.access
     if (!session.refresh) return null
@@ -92,25 +93,28 @@ export function createAuth(options: {
       }),
     )
     if (!token) return null
-    session.access = token.access_token
-    session.refresh = token.refresh_token ?? session.refresh
-    session.tokenExpires = clock() + token.expires_in * 1000
-    return session.access
+    const newAccess = token.access_token
+    const newRefresh = token.refresh_token ?? session.refresh
+    const newTokenExpires = clock() + token.expires_in * 1000
+    await sessionRepo.updateTokens(session.key, newAccess, newRefresh, newTokenExpires)
+    return newAccess
   }
   async function handle(request: Request): Promise<Response | null> {
     const url = new URL(request.url)
     const path = url.pathname
-    if (path === '/api/auth/session' && request.method === 'GET')
+    if (path === '/api/auth/session' && request.method === 'GET') {
+      const session = await readSession(request)
       return json({
-        authenticated: !!readSession(request),
-        user: readSession(request)?.account ?? null,
+        authenticated: !!session,
+        user: session?.account ?? null,
       })
+    }
     if (path === '/api/auth/spotify/start' && request.method === 'GET') {
       if (!clientId || !redirectUri)
         return json({ error: 'Spotify sign-in is not configured' }, 503)
       const now = clock()
       for (const [key, value] of pending) if (value.expires <= now) pending.delete(key)
-      for (const [key, session] of sessions) if (session.expires <= now) sessions.delete(key)
+      await sessionRepo.sweepExpired(now)
       if (pending.size >= 200) return json({ error: 'Sign-in busy. Try again.' }, 429)
       const state = random(24),
         verifier = random()
@@ -180,14 +184,12 @@ export function createAuth(options: {
         profile.display_name
           ? profile.display_name
           : 'Music fan'
-      const account = accounts.get(profile.id) ?? { id: random(16), name }
-      account.name = name
-      accounts.set(profile.id, account)
+      const account = await accountRepo.upsertBySpotifyId(profile.id, name)
       const now = clock()
-      for (const [sKey, session] of sessions) if (session.expires <= now) sessions.delete(sKey)
+      await sessionRepo.sweepExpired(now)
       const key = random()
-      sessions.set(key, {
-        account,
+      await sessionRepo.create(key, {
+        accountId: account.id,
         expires: now + 4 * 60 * 60 * 1000,
         access: token.access_token,
         refresh: token.refresh_token,
@@ -197,14 +199,14 @@ export function createAuth(options: {
     }
     if (path === '/api/auth/logout' && request.method === 'POST') {
       const key = cookie(request, 'encore_session')
-      if (key) sessions.delete(key)
+      if (key) await sessionRepo.delete(key)
       return new Response(null, { status: 204, headers: { 'Set-Cookie': sessionCookie('', 0) } })
     }
     return null
   }
   return {
     handle,
-    current: (request: Request) => readSession(request)?.account ?? null,
+    current: async (request: Request) => (await readSession(request))?.account ?? null,
     accessToken,
   }
 }
