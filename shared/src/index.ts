@@ -56,10 +56,17 @@ export type Evidence = z.infer<typeof evidenceSchema>
 export const listenbrainzConsentSchema = z.object({ shareForAi: z.boolean() }).strict()
 export type ListenbrainzConsent = z.infer<typeof listenbrainzConsentSchema>
 
+export const usernameSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9_.-]+$/)
+export type Username = z.infer<typeof usernameSchema>
+
 export const connectionStatusSchema = z.object({
   connected: z.boolean(),
   provider: z.literal('listenbrainz').nullable(),
-  username: z.string().min(1).max(64).nullable(),
+  username: usernameSchema.nullable(),
   shareForAi: z.boolean(),
 })
 export type ConnectionStatus = z.infer<typeof connectionStatusSchema>

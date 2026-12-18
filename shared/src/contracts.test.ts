@@ -10,6 +10,7 @@ import {
   previewSchema,
   recommendationSchema,
   roomSchema,
+  usernameSchema,
 } from './index.ts'
 
 test('preview schema accepts both coming_soon stubs only', () => {
@@ -66,6 +67,16 @@ test('listenbrainz consent schema enforces a strict boolean', () => {
     false,
   )
   assert.equal(listenbrainzConsentSchema.safeParse({}).success, false)
+})
+
+test('username schema enforces bounded safe characters', () => {
+  assert.equal(usernameSchema.safeParse('listener_1').success, true)
+  assert.equal(usernameSchema.safeParse('alice-listen.1').success, true)
+  assert.equal(usernameSchema.safeParse('').success, false)
+  assert.equal(usernameSchema.safeParse('x'.repeat(65)).success, false)
+  assert.equal(usernameSchema.safeParse('bad/user').success, false)
+  assert.equal(usernameSchema.safeParse('bad user').success, false)
+  assert.equal(usernameSchema.safeParse('bad\u0000user').success, false)
 })
 
 test('connection status and recommendation schemas validate shapes', () => {

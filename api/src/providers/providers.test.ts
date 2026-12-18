@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { json } from '../test-utils.ts'
 import {
   catalogue,
   isPlayable,
@@ -7,9 +8,6 @@ import {
   providerPolicy,
   spotifyRecent,
 } from './index.ts'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
 test('provider policy keeps display, AI and playable boundaries separate', () => {
   assert.equal(providerPolicy.spotify.usage, 'display_only')

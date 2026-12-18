@@ -2,10 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createAuth } from './auth.ts'
 import { createApi } from './api.ts'
+import { json } from './test-utils.ts'
 
 const base = 'https://app.test'
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
 type Handler = (url: string, init?: RequestInit) => Response | Promise<Response>
 

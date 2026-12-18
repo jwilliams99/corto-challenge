@@ -49,3 +49,6 @@ crash.log
 
 # AI findings of the codebase
 findings*
+
+# Private handoff notes
+Encore-Handoff.md

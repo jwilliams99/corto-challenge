@@ -1,12 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Evidence, Track } from '@encore/contracts'
+import { json } from '../test-utils.ts'
 import { fairRotation, presets, programme } from './index.ts'
 import { fallbackRecommendation, recommendNext, type RecommendationInput } from './openrouter.ts'
 import { catalogue } from '../providers/index.ts'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
 const candidates: Track[] = catalogue.filter((track) => track.id !== 'lights')
 const evidence: Evidence[] = [

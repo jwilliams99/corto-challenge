@@ -1,9 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createAuth } from './auth.ts'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+import { json } from './test-utils.ts'
 
 const base = 'https://app.example'
 
@@ -288,4 +286,32 @@ test('accessToken refreshes expiring tokens and fails closed when refresh fails'
   assert.equal(await auth.accessToken(request), null)
   assert.equal(refreshCalls, 2)
   assert.equal(await auth.accessToken(new Request(base + '/api/data')), null)
+})
+
+test('start and callback sweep expired sessions from memory', async () => {
+  let now = 1000
+  const fetcher = (async (input: RequestInfo | URL) => {
+    if (String(input) === 'https://accounts.spotify.com/api/token') {
+      return json({ access_token: 'access-1', refresh_token: 'refresh-1', expires_in: 3600 })
+    }
+    return json({ id: 'spotify-user-1', display_name: 'Alex' })
+  }) as typeof fetch
+  const auth = createAuth({
+    clientId: 'client-1',
+    redirectUri: base + '/api/auth/spotify/callback',
+    fetcher,
+    clock: () => now,
+  })
+  const { state, stateCookie } = await start(auth)
+  const callback = await handle(auth, callbackRequest(state, stateCookie))
+  const sessionCookie = cookies(callback, 'encore_session')!
+  assert.ok(sessionCookie)
+
+  now += 4 * 60 * 60 * 1000 + 1000
+  await start(auth)
+  const sessionCheck = await handle(
+    auth,
+    new Request(base + '/api/auth/session', { headers: { cookie: sessionCookie } }),
+  )
+  assert.deepEqual(await sessionCheck.json(), { authenticated: false, user: null })
 })

@@ -21,5 +21,6 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/api ./api
 COPY --from=build /app/ui/out ./ui/out
 COPY --from=build /app/shared ./shared
+USER node
 EXPOSE 3000
 CMD ["node", "api/src/server.ts"]

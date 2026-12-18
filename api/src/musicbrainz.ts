@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { usernameSchema } from '@encore/contracts'
 
 export type MetaBrainzOptions = {
   clientId: string
@@ -124,9 +125,9 @@ export function createMetaBrainz(options: MetaBrainzOptions) {
           : typeof profile.sub === 'string'
             ? profile.sub
             : ''
-      const username = rawUsername.trim()
-      if (!username || username.length > 64 || /[\u0000-\u001f\u007f]/.test(username))
-        return fail('failed')
+      const parsedUser = usernameSchema.safeParse(rawUsername.trim())
+      if (!parsedUser.success) return fail('failed')
+      const username = parsedUser.data
       return {
         outcome: {
           ok: true,

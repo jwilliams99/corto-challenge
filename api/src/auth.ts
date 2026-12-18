@@ -108,7 +108,9 @@ export function createAuth(options: {
     if (path === '/api/auth/spotify/start' && request.method === 'GET') {
       if (!clientId || !redirectUri)
         return json({ error: 'Spotify sign-in is not configured' }, 503)
-      for (const [key, value] of pending) if (value.expires <= clock()) pending.delete(key)
+      const now = clock()
+      for (const [key, value] of pending) if (value.expires <= now) pending.delete(key)
+      for (const [key, session] of sessions) if (session.expires <= now) sessions.delete(key)
       if (pending.size >= 200) return json({ error: 'Sign-in busy. Try again.' }, 429)
       const state = random(24),
         verifier = random()
@@ -181,13 +183,15 @@ export function createAuth(options: {
       const account = accounts.get(profile.id) ?? { id: random(16), name }
       account.name = name
       accounts.set(profile.id, account)
+      const now = clock()
+      for (const [sKey, session] of sessions) if (session.expires <= now) sessions.delete(sKey)
       const key = random()
       sessions.set(key, {
         account,
-        expires: clock() + 4 * 60 * 60 * 1000,
+        expires: now + 4 * 60 * 60 * 1000,
         access: token.access_token,
         refresh: token.refresh_token,
-        tokenExpires: clock() + token.expires_in * 1000,
+        tokenExpires: now + token.expires_in * 1000,
       })
       return redirect('/', [cleared, sessionCookie(key, 4 * 60 * 60)])
     }
