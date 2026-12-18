@@ -41,7 +41,8 @@ function setup(
     if (url === 'https://api.spotify.com/v1/me') {
       const token = (new Headers(init?.headers).get('authorization') ?? '').replace(/^Bearer /, '')
       const code = token.replace(/^at-/, '')
-      return json({ id: `sp-${code}`, display_name: `User ${code.toUpperCase()}` })
+      const displayName = code === 'demo-name' ? 'Evaluator Demo' : `User ${code.toUpperCase()}`
+      return json({ id: `sp-${code}`, display_name: displayName })
     }
     throw new Error('unexpected auth fetch ' + url)
   }) as typeof fetch
@@ -207,6 +208,88 @@ async function connectListenBrainz(stack: Stack, cookie: string, shareForAi = tr
   assert.ok(callback.headers.getSetCookie().some((value) => value.startsWith('encore_mb_state=;')))
   return callback
 }
+
+test('evaluator demo mode provides curated listening history and connected AI sharing', async () => {
+  const stack = setup()
+  const demoResponse = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
+  assert.equal(demoResponse.status, 302)
+  assert.equal(demoResponse.headers.get('location'), '/')
+  const sessionCookie = readCookie(demoResponse, 'encore_session')!
+  assert.ok(sessionCookie)
+
+  const session = await (
+    await stack.api(makeRequest('/api/auth/session', { cookie: sessionCookie }))
+  ).json()
+  assert.equal(session.authenticated, true)
+  assert.equal(session.user.name, 'Evaluator Demo')
+
+  const connStatus = await (
+    await stack.api(makeRequest('/api/listening/connection', { cookie: sessionCookie }))
+  ).json()
+  assert.equal(connStatus.connected, true)
+  assert.equal(connStatus.provider, 'listenbrainz')
+  assert.equal(connStatus.shareForAi, true)
+
+  const spotifyRes = await stack.api(
+    makeRequest('/api/listening/spotify', { cookie: sessionCookie }),
+  )
+  assert.equal(spotifyRes.status, 200)
+  const spotifyData = await spotifyRes.json()
+  assert.equal(spotifyData.provider, 'spotify')
+  assert.equal(spotifyData.usage, 'display_only')
+  assert.ok(Array.isArray(spotifyData.items))
+  assert.ok(spotifyData.items.length > 0)
+
+  const lbRes = await stack.api(
+    makeRequest('/api/listening/listenbrainz', { cookie: sessionCookie }),
+  )
+  assert.equal(lbRes.status, 200)
+  const lbData = await lbRes.json()
+  assert.equal(lbData.provider, 'listenbrainz')
+  assert.equal(lbData.usage, 'ai_eligible')
+  assert.ok(Array.isArray(lbData.items))
+  assert.ok(lbData.items.length > 0)
+
+  // Disconnecting ListenBrainz removes connection and does not re-seed on subsequent requests
+  const delRes = await stack.api(
+    makeRequest('/api/listening/listenbrainz', { method: 'DELETE', cookie: sessionCookie }),
+  )
+  assert.equal(delRes.status, 200)
+  const afterDelStatus = await (
+    await stack.api(makeRequest('/api/listening/connection', { cookie: sessionCookie }))
+  ).json()
+  assert.equal(afterDelStatus.connected, false)
+  assert.equal(afterDelStatus.provider, null)
+})
+
+test('Spotify account named Evaluator Demo does not receive demo data without demo spotify_id', async () => {
+  const stack = setup()
+  const { sessionCookie, account } = await signIn(stack, 'demo-name')
+  assert.equal(account.name, 'Evaluator Demo')
+
+  const connStatus = await (
+    await stack.api(makeRequest('/api/listening/connection', { cookie: sessionCookie }))
+  ).json()
+  assert.equal(connStatus.connected, false)
+  assert.equal(connStatus.provider, null)
+
+  stack.setHandler(async (url) => {
+    if (url.startsWith('https://api.spotify.com/v1/me/player/recently-played')) {
+      return json({
+        items: [
+          { track: { id: 'real-1', name: 'Real Track', artists: [{ name: 'Real Artist' }] } },
+        ],
+      })
+    }
+    throw new Error('unexpected URL ' + url)
+  })
+  const spotifyRes = await stack.api(
+    makeRequest('/api/listening/spotify', { cookie: sessionCookie }),
+  )
+  assert.equal(spotifyRes.status, 200)
+  const spotifyData = await spotifyRes.json()
+  assert.equal(spotifyData.items[0].title, 'Real Track')
+})
 
 test('health is public and all app routes require a registered account', async () => {
   const stack = setup()

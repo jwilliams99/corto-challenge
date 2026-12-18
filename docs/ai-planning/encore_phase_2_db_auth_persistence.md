@@ -94,12 +94,13 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5**.
 - **Acceptance criteria:** Sign-in, session reading, token refresh, and logout all operate against PostgreSQL; sessions survive server restart.
 - **Required validation:** Unit and integration tests in `api/src/auth.test.ts` and `api/src/repositories/repositories.test.ts`.
 
-### 📝 🎭 MU4 · Evaluator demo mode
+### 🔎 🎭 MU4 · Evaluator demo mode
 
-- **Status:** 📝 Pending Approval
+- **Status:** 🔎 Under Review
 - **Scope:** Add `/api/auth/demo` endpoint creating an authenticated reviewer session preloaded with curated listening history.
 - **Acceptance criteria:** Evaluators can click demo mode on welcome screen and enter app without Spotify credentials.
 - **Required validation:** Browser test in `tests/e2e/party.mjs` and integration test in `api/src/api.test.ts`.
+- **Evidence:** PR #6, commits `08eea0e`, `5be1cfb`, `5720b5b`; unit, integration, and Playwright e2e tests passing cleanly.
 
 ### 📝 📋 MU5 · Verification and Phase 2 evidence record
 
@@ -110,12 +111,13 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5**.
 
 ## 📊 Verification matrix
 
-| Evidence required                                      | Merge unit | Current state       |
-| ------------------------------------------------------ | ---------- | ------------------- |
-| Knex migrations on clean and existing DB with rollback | MU1, MU2   | 📝 Pending Approval |
-| Persistent sessions across restart                     | MU3        | 📝 Pending Approval |
-| Evaluator demo mode without external credentials       | MU4        | 📝 Pending Approval |
-| Full test suite green (`check` + `e2e`)                | MU5        | 📝 Pending Approval |
+| Evidence required                                        | Merge unit | Current state       |
+| -------------------------------------------------------- | ---------- | ------------------- |
+| Knex migrations on clean and existing DB with rollback   | MU1, MU2   | ✅ Complete         |
+| Persistent sessions across restart                       | MU3        | ✅ Complete         |
+| Session key SHA-256 hashing and token at-rest encryption | MU3, MU4   | ✅ Complete         |
+| Evaluator demo mode without external credentials         | MU4        | 🔎 Under Review     |
+| Full test suite green (`check` + `e2e`)                  | MU5        | 📝 Pending Approval |
 
 ## ⚠️ Risks and unresolved decisions
 

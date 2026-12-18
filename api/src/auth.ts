@@ -109,6 +109,21 @@ export function createAuth(options: {
         user: session?.account ?? null,
       })
     }
+    if (path === '/api/auth/demo' && (request.method === 'POST' || request.method === 'GET')) {
+      const now = clock()
+      await sessionRepo.sweepExpired(now)
+      const account = await accountRepo.upsertBySpotifyId('demo-evaluator', 'Evaluator Demo')
+      const key = random()
+      await sessionRepo.create(key, {
+        accountId: account.id,
+        expires: now + 4 * 60 * 60 * 1000,
+        access: 'demo-access-token',
+        refresh: 'demo-refresh-token',
+        tokenExpires: now + 4 * 60 * 60 * 1000,
+      })
+      const cookieHeader = sessionCookie(key, 4 * 60 * 60)
+      return redirect('/', [cookieHeader])
+    }
     if (path === '/api/auth/spotify/start' && request.method === 'GET') {
       if (!clientId || !redirectUri)
         return json({ error: 'Spotify sign-in is not configured' }, 503)
