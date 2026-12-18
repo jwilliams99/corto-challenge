@@ -80,7 +80,7 @@ npm start          # after build; serves ui/out and the API
 ## Limitations and known gaps
 
 - Accounts, sessions, rooms and listening connections are still in memory; a restart loses them. PostgreSQL is provisioned as a container only until Phase 2 persistence work.
-- No real live Spotify sign-in or MetaBrainz OAuth/OpenRouter round trip has been verified in this checkout yet; browser and API tests use mocks. Spotify app access limits and a real permitted ListenBrainz account must be confirmed for reviewer access.
+- Live Spotify sign-in has been verified in the browser. The end-to-end connected run (MetaBrainz OAuth consent → ListenBrainz evidence → grounded model recommendation in the browser) is not yet verified; browser and API tests otherwise use mocks. Spotify app access limits and a real permitted ListenBrainz account must be confirmed for reviewer access.
 - User-created DJ personality prompts and speech are Phase 3 work; Phase 1 uses three deterministic presets.
 - Playback uses one host browser with original synth loops. Remote synchronised playback, commercial recordings, mobile background playback and WebSockets are not implemented.
 - No AWS infrastructure, Terraform, CI/CD workflows or public deployment exist yet (Phase 4). No live API timing has been measured.

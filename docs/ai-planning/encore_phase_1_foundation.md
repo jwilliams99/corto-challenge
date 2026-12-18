@@ -315,7 +315,7 @@ MU1–MU5 and must be reviewed, split and completed under the approved branch po
     tests added red-first).
   - Add host recommendation panel with source label (`model` vs `fallback`), reason and evidence count/IDs — ✅ Complete.
   - Verify host/guest journeys in separate browser contexts and mobile viewport — ✅ Complete (Playwright with mocked
-    providers; live Spotify/MetaBrainz account sign-in remains outstanding).
+    providers; live Spotify sign-in verified by Jason in the browser on 18 Dec 2026).
 - **Acceptance criteria:** UI never holds provider/model secrets; Spotify data is clearly labelled display-only;
   ListenBrainz consent and disconnect work; recommendation display distinguishes connected model output from
   sample/fallback rotation; host and guest flows work in separate browser contexts; empty and error states are clear;
@@ -347,20 +347,20 @@ MU1–MU5 and must be reviewed, split and completed under the approved branch po
 
 ## 📊 Verification matrix (parent plan evidence)
 
-| Evidence required (parent plan)             | Merge unit    | Current state                                                                                                                                             |
-| ------------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Clean install, typecheck and build          | MU1, MU7      | ✅ Verified 18 Dec 2026 (`npm ci`, `npm run check`)                                                                                                       |
-| Docker image build and container smoke test | MU1, MU7      | ✅ Verified 18 Dec 2026 (image build, healthy Compose services, health/root/401/302 checks)                                                               |
-| Local Postgres container persistence        | MU1           | ✅ Verified locally on 18 Dec 2026 (restart retained data)                                                                                                |
-| Registered host and guest walkthrough       | MU3, MU4, MU6 | ✅ Verified with Playwright two-context/mobile flow using mocked providers; ⛔ live Spotify sign-in not run                                               |
-| Denied sign-in                              | MU3           | ✅ Verified by auth/API tests and browser mock                                                                                                            |
-| Two-account isolation                       | MU3, MU4      | ✅ Verified by API authorisation/scope-leak tests                                                                                                         |
-| Empty and failed provider states            | MU2, MU6      | ✅ Verified by API tests for Spotify/ListenBrainz empty and failure; browser happy path verified                                                          |
-| Real connected model run                    | MU5, MU7      | ⛔ Blocked: live Spotify + MetaBrainz OAuth consent and ListenBrainz account needed; OpenRouter connectivity verified separately with a synthetic fixture |
-| Malformed and timed-out model output        | MU5           | ✅ Verified by DJ unit and API integration tests                                                                                                          |
-| Baseline comparison                         | MU5           | ✅ Recorded in evidence record below (programme vs fair rotation vs model selection)                                                                      |
-| Concerts and Merch stubs preserved          | MU4, MU6      | ✅ Verified by API tests and browser stub check                                                                                                           |
-| Known limitations documented                | MU7           | ✅ Documented in README                                                                                                                                   |
+| Evidence required (parent plan)             | Merge unit    | Current state                                                                                                                                                                                                                        |
+| ------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Clean install, typecheck and build          | MU1, MU7      | ✅ Verified 18 Dec 2026 (`npm ci`, `npm run check`)                                                                                                                                                                                  |
+| Docker image build and container smoke test | MU1, MU7      | ✅ Verified 18 Dec 2026 (image build, healthy Compose services, health/root/401/302 checks)                                                                                                                                          |
+| Local Postgres container persistence        | MU1           | ✅ Verified locally on 18 Dec 2026 (restart retained data)                                                                                                                                                                           |
+| Registered host and guest walkthrough       | MU3, MU4, MU6 | ✅ Verified with Playwright two-context/mobile flow using mocked providers; ✅ live Spotify sign-in verified by Jason in the browser on 18 Dec 2026                                                                                  |
+| Denied sign-in                              | MU3           | ✅ Verified by auth/API tests and browser mock                                                                                                                                                                                       |
+| Two-account isolation                       | MU3, MU4      | ✅ Verified by API authorisation/scope-leak tests                                                                                                                                                                                    |
+| Empty and failed provider states            | MU2, MU6      | ✅ Verified by API tests for Spotify/ListenBrainz empty and failure; browser happy path verified                                                                                                                                     |
+| Real connected model run                    | MU5, MU7      | ⏳ Live Spotify sign-in verified by Jason; MetaBrainz OAuth consent → ListenBrainz evidence → grounded model recommendation in the browser remains outstanding; OpenRouter connectivity verified separately with a synthetic fixture |
+| Malformed and timed-out model output        | MU5           | ✅ Verified by DJ unit and API integration tests                                                                                                                                                                                     |
+| Baseline comparison                         | MU5           | ✅ Recorded in evidence record below (programme vs fair rotation vs model selection)                                                                                                                                                 |
+| Concerts and Merch stubs preserved          | MU4, MU6      | ✅ Verified by API tests and browser stub check                                                                                                                                                                                      |
+| Known limitations documented                | MU7           | ✅ Documented in README                                                                                                                                                                                                              |
 
 ## 🧪 Evidence record (18 December 2026)
 
@@ -391,8 +391,11 @@ MU1–MU5 and must be reviewed, split and completed under the approved branch po
   and must return a candidate ID with valid unique evidence IDs. Tests in `api/src/dj/dj.test.ts` and
   `api/src/api.test.ts` cover these orderings; the recorded model-failure improvement is deterministic fair-rotation
   fallback on malformed, unknown, duplicate, errored, timed-out and stale-revision output.
-- **Outstanding:** real connected-account run requires a live Spotify sign-in plus MetaBrainz OAuth consent in a
-  browser (not automated here). No commit, PR, push or deployment was made; rule conflicts above remain open.
+- **Live Spotify sign-in:** Jason successfully signed in through Spotify in the browser against the local app on
+  18 December 2026 (reported in session).
+- **Outstanding:** the end-to-end connected model run still requires MetaBrainz OAuth consent → ListenBrainz recent
+  evidence → a grounded model recommendation in the browser, using the now-verified Spotify sign-in. No push or
+  deployment was made; rule conflicts above remain open.
 
 ## ⚠️ Risks and unresolved decisions
 
