@@ -2,22 +2,21 @@
 
 Created: 2026-12-18 15:50 Australia/Sydney
 Completed: Not completed
-Approved by: Pending — explicit human approval required
-Approved date: Pending
+Approved by: Jason Williams
+Approved date: 2026-12-18 15:42 Australia/Sydney
 Mirrors: None
 
 This document breaks Phase 2 of [`encore.md`](encore.md) into bounded merge units,
-acceptance criteria and required validation. It is **preparation only** and does not
-authorise implementation. Where this document and the parent plan differ, the parent plan
+acceptance criteria and required validation. It inherits the outcome, decisions and
+constraints of the parent plan. Where this document and the parent plan differ, the parent plan
 is authoritative until the deviation process reconciles them.
 
-## 🔵 Phase status
+## 🟡 Phase status
 
-🔵 Not Started
+🟡 In Progress
 
-Phase 2 follows the merged completion of Phase 1 ([`encore_phase_1_foundation.md`](encore_phase_1_foundation.md)).
-It is prepared here for review and explicit human approval; no Phase 2 implementation may begin until this plan
-is approved with its pre-implementation gates confirmed.
+Phase 2 was approved by Jason Williams on 18 December 2026 15:42 Australia/Sydney.
+Implementation is proceeding on merge unit task branches starting with `p2-MU1-knex-orm-setup`.
 
 ## 🎯 Outcome
 
@@ -74,9 +73,9 @@ A robust PostgreSQL persistence foundation and data-access layer for Encore buil
 
 Execution order: **MU1 → MU2 → MU3 → MU4 → MU5**.
 
-### 📝 🗄️ MU1 · Knex ORM configuration & migration framework
+### ⏳ 🗄️ MU1 · Knex ORM configuration & migration framework
 
-- **Status:** 📝 Pending Approval
+- **Status:** ⏳ In Progress
 - **Scope:** Add Knex and `pg` dependencies; configure database connection pool and migration scripts (`migrate:latest`, `migrate:rollback`); verify connection to Compose PostgreSQL container.
 - **Acceptance criteria:** Knex connects cleanly to local PostgreSQL container; migration commands run without error.
 - **Required validation:** Connection test, `npm run typecheck`.

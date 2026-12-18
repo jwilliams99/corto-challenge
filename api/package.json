@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@encore/contracts": "*"
+    "@encore/contracts": "*",
+    "knex": "^3.3.0",
+    "pg": "^8.23.1"
   }
 }
