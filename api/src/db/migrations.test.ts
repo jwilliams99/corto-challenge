@@ -6,6 +6,9 @@ test('migration 0001 creates accounts, sessions and listening_connections tables
   const db = getDb()
 
   try {
+    // Roll back to start from a clean database state
+    await db.migrate.rollback(undefined, true)
+
     // Run latest migrations
     const [batchNo, log] = await db.migrate.latest()
     assert.ok(Array.isArray(log))
