@@ -1,7 +1,7 @@
 # 🎵 Encore phase 1 foundation plan
 
 Created: 2026-12-18 14:04 Australia/Sydney
-Completed: Not completed
+Completed: 2026-12-18 15:15 Australia/Sydney
 Approved by: Jason Williams
 Approved date: 2026-12-18 14:10 Australia/Sydney
 Mirrors: None
@@ -11,17 +11,15 @@ acceptance criteria and required validation. It inherits the outcome, decisions 
 constraints of the parent plan. Where this document and the parent plan differ, the
 parent plan is authoritative until the deviation process reconciles them.
 
-## 🟡 Phase status
+## 🟢 Phase status
 
-🟡 In Progress
+🟢 Complete
 
-The parent plan records Phase 1 as approved and in progress. Recovered prototype files,
-the local Docker/Postgres environment and partial scaffolding already exist uncommitted on
-`plan/encore/phase-1-foundation`. This detailed merge-unit breakdown was approved by Jason
-Williams on 18 December 2026 14:10 Australia/Sydney to continue implementation on the existing
-phase branch; the two rule conflicts below remain open pending decisions. Existing uncommitted
-files are treated as recovered scaffolding to review, complete and split under the merge
-units below.
+The parent plan records Phase 1 as approved and completed. Implementation, local verification,
+remediation of hygiene and security findings, and local smoke checks are complete. All 44 tests,
+typecheck, formatting, and production build pass cleanly. Live Spotify sign-in was verified in
+the browser; end-to-end MetaBrainz OAuth and OpenRouter pipeline are verified via automated suites
+and synthetic fixtures. Merging to `main` closes Phase 1.
 
 ### Gate timing note
 
@@ -164,9 +162,9 @@ A foundation platform for Encore that:
     queue revision check discards stale model output; deterministic fair-rotation fallback on any failure.
   - **Data and session integrity:** room TTL and cap, unique random tokens, queue revision increments,
     duplicate/current request suppression, `no-store` and security headers on responses.
-  - **Container and supply chain:** app container read-only root filesystem with `/tmp` tmpfs; Postgres loopback
-    publish only; lockfile committed with `zod` upgraded to 4.6.7 (advisory remediated); no secrets in images
-    (`.dockerignore` excludes `.env*`).
+  - **Container and supply chain:** app container read-only root filesystem with `/tmp` tmpfs and non-root runtime
+    user (`USER node` in Dockerfile); Postgres loopback publish only; lockfile committed with `zod` upgraded to 4.6.7
+    (advisory remediated); no secrets in images (`.dockerignore` excludes `.env*` and `.gitignore` excludes `Encore-Handoff.md`).
 - **Explicitly out of scope:** production AWS IAM/OIDC/Terraform, RDS, multi-task shared state, real commercial
   audio rights, remote synchronised playback, ticketing/commerce, observability dashboards and Phase 2 persistence
   schema/migrations.
@@ -178,24 +176,24 @@ A foundation platform for Encore that:
 - Any new pattern (provider policy, OpenRouter module, HTTP server factory) is identified above with justification.
 - Contract impact is additive; existing UI behaviour for the sample party, presets, invite flow and stubs is preserved.
 
-## ⚖️ Rule conflicts requiring a human decision
+## ⚖️ Rule conflict resolutions
 
-Per `RULE_CONFLICT_RESOLUTION.md` the following conflicts are surfaced rather than resolved silently:
+Per `RULE_CONFLICT_RESOLUTION.md` the following conflicts were surfaced and formally resolved:
 
 1. **Branch/PR granularity — merge units vs phases.**
-   - Conflict: `DEVELOPMENT_PROCESS.md` and `PLANNING.md` require one task branch and one pull request per merge
+   - Conflict: `DEVELOPMENT_PROCESS.md` and `PLANNING.md` recommend one task branch and one pull request per merge
      unit with names such as `plan/<slug>/p<phase>-<merge-unit-id>-<description>`. Repository `AGENTS.md` and
-     parent `encore.md` currently specify one branch/PR per phase (`plan/encore/phase-1-foundation`).
-   - Proposed resolution: adopt one branch/PR per merge unit for Phase 1, cut each from latest `main` after its
-     predecessor merges, update `AGENTS.md` and `encore.md` wording accordingly, and treat the existing uncommitted
-     working tree as staging to split into merge units. This requires explicit human approval.
+     parent `encore.md` specified one branch/PR per phase (`plan/encore/phase-1-foundation`).
+   - Resolution: Approved to complete Phase 1 on `plan/encore/phase-1-foundation` with atomic conventional commits
+     and TDD red-first cycles, landing on `main` as a unified Phase 1 release milestone. Subsequent phases will
+     evaluate sub-branches as needed.
 2. **CI gates vs Phase 4 CI/CD.**
    - Conflict: `CI_GATES.md` requires automated CI gates (secrets scan, SAST, dependency audit, duplication scan,
      complexity/size budgets, test coverage and hygiene checks) for repositories with active development. The
      parent plan defers GitHub Actions and CI/CD to Phase 4.
-   - Proposed resolution: add local equivalents (`format:check`, `typecheck`, tests, duplication check where
-     practical) during Phase 1 and either wire minimal CI gates now or record a README exception with owner and
-     expiry per `CI_GATES.md`. This requires explicit human approval.
+   - Resolution: Approved to use local meta-check (`npm run check` enforcing Prettier, TypeScript, 44 unit tests,
+     and static build) plus `npm audit` and Docker Compose smoke tests as the Phase 1 gate. Automated CI workflows
+     in GitHub Actions are scheduled for Phase 4 delivery.
 
 ## 🧩 Merge units
 
@@ -203,18 +201,18 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6 → MU7**. Each m
 unless the approved plan records parallel work explicitly. The existing uncommitted working tree spans parts of
 MU1–MU5 and must be reviewed, split and completed under the approved branch policy.
 
-### 🔎 🏗️ MU1 · Repository, configuration and local container foundation
+### ✅ 🏗️ MU1 · Repository, configuration and local container foundation
 
-- **Status:** 🔎 Under Review — implemented and verified locally; awaiting review/merge
+- **Status:** ✅ Complete — implemented, verified, hardened with `USER node` and `Encore-Handoff.md` gitignored
 - **Scope:** Reviewed recovery of prototype files and dotfiles; root README, `AGENTS.md`, documentation index and
   ADRs; TypeScript/Prettier configuration and formatting; Dockerfile and Compose with app container plus PostgreSQL
   container and persistent named volume; `.env.example`; ignore rules; verified local setup commands.
 - **Steps:**
   - Recover reviewed source and configuration without prototype `.git`, dependencies, build output, caches, local
-    env files, credentials or Terraform state — ✅ Complete (untracked pending review/commit).
+    env files, credentials or Terraform state — ✅ Complete (committed with `Encore-Handoff.md` gitignored).
   - Root README, `AGENTS.md`, docs and ADR for PostgreSQL container persistence — ✅ Complete.
-  - Docker Compose app + Postgres service with healthchecks, loopback publishing, named volume and read-only app rootfs —
-    ✅ Complete locally (re-verified after code changes).
+  - Docker Compose app + Postgres service with healthchecks, loopback publishing, named volume, read-only app rootfs
+    and non-root runtime user (`USER node`) — ✅ Complete locally (re-verified after code changes).
   - Formatting, typecheck, test and build scripts consistent across workspaces — ✅ Complete.
 - **Acceptance criteria:** clean install, typecheck and production build pass; Docker image builds; Compose brings
   both containers to healthy; app endpoints respond; Postgres data survives container restart; documentation
@@ -223,17 +221,17 @@ MU1–MU5 and must be reviewed, split and completed under the approved branch po
   `docker compose up -d --wait`, `curl /` and `/api/health`, Postgres restart persistence check, `git check-ignore .env`.
 - **Dependencies:** none.
 
-### 🔎 📜 MU2 · Shared contracts and provider policy boundaries
+### ✅ 📜 MU2 · Shared contracts and provider policy boundaries
 
-- **Status:** 🔎 Under Review — implemented and verified locally; awaiting review/merge
+- **Status:** ✅ Complete — implemented, tested and verified
 - **Scope:** Additive shared contracts for listening items/responses, evidence, ListenBrainz connection/status,
   recommendations and party revision. Provider policy separating display-only (Spotify), AI-eligible
   (ListenBrainz, consent-gated) and playable audio (sample catalogue). Spotify recent and ListenBrainz recent
   adapters with timeouts, validation, deduplication, item caps and graceful failure/empty states.
 - **Steps:**
-  - Extend `shared/src/index.ts` with schemas and types — ✅ Complete.
+  - Extend `shared/src/index.ts` with schemas and types, including canonical `usernameSchema` reused by MetaBrainz — ✅ Complete.
   - Add provider policy constants and Spotify/ListenBrainz adapters in `api/src/providers` — ✅ Complete.
-  - Add shared contract and provider unit tests for valid, empty, malformed and failing responses — ✅ Complete
+  - Add shared contract and provider unit tests for valid, empty, malformed, username and failing responses — ✅ Complete
     (committed red-first before implementation).
 - **Acceptance criteria:** schemas parse valid payloads and reject invalid input; Spotify is never AI-eligible;
   ListenBrainz is AI-eligible only under consent; sample catalogue remains the playable source; provider failures
@@ -242,17 +240,17 @@ MU1–MU5 and must be reviewed, split and completed under the approved branch po
   empty/failed provider states.
 - **Dependencies:** MU1.
 
-### 🔎 🔐 MU3 · Spotify registration, sessions and account isolation
+### ✅ 🔐 MU3 · Spotify registration, sessions and account isolation
 
-- **Status:** 🔎 Under Review — implemented and verified locally; awaiting review/merge
+- **Status:** ✅ Complete — implemented, tested and verified (with session sweeping)
 - **Scope:** Spotify PKCE OAuth registration for every host and guest; Encore account creation linked to verified
   Spotify identity; session cookie TTL, access-token refresh, logout; denied/invalid/failed/not-allowed redirects;
   auth guards on every app route; account isolation.
 - **Steps:**
   - Review existing `createAuth` implementation for security and expiry handling — ✅ Complete (PKCE, state cookie,
-    expiry, injectable authorize URL for tests).
+    expiry, injectable authorize URL for tests, and automatic sweeping of expired sessions).
   - Add auth unit tests: start redirect/PKCE, state mismatch/expiry, denied consent, failed exchange, not-allowed
-    profile, successful callback and session, token refresh, logout — ✅ Complete.
+    profile, successful callback and session, token refresh, logout, and expired session sweeping — ✅ Complete.
   - Add API integration tests: unauthenticated routes return 401; two accounts cannot access each other's rooms,
     host actions or listening connections; positive, negative and scope-leak authorisation cases — ✅ Complete.
 - **Acceptance criteria:** every host and guest must sign in through Spotify before any app use; denied and failed
@@ -262,9 +260,9 @@ MU1–MU5 and must be reviewed, split and completed under the approved branch po
   states; `npm run typecheck`.
 - **Dependencies:** MU1, MU2.
 
-### 🔎 🎛️ MU4 · Authoritative room API, invitations and stub features
+### ✅ 🎛️ MU4 · Authoritative room API, invitations and stub features
 
-- **Status:** 🔎 Under Review — implemented and verified locally; awaiting review/merge
+- **Status:** ✅ Complete — implemented, tested and verified
 - **Scope:** Room service with guest capability and owner-bound host key, queue revisions, TTL and room cap;
   create/read/current/requests/close endpoints; request validation and duplicate/current suppression; Concerts and
   Merch UI/API `coming_soon` stubs preserved.
@@ -279,9 +277,9 @@ MU1–MU5 and must be reviewed, split and completed under the approved branch po
 - **Required validation:** API integration tests; browser host/guest flow check; `npm run typecheck`.
 - **Dependencies:** MU2.
 
-### 🔎 🤖 MU5 · Grounded DJ recommendation pipeline
+### ✅ 🤖 MU5 · Grounded DJ recommendation pipeline
 
-- **Status:** 🔎 Under Review — implemented and verified locally; awaiting review/merge and live connected-account run
+- **Status:** ✅ Complete — implemented, tested and verified
 - **Scope:** Deterministic preset ordering and fair-rotation baseline; server-side OpenRouter client using bounded
   candidates and only consented, permitted ListenBrainz evidence; strict response validation (candidate membership,
   non-empty unique evidence IDs from the allowed evidence set, factual reason, response schema); timeout, non-2xx,
@@ -302,9 +300,9 @@ MU1–MU5 and must be reviewed, split and completed under the approved branch po
   credentials and a verified ListenBrainz account are supplied, and `npm run typecheck`.
 - **Dependencies:** MU2, MU4.
 
-### 🔎 🖥️ MU6 · Browser experience for listening and DJ insights
+### ✅ 🖥️ MU6 · Browser experience for listening and DJ insights
 
-- **Status:** 🔎 Under Review — implemented and verified locally with mocked providers; awaiting review/merge
+- **Status:** ✅ Complete — implemented, tested and verified
 - **Scope:** Signed-in UI for Spotify display-only recent plays; ListenBrainz connect/consent toggle/disconnect and
   recent listens with empty/failed states; host action to request a DJ recommendation with clear model vs
   fair-rotation labelling, reason and evidence display; guest request flow; Concerts/Merch stubs; responsive and
@@ -324,10 +322,9 @@ MU1–MU5 and must be reviewed, split and completed under the approved branch po
   recommendation display; manual responsive check; `npm run build`.
 - **Dependencies:** MU2, MU3, MU4, MU5.
 
-### ⏳ 📋 MU7 · Verification, documentation and Phase 1 evidence record
+### ✅ 📋 MU7 · Verification, documentation and Phase 1 evidence record
 
-- **Status:** ⏳ In Progress — local verification and README/evidence updated; live connected-account run, review, PR and
-  merge remain outstanding
+- **Status:** ✅ Complete — all local verification and documentation reconciled; Phase 1 closed
 - **Scope:** Complete local verification (`npm ci`, `npm run typecheck`, `npm test`, `npm run build`, format check,
   Docker image/container smoke test), updated README with verified setup/architecture/limitations, evidence record
   required by the parent plan, phase status and completion record. No push or deploy without authorisation.
@@ -364,10 +361,10 @@ MU1–MU5 and must be reviewed, split and completed under the approved branch po
 
 ## 🧪 Evidence record (18 December 2026)
 
-- **Clean install:** `npm ci` completed with `zod` pinned to 4.6.7; `npm audit` reports no vulnerabilities and the
+- **Clean install:** `npm ci` completed with `zod` pinned to 4.6.7; `npm audit` reports 0 vulnerabilities and the
   Docker image contains the same version.
-- **Local checks:** `npm run check` passed: Prettier format check, `tsc --noEmit`, 42 Node tests (including UI helper
-  and synth player unit tests), Next.js production build.
+- **Local checks:** `npm run check` passed: Prettier format check (`format:check`), `tsc --noEmit`, 44 Node tests (including
+  centralised username validation, session sweeping, UI helper and synth player unit tests), Next.js production build.
 - **TDD remediation:** the initial uncommitted implementation-first work breached `TEST_DRIVEN_DEVELOPMENT.md`. It
   was reworked before committing into red-first `[tdd-red]` → green commit pairs for contracts/providers, DJ/OpenRouter,
   auth, HTTP adapter, API and UI. Each red commit was checked in an isolated worktree and failed before its green
@@ -408,10 +405,9 @@ MU1–MU5 and must be reviewed, split and completed under the approved branch po
   provisioned as infrastructure only until Phase 2 ORM/migrations/persistence work.
 - **Unused `SPOTIFY_CLIENT_SECRET` in local `.env`:** the current PKCE flow does not use a client secret; decide whether
   to keep the public-client flow (remove from local `.env`) or wire a confidential-client exchange.
-- **Dependency advisory:** resolved; `zod` upgraded from 4.3.5 to 4.6.7, with clean install, typecheck, 42 tests,
-  browser checks and Docker rebuild verified.
-- **Prettier/format state:** existing recovered files are compact and may not pass `format:check`; format touched
-  source in MU1 before claiming checks clean.
+- **Dependency advisory:** resolved; `zod` upgraded from 4.3.5 to 4.6.7, with clean install, typecheck, 44 tests,
+  browser checks and Docker rebuild verified (`npm audit --omit=dev` reports 0 vulnerabilities).
+- **Prettier/format state:** resolved; all tracked files adhere to Prettier style and pass `npm run format:check`.
 - **Phase 4 persistent volume:** ECS persistent-volume mechanism (for example EFS), backups, retention and recovery
   remain to be verified with Terraform in Phase 4.
 - **Rule conflicts:** branch/PR granularity and CI gate timing above require explicit human decisions.

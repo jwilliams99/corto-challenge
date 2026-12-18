@@ -72,7 +72,7 @@ npm start          # after build; serves ui/out and the API
 ## Verification recorded on 18 December 2026
 
 - `npm ci` completed with `zod` pinned to 4.6.7; `npm audit` reports no vulnerabilities.
-- `npm run check` passed: Prettier format check, TypeScript typecheck, 42 Node tests (including UI helper and synth player unit tests) and Next.js production build.
+- `npm run check` passed: Prettier format check, TypeScript typecheck, 44 Node tests (including centralised username validation, session sweeping, UI helper and synth player unit tests) and Next.js production build.
 - `npm run test:e2e` passed: mocked Spotify/MetaBrainz/OpenRouter browser checks for host/guest flow, listening consent toggle, grounded recommendation display, invite and guest request, Concerts/Merch stubs and cancelled sign-in.
 - Git history records red-first `[tdd-red]` → green commit pairs for contracts/providers, DJ/OpenRouter, auth, HTTP adapter, API and UI; the initial uncommitted implementation-first work was reworked before committing and the browser/UI tests were added with the UI green cycle.
 - Docker: `docker compose build` succeeded, `docker compose up -d --wait` left both `encore` and `postgres` healthy, `/api/health` returned 200, unauthenticated app routes returned 401, and Postgres data persisted across a container restart. Environment variables for Spotify, MetaBrainz and OpenRouter were present in the container.
