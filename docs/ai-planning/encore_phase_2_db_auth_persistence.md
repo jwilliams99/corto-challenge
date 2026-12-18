@@ -87,12 +87,12 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5**.
 - **Acceptance criteria:** Migration runs up cleanly on empty DB, rolls back down cleanly, and re-runs cleanly.
 - **Required validation:** Migration up/down integration test against PostgreSQL.
 
-### ⏳ 👤 MU3 · Repository layer and auth refactoring
+### ✅ 👤 MU3 · Repository layer and auth refactoring
 
-- **Status:** ⏳ In Progress
+- **Status:** ✅ Complete — KnexAccountRepository and KnexSessionRepository implemented with parameterised queries; createAuth refactored to persist sessions and accounts across server restarts
 - **Scope:** Implement `AccountRepository` and `SessionRepository` with parameterised queries; refactor `api/src/auth.ts` to use repositories.
 - **Acceptance criteria:** Sign-in, session reading, token refresh, and logout all operate against PostgreSQL; sessions survive server restart.
-- **Required validation:** Unit and integration tests in `api/src/auth.test.ts`.
+- **Required validation:** Unit and integration tests in `api/src/auth.test.ts` and `api/src/repositories/repositories.test.ts`.
 
 ### 📝 🎭 MU4 · Evaluator demo mode
 

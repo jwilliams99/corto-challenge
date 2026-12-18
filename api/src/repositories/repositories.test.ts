@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { getDb, closeDb } from '../db/connection.ts'
 import { KnexAccountRepository } from './account-repository.ts'
@@ -7,6 +7,11 @@ import { createAuth } from '../auth.ts'
 import { json } from '../test-utils.ts'
 
 const base = 'https://app.example'
+
+before(async () => {
+  const db = getDb()
+  await db.migrate.latest()
+})
 
 test('AccountRepository creates and updates accounts by spotify_id', async () => {
   const db = getDb()

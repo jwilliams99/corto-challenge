@@ -171,7 +171,8 @@ test('successful callback creates account and session, then logout invalidates i
   assert.equal(info.user.name, 'Alex')
   assert.equal(typeof info.user.id, 'string')
   assert.equal(
-    auth.current(new Request(base + '/api/none', { headers: { cookie: sessionCookie } }))?.name,
+    (await auth.current(new Request(base + '/api/none', { headers: { cookie: sessionCookie } })))
+      ?.name,
     'Alex',
   )
 
@@ -181,7 +182,7 @@ test('successful callback creates account and session, then logout invalidates i
   )
   assert.equal(logout.status, 204)
   assert.equal(
-    auth.current(new Request(base + '/api/none', { headers: { cookie: sessionCookie } })),
+    await auth.current(new Request(base + '/api/none', { headers: { cookie: sessionCookie } })),
     null,
   )
   const after = await handle(

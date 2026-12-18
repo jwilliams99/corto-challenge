@@ -76,7 +76,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (path === '/api/health' && req.method === 'GET') return Response.json({ status: 'ok' })
     const authResponse = await auth.handle(req)
     if (authResponse) return authResponse
-    const account = auth.current(req)
+    const account = await auth.current(req)
     if (!account) return error(401, 'Sign in with Spotify to use Encore')
     if (req.method === 'GET') {
       for (const feature of features) {

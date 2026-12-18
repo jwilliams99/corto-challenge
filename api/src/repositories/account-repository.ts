@@ -1,0 +1,67 @@
+import { randomBytes } from 'node:crypto'
+import type { Knex } from 'knex'
+
+export type Account = {
+  id: string
+  name: string
+}
+
+export interface AccountRepository {
+  upsertBySpotifyId(spotifyId: string, name: string): Promise<Account>
+  findById(id: string): Promise<Account | null>
+}
+
+export class KnexAccountRepository implements AccountRepository {
+  private readonly db: Knex
+
+  constructor(db: Knex) {
+    this.db = db
+  }
+
+  async upsertBySpotifyId(spotifyId: string, name: string): Promise<Account> {
+    const existing = await this.db('accounts').where({ spotify_id: spotifyId }).first()
+    if (existing) {
+      await this.db('accounts')
+        .where({ id: existing.id })
+        .update({ name, updated_at: this.db.fn.now() })
+      return { id: String(existing.id), name }
+    }
+
+    const id = randomBytes(16).toString('base64url')
+    await this.db('accounts').insert({
+      id,
+      spotify_id: spotifyId,
+      name,
+    })
+    return { id, name }
+  }
+
+  async findById(id: string): Promise<Account | null> {
+    const row = await this.db('accounts').where({ id }).first()
+    if (!row) return null
+    return { id: String(row.id), name: String(row.name) }
+  }
+}
+
+export class InMemoryAccountRepository implements AccountRepository {
+  private readonly accounts = new Map<string, Account>()
+  private readonly bySpotify = new Map<string, string>()
+
+  async upsertBySpotifyId(spotifyId: string, name: string): Promise<Account> {
+    const existingId = this.bySpotify.get(spotifyId)
+    if (existingId) {
+      const existing = this.accounts.get(existingId)!
+      existing.name = name
+      return existing
+    }
+    const id = randomBytes(16).toString('base64url')
+    const account = { id, name }
+    this.accounts.set(id, account)
+    this.bySpotify.set(spotifyId, id)
+    return account
+  }
+
+  async findById(id: string): Promise<Account | null> {
+    return this.accounts.get(id) ?? null
+  }
+}
