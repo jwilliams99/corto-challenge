@@ -17,7 +17,7 @@
     "start": "node --env-file-if-exists=.env api/src/server.ts",
     "build": "npm run build --workspace @encore/web",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"api/src/**/*.test.ts\" \"shared/src/**/*.test.ts\" \"ui/app/**/*.test.ts\"",
+    "test": "node --env-file-if-exists=.env --test \"api/src/**/*.test.ts\" \"shared/src/**/*.test.ts\" \"ui/app/**/*.test.ts\"",
     "test:e2e": "npm run build && node tests/e2e/party.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
