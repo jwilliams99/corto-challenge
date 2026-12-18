@@ -1,0 +1,75 @@
+import { z } from 'zod'
+
+export const features = ['concerts', 'merch'] as const
+export type Feature = (typeof features)[number]
+export const previewSchema = z.object({
+  feature: z.enum(features),
+  status: z.literal('coming_soon'),
+  items: z.tuple([]),
+})
+export type Preview = z.infer<typeof previewSchema>
+
+export type Track = {
+  id: string
+  title: string
+  artist: string
+  bpm: number
+  root: number
+  colour: string
+  style: string
+}
+export const modes = ['Roxy', 'Luna', 'Frankie'] as const
+export type DJ = (typeof modes)[number]
+export type Programme = { dj: DJ; tracks: Track[]; reason: string }
+export const changeSchema = z.object({ track: z.string().min(1).max(40) }).strict()
+export const roomSchema = z
+  .object({ dj: z.enum(modes), current: z.string().min(1).max(40) })
+  .strict()
+export type Party = { current: string; dj: DJ; requests: string[]; revision: number }
+
+export const listeningItemSchema = z.object({
+  id: z.string().min(1).max(40),
+  title: z.string().min(1).max(200),
+  artist: z.string().min(1).max(200),
+})
+export type ListeningItem = z.infer<typeof listeningItemSchema>
+
+export const listeningResponseSchema = z
+  .object({
+    provider: z.enum(['spotify', 'listenbrainz']),
+    usage: z.enum(['display_only', 'ai_eligible']),
+    items: z.array(listeningItemSchema),
+  })
+  .refine((value) => !(value.provider === 'spotify' && value.usage === 'ai_eligible'), {
+    message: 'Spotify data is display-only',
+  })
+export type ListeningResponse = z.infer<typeof listeningResponseSchema>
+
+export const evidenceSchema = z.object({
+  id: z.string().min(1).max(40),
+  title: z.string().min(1).max(200),
+  artist: z.string().min(1).max(200),
+  source: z.literal('listenbrainz'),
+})
+export type Evidence = z.infer<typeof evidenceSchema>
+
+export const listenbrainzConsentSchema = z.object({ shareForAi: z.boolean() }).strict()
+export type ListenbrainzConsent = z.infer<typeof listenbrainzConsentSchema>
+
+export const connectionStatusSchema = z.object({
+  connected: z.boolean(),
+  provider: z.literal('listenbrainz').nullable(),
+  username: z.string().min(1).max(64).nullable(),
+  shareForAi: z.boolean(),
+})
+export type ConnectionStatus = z.infer<typeof connectionStatusSchema>
+
+export const recommendationSchema = z.object({
+  trackId: z.string().min(1).max(40),
+  dj: z.enum(modes),
+  reason: z.string().min(1).max(500),
+  evidenceIds: z.array(z.string()).max(10),
+  source: z.enum(['model', 'fallback']),
+  revision: z.number().int().nonnegative(),
+})
+export type Recommendation = z.infer<typeof recommendationSchema>

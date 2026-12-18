@@ -1,0 +1,162 @@
+import { z } from 'zod'
+import { listeningItemSchema, type ListeningItem, type Track } from '@encore/contracts'
+
+// Original browser synth arrangements. These identifiers are local to the demo.
+export const catalogue: readonly Track[] = [
+  {
+    id: 'lights',
+    title: 'Red Lights',
+    artist: 'The Afterhours',
+    bpm: 122,
+    root: 45,
+    colour: '#ff6644',
+    style: 'Indie dance',
+  },
+  {
+    id: 'coast',
+    title: 'Pacific Drive',
+    artist: 'Northbound',
+    bpm: 106,
+    root: 50,
+    colour: '#82d8d3',
+    style: 'Synth pop',
+  },
+  {
+    id: 'orbit',
+    title: 'Low Orbit',
+    artist: 'Astral Club',
+    bpm: 96,
+    root: 43,
+    colour: '#b49bff',
+    style: 'Downtempo',
+  },
+  {
+    id: 'midnight',
+    title: 'Two Past Midnight',
+    artist: 'The Afterhours',
+    bpm: 128,
+    root: 47,
+    colour: '#f9c854',
+    style: 'House',
+  },
+  {
+    id: 'sun',
+    title: 'Sun Room',
+    artist: 'Mira Lane',
+    bpm: 115,
+    root: 48,
+    colour: '#ffa8c8',
+    style: 'Disco',
+  },
+  {
+    id: 'pulse',
+    title: 'Pulse Check',
+    artist: 'Northbound',
+    bpm: 134,
+    root: 42,
+    colour: '#c5f76d',
+    style: 'Electro',
+  },
+]
+export function isPlayable(id: string) {
+  return catalogue.some((track) => track.id === id)
+}
+
+// Policy boundaries: display data, AI-eligible data and playable audio are separate.
+export type ProviderPolicy = {
+  usage: 'display_only' | 'ai_eligible'
+  aiEligible: boolean
+  playable: boolean
+}
+export const providerPolicy = {
+  sampleCatalogue: { usage: 'display_only', aiEligible: false, playable: true },
+  spotify: { usage: 'display_only', aiEligible: false, playable: false },
+  listenbrainz: { usage: 'ai_eligible', aiEligible: true, playable: false },
+} as const satisfies Record<string, ProviderPolicy>
+
+const providerTimeoutMs = 10000
+const maxItems = 20
+
+const spotifyRecentSchema = z.object({
+  items: z.array(
+    z.object({
+      track: z.object({
+        id: z.string().min(1),
+        name: z.string().min(1),
+        artists: z.array(z.object({ name: z.string().min(1) })).min(1),
+      }),
+    }),
+  ),
+})
+
+export async function spotifyRecent(
+  accessToken: string,
+  fetcher: typeof fetch = fetch,
+): Promise<ListeningItem[]> {
+  const response = await fetcher('https://api.spotify.com/v1/me/player/recently-played?limit=20', {
+    headers: { authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(providerTimeoutMs),
+  })
+  if (!response.ok) throw new Error('Spotify listening request failed')
+  const parsed = spotifyRecentSchema.parse(await response.json())
+  const seen = new Set<string>()
+  const items: ListeningItem[] = []
+  for (const entry of parsed.items) {
+    if (seen.has(entry.track.id)) continue
+    seen.add(entry.track.id)
+    items.push(
+      listeningItemSchema.parse({
+        id: entry.track.id,
+        title: entry.track.name.trim().slice(0, 200),
+        artist: entry.track.artists[0].name.trim().slice(0, 200),
+      }),
+    )
+    if (items.length >= maxItems) break
+  }
+  return items
+}
+
+const listenbrainzRecentSchema = z.object({
+  payload: z.object({
+    listens: z.array(
+      z.object({
+        track_metadata: z.object({
+          track_name: z.string().optional(),
+          artist_name: z.string().optional(),
+        }),
+      }),
+    ),
+  }),
+})
+
+// ListenBrainz publishes listens under CC0. Recording rights and playback remain separate.
+export async function listenbrainzRecent(
+  username: string,
+  fetcher: typeof fetch = fetch,
+): Promise<ListeningItem[]> {
+  const response = await fetcher(
+    `https://api.listenbrainz.org/1/user/${encodeURIComponent(username)}/listens?count=${maxItems}`,
+    { signal: AbortSignal.timeout(providerTimeoutMs) },
+  )
+  if (!response.ok) throw new Error('ListenBrainz request failed')
+  const parsed = listenbrainzRecentSchema.parse(await response.json())
+  const seen = new Set<string>()
+  const items: ListeningItem[] = []
+  for (const listen of parsed.payload.listens) {
+    const title = listen.track_metadata.track_name?.trim()
+    const artist = listen.track_metadata.artist_name?.trim()
+    if (!title || !artist) continue
+    const key = `${artist}\u0000${title}`.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    items.push(
+      listeningItemSchema.parse({
+        id: `lb-${items.length + 1}`,
+        title: title.slice(0, 200),
+        artist: artist.slice(0, 200),
+      }),
+    )
+    if (items.length >= maxItems) break
+  }
+  return items
+}
