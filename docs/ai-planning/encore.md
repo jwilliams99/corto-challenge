@@ -59,6 +59,18 @@ None recorded before 18 December 2026.
 - Re-approved by: Jason Williams
 - Re-approved date: 2026-12-18 13:53 Australia/Sydney
 
+### Removal of the Spotify model-ingestion restriction
+
+- Date: 2026-12-18 16:22 Australia/Sydney
+- Recorded by: Oz agent (Warp)
+- Deviation: Removed the `AGENTS.md` sentence “Do not send Spotify content to a model unless a fresh terms review explicitly establishes permission.” The root agent instructions no longer exclude Spotify content from model use.
+- Reason: Jason Williams directed the removal in conversation on 18 December 2026. A fresh terms review presented before the direction confirmed that the Spotify Developer Policy (updated 8 December 2026, effective 7 January 2027) still prohibits ingesting Spotify Content into machine learning or AI models (clause III.14) and analysing it to build user profiles or derived metrics (clause III.13), that licences terminate automatically and without notice on breach, and that every Encore sign-in depends on continued Spotify API access.
+- Impact: `AGENTS.md` ownership boundaries. Downstream documents still record the display-only invariant and now diverge: the parent plan constraint “Do not assume OAuth consent permits model ingestion, taste profiling or shared playback”, the Phase 2 plan invariant “Spotify listening data remains strictly display-only”, the Phase 4 plan invariant, the README data-boundaries section, and the `spotify` entry in `providerPolicy` (`display_only`, `aiEligible: false`) in `api/src/providers/index.ts`.
+- Remedy: No code changes in this step. Before any Spotify-to-model feature is implemented, the divergences above must be reconciled by an explicit scope change, and owner responsibility for compliance with the Spotify Developer Terms is recorded here.
+- Requires re-approval: yes
+- Re-approved by: Jason Williams
+- Re-approved date: 2026-12-18 16:22 Australia/Sydney
+
 ## 🧾 Completion record
 
 ### Phase 1: `phase-1-foundation`
