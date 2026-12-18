@@ -175,7 +175,7 @@ A persistent, reconnectable party platform for Encore built on the Phase 1 found
   - **Prompt and provider boundaries:** unchanged Phase 1 controls; ListenBrainz consent persisted and checked
     before evidence is fetched or sent; Spotify content never sent to the model.
   - **Container and supply chain:** app container remains read-only rootfs with tmpfs `/tmp`; Postgres data on a named
-    volume; lockfile pins dependencies; known `zod` advisory tracked for remediation; `.dockerignore` excludes
+    volume; lockfile pins dependencies with `zod` at 4.6.7; `.dockerignore` excludes
     `.env*`; database backups/retention and ECS volume design remain Phase 4.
   - **Observability hygiene:** errors returned to clients are generic (no SQL/stack traces); logs exclude tokens,
     prompts with personal history and credentials.
@@ -390,8 +390,8 @@ until Phase 1 is complete and this plan is approved.
 - **Polling vs WebSockets:** Phase 2 retains polling unless separately approved; reconnect/latency limits should be recorded.
 - **Rule conflicts:** branch/PR granularity, CI/migration gates timing and Phase sequencing above require explicit human
   decisions.
-- **Known Phase 1 gaps:** real connected model run and Spotify access-limit verification remain outstanding; `zod` advisory
-  tracked; format state must be clean before Phase 2 begins.
+- **Known Phase 1 gaps:** real connected model run remains outstanding; live Spotify sign-in has been verified, the
+  `zod` advisory is resolved at 4.6.7, and formatting and test state are clean.
 
 ## 📝 Deviations
 

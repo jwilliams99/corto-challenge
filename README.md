@@ -71,7 +71,7 @@ npm start          # after build; serves ui/out and the API
 
 ## Verification recorded on 18 December 2026
 
-- `npm ci` completed (1 high-severity `zod` advisory remains).
+- `npm ci` completed with `zod` pinned to 4.6.7; `npm audit` reports no vulnerabilities.
 - `npm run check` passed: Prettier format check, TypeScript typecheck, 42 Node tests (including UI helper and synth player unit tests) and Next.js production build.
 - `npm run test:e2e` passed: mocked Spotify/MetaBrainz/OpenRouter browser checks for host/guest flow, listening consent toggle, grounded recommendation display, invite and guest request, Concerts/Merch stubs and cancelled sign-in.
 - Git history records red-first `[tdd-red]` → green commit pairs for contracts/providers, DJ/OpenRouter, auth, HTTP adapter, API and UI; the initial uncommitted implementation-first work was reworked before committing and the browser/UI tests were added with the UI green cycle.

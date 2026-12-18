@@ -165,7 +165,7 @@ A foundation platform for Encore that:
   - **Data and session integrity:** room TTL and cap, unique random tokens, queue revision increments,
     duplicate/current request suppression, `no-store` and security headers on responses.
   - **Container and supply chain:** app container read-only root filesystem with `/tmp` tmpfs; Postgres loopback
-    publish only; lockfile committed; known `zod` advisory tracked for remediation; no secrets in images
+    publish only; lockfile committed with `zod` upgraded to 4.6.7 (advisory remediated); no secrets in images
     (`.dockerignore` excludes `.env*`).
 - **Explicitly out of scope:** production AWS IAM/OIDC/Terraform, RDS, multi-task shared state, real commercial
   audio rights, remote synchronised playback, ticketing/commerce, observability dashboards and Phase 2 persistence
@@ -364,8 +364,8 @@ MU1–MU5 and must be reviewed, split and completed under the approved branch po
 
 ## 🧪 Evidence record (18 December 2026)
 
-- **Clean install:** `npm ci` completed; `npm audit` still reports 1 high-severity advisory in `zod` (fix outside
-  the pinned range).
+- **Clean install:** `npm ci` completed with `zod` pinned to 4.6.7; `npm audit` reports no vulnerabilities and the
+  Docker image contains the same version.
 - **Local checks:** `npm run check` passed: Prettier format check, `tsc --noEmit`, 42 Node tests (including UI helper
   and synth player unit tests), Next.js production build.
 - **TDD remediation:** the initial uncommitted implementation-first work breached `TEST_DRIVEN_DEVELOPMENT.md`. It
@@ -408,8 +408,8 @@ MU1–MU5 and must be reviewed, split and completed under the approved branch po
   provisioned as infrastructure only until Phase 2 ORM/migrations/persistence work.
 - **Unused `SPOTIFY_CLIENT_SECRET` in local `.env`:** the current PKCE flow does not use a client secret; decide whether
   to keep the public-client flow (remove from local `.env`) or wire a confidential-client exchange.
-- **Dependency advisory:** `zod` has a known high-severity advisory below fixed version; decide whether to upgrade
-  before Phase 1 handover.
+- **Dependency advisory:** resolved; `zod` upgraded from 4.3.5 to 4.6.7, with clean install, typecheck, 42 tests,
+  browser checks and Docker rebuild verified.
 - **Prettier/format state:** existing recovered files are compact and may not pass `format:check`; format touched
   source in MU1 before claiming checks clean.
 - **Phase 4 persistent volume:** ECS persistent-volume mechanism (for example EFS), backups, retention and recovery
