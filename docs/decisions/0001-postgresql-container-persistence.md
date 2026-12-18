@@ -17,10 +17,9 @@ a persistent volume in ECS instead.
 - Locally, run PostgreSQL as a separate container in `compose.yaml`, backed by the
   named Docker volume `postgres-data` and published only on loopback
   (`127.0.0.1:5433`).
-- In AWS, run PostgreSQL in ECS with a persistent volume attached to the task
-  rather than using Amazon RDS. The volume mechanism (for example EFS), backups,
-  retention and recovery are to be verified and reviewed with the Terraform in
-  phase 4.
+- In AWS, run PostgreSQL in ECS with an Amazon EFS persistent volume attached to the task
+  rather than using Amazon RDS. Both the unified application container (serving static UI and API on port 3000)
+  and PostgreSQL run in ECS Fargate; backups, retention and recovery are managed via Terraform in Phase 6.
 
 ## Consequences
 
@@ -29,6 +28,6 @@ a persistent volume in ECS instead.
 - The API still uses in-memory stores in phase 1. Application persistence,
   an ORM/data-access layer and versioned reversible migrations are phase 2 work
   and must follow the migration rules before any schema is created.
-- ECS persistent storage and backup/restore must be designed before the phase 4
+- ECS persistent storage (Amazon EFS) and backup/restore must be designed before the Phase 6
   deployment; a single persistent volume also constrains task scaling and
   availability.
