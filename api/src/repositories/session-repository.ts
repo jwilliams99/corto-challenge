@@ -44,8 +44,12 @@ export function encryptToken(plain: string): string {
   return `${iv.toString('base64url')}:${tag.toString('base64url')}:${encrypted.toString('base64url')}`
 }
 
-export function decryptToken(payload: string): string {
+export function decryptToken(
+  payload: string,
+  warn: (message: string) => void = console.warn,
+): string {
   const parts = payload.split(':')
+  // Legacy plaintext rows predate token encryption; silent pass-through is expected.
   if (parts.length !== 3) return payload
   const [ivStr, tagStr, cipherStr] = parts
   try {
@@ -56,6 +60,11 @@ export function decryptToken(payload: string): string {
     decipher.setAuthTag(tag)
     return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8')
   } catch {
+    // Wrong encryption key or corrupted row. Emit a fixed diagnostic that never
+    // echoes payload or key material, and preserve the degraded pass-through.
+    warn(
+      'encore: session token decryption failed (wrong ENCORE_TOKEN_KEY or corrupted row); stored value returned unchanged',
+    )
     return payload
   }
 }
