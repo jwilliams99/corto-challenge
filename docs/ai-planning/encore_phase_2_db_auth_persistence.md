@@ -80,9 +80,9 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5**.
 - **Acceptance criteria:** Knex connects cleanly to local PostgreSQL container; migration commands run without error.
 - **Required validation:** Connection test, `npm run typecheck`.
 
-### 📝 📜 MU2 · Auth and sessions schema migration
+### ⏳ 📜 MU2 · Auth and sessions schema migration
 
-- **Status:** 📝 Pending Approval
+- **Status:** ⏳ In Progress
 - **Scope:** Create reversible migration creating `accounts`, `sessions`, and `listening_connections` tables with proper foreign keys, constraints, and indexes.
 - **Acceptance criteria:** Migration runs up cleanly on empty DB, rolls back down cleanly, and re-runs cleanly.
 - **Required validation:** Migration up/down integration test against PostgreSQL.
