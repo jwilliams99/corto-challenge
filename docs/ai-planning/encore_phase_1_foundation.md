@@ -233,7 +233,8 @@ MU1–MU5 and must be reviewed, split and completed under the approved branch po
 - **Steps:**
   - Extend `shared/src/index.ts` with schemas and types — ✅ Complete.
   - Add provider policy constants and Spotify/ListenBrainz adapters in `api/src/providers` — ✅ Complete.
-  - Add shared contract and provider unit tests for valid, empty, malformed and failing responses — ✅ Complete.
+  - Add shared contract and provider unit tests for valid, empty, malformed and failing responses — ✅ Complete
+    (committed red-first before implementation).
 - **Acceptance criteria:** schemas parse valid payloads and reject invalid input; Spotify is never AI-eligible;
   ListenBrainz is AI-eligible only under consent; sample catalogue remains the playable source; provider failures
   map to graceful API errors without leaking internals; adapters enforce timeout and item bounds.
@@ -289,7 +290,7 @@ MU1–MU5 and must be reviewed, split and completed under the approved branch po
 - **Steps:**
   - Implement/maintain `fairRotation`, `fallbackRecommendation` and `recommendNext` — ✅ Complete.
   - Add DJ unit tests for all model success and failure paths, prompt privacy boundary, evidence/candidate checks
-    and fallback determinism — ✅ Complete.
+    and fallback determinism — ✅ Complete (committed red-first before implementation).
   - Add API integration tests for recommendation auth, consent gating, provider failure, model success and stale
     queue revision fallback — ✅ Complete.
   - Record a baseline comparison scenario and the known model-failure improvement — ✅ Complete (see evidence record).
@@ -310,7 +311,8 @@ MU1–MU5 and must be reviewed, split and completed under the approved branch po
   accessible states.
 - **Steps:**
   - Add listening connection and recent-data UI with privacy copy and provider boundary labels — ✅ Complete
-    (MetaBrainz OAuth connect, consent toggle, disconnect, Spotify display-only list).
+    (MetaBrainz OAuth connect, consent toggle, disconnect, Spotify display-only list; UI helper and synth player unit
+    tests added red-first).
   - Add host recommendation panel with source label (`model` vs `fallback`), reason and evidence count/IDs — ✅ Complete.
   - Verify host/guest journeys in separate browser contexts and mobile viewport — ✅ Complete (Playwright with mocked
     providers; live Spotify/MetaBrainz account sign-in remains outstanding).
@@ -364,8 +366,14 @@ MU1–MU5 and must be reviewed, split and completed under the approved branch po
 
 - **Clean install:** `npm ci` completed; `npm audit` still reports 1 high-severity advisory in `zod` (fix outside
   the pinned range).
-- **Local checks:** `npm run check` passed: Prettier format check, `tsc --noEmit`, 37 Node tests, Next.js production
-  build.
+- **Local checks:** `npm run check` passed: Prettier format check, `tsc --noEmit`, 42 Node tests (including UI helper
+  and synth player unit tests), Next.js production build.
+- **TDD remediation:** the initial uncommitted implementation-first work breached `TEST_DRIVEN_DEVELOPMENT.md`. It
+  was reworked before committing into red-first `[tdd-red]` → green commit pairs for contracts/providers, DJ/OpenRouter,
+  auth, HTTP adapter, API and UI. Each red commit was checked in an isolated worktree and failed before its green
+  commit passed; the browser journey test was included with the UI red commit and passed after the UI green commit. The
+  historical process breach is recorded here rather than hidden; the configuration/docs foundation commit is a
+  documented TDD exception for infrastructure/documentation with no testable unit boundary.
 - **Browser checks:** `npm run test:e2e` passed with mocked Spotify, MetaBrainz and OpenRouter providers:
   host sign-in and listening room, Spotify display-only list, MetaBrainz OAuth connection, AI-sharing toggle,
   ListenBrainz recent evidence, grounded model recommendation display, queueing the suggested track, host playback
