@@ -1,0 +1,61 @@
+# 🎵 Encore implementation plan
+
+**18 December 2026 · MySubscriptions take-home**
+
+| State                                               | Approver       | Approval date                       |
+| --------------------------------------------------- | -------------- | ----------------------------------- |
+| Phase 1 approved with connected data and OpenRouter | Jason Williams | 18 December 2026 (Australia/Sydney) |
+
+Jason asked to begin, then explicitly moved connected data and OpenRouter into phase 1. He also specified that every user must register with Encore through Spotify sign-in before using the app. This approval covers phase 1 as revised below. Later phases retain their own review boundaries.
+
+## 🎯 Outcome
+
+A Spotify-authenticated Encore user can try a labelled sample listening party without connecting an additional music data source. A real connected account can inspect recent listening data and receive a recommendation generated through OpenRouter from data whose terms permit that use. The app explains the recommendation using checked evidence and falls back to a fair ordering when the model fails. A registered host plays authorised audio in one browser and invites a registered guest to request a song. Concerts and Merch remain visible UI and API stubs.
+
+The sample experience and the connected-data result must be clearly distinguishable. A deterministic playlist or fictional history cannot satisfy the connected AI requirement.
+
+## 📌 Decisions and constraints
+
+- **Repository:** This checkout is authoritative. The separate prototype named in `Encore-Handoff.md` is read-only recovery material. Review files before copying them; never transfer its `.git`, dependencies, build output, caches or secrets. Keep API-only DJ and provider modules inside `api/`; only contracts shared with the UI live in `shared/`.
+- **Registration and music data:** Every user, including invited guests, signs in with Spotify before using Encore. The server creates an Encore account linked to the verified Spotify identity. Keep sessions separate from provider tokens. Check current provider terms and access limits before implementation. Do not assume OAuth consent permits model ingestion, taste profiling or shared playback. Test a separate MusicBrainz/ListenBrainz connection as a possible recent-data path for AI. Confirm an active account and permitted use before presenting it as live. Spotify's approved-user limit may constrain public reviewer access and must be reported honestly.
+- **Model:** Call OpenRouter on the server with a bounded set of eligible candidate IDs and minimal, consented evidence. Keep API keys server-side. Validate returned IDs, evidence, uniqueness, factual links and queue revision. The model cannot grant access or control playback. Use a deterministic fair rotation on invalid output, timeout or unavailable service.
+- **Audio:** The recovered prototype uses original browser synthesised loops. Use that catalogue for the sample party while rights for other recordings are unresolved. One browser connected to speakers is the first playback arrangement.
+- **Rooms:** The API owns invitations, host permissions, queue state and expiry. A restart currently loses the prototype's in-memory rooms; document this until persistence is implemented.
+- **Persistence:** PostgreSQL runs as a separate container, not Amazon RDS. Locally it is a Compose service with a named persistent volume (`postgres-data`). In AWS it will run in ECS with a persistent volume attached to the task. The volume mechanism (for example EFS), backups and retention are to be verified and reviewed with the Terraform in phase 4.
+- **Privacy:** Keep private history out of party state by default. Let the listener choose what to share. Do not log tokens, prompts containing personal history or model credentials. Provide disconnect and deletion controls with real account integration.
+- **Delivery:** Make the local Docker build the primary run and test path in phase 1. Keep one monorepo. Prepare AWS infrastructure and CI/CD in a later phase. Do not push, deploy or provision resources without Jason's authorisation.
+
+## 🗺️ Phases
+
+Each phase uses `plan/encore/phase-<n>-<name>` and one PR. Start each phase from the merged predecessor. Record its PR, validation and merge date here when completed.
+
+| Phase                    | State          | Scope                                                                                                                                                                                                                                                                                                                                                                        | Evidence required                                                                                                                                                                                                                                                                                    |
+| ------------------------ | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 · `phase-1-foundation` | 🟡 In Progress | Recover reviewed prototype files and configuration; add current README, `AGENTS.md` and architecture decisions. Make Docker the primary local run path. Implement Spotify registration for hosts and guests, real permitted recent data, a server-side OpenRouter insight with checked evidence, and meaningful API, DJ and browser tests. Keep Concerts and Merch as stubs. | Clean install, typecheck, build, Docker image and container smoke test, registered host and guest walkthrough, denied sign-in, two-account isolation, empty and failed provider states, a real connected model run, malformed and timed-out model output, baseline comparison and known limitations. |
+| 2 · `phase-2-party`      | 🔵 Not Started | Complete host and guest flow, queue revisions, invitation revocation and persistence.                                                                                                                                                                                                                                                                                        | Two-browser mobile flow, forbidden host actions, duplicate requests, expiry, stale revision, reconnect and playback checks.                                                                                                                                                                          |
+| 3 · `phase-3-djs`        | 🔵 Not Started | Add user-created DJ personality prompts and refine consent, evidence display and fair party ordering. Add speech only when the core flow is sound and rights permit it.                                                                                                                                                                                                      | Prompt isolation, malicious metadata, misleading title match, fairness scenarios and accessibility checks.                                                                                                                                                                                           |
+| 4 · `phase-4-delivery`   | 🔵 Not Started | Container, Terraform, GitHub Actions, access controls, hosted reviewer path and submission materials.                                                                                                                                                                                                                                                                        | Clean CI build, Terraform validation and reviewed plan, smoke test, rollback, measured slowest API response and short demo.                                                                                                                                                                          |
+
+## 🌱 Git base and publication
+
+Jason approved the one-time local bootstrap exception on 18 December 2026. Commit `2fa5a2c` establishes `main` with only the starter README, documentation index and ignore file. Phase 1 is based on that commit. The GitHub repository had no branches when checked. Do not publish the bootstrap or phase branch without separate authorisation.
+
+## ⚠️ Deviations
+
+None recorded before 18 December 2026.
+
+### PostgreSQL container persistence
+
+- Date: 2026-12-18 13:53 Australia/Sydney
+- Recorded by: OpenCode agent
+- Deviation: Persistence backend confirmed as PostgreSQL in a separate container rather than Amazon RDS. The local Compose environment adds a PostgreSQL service with a persistent named volume; the planned AWS deployment will attach a persistent volume to the ECS task instead of using RDS.
+- Reason: Jason Williams chose PostgreSQL in a container with a persistent volume in ECS.
+- Impact: Phase 1 local Docker environment and Compose configuration; Phase 2 persistence; Phase 4 AWS infrastructure and delivery.
+- Remedy: No schema or application persistence changes in this step; ORM, migrations and API persistence remain phase 2 work. The ECS persistent-volume mechanism, backups and retention are to be reviewed in phase 4.
+- Requires re-approval: yes
+- Re-approved by: Jason Williams
+- Re-approved date: 2026-12-18 13:53 Australia/Sydney
+
+## 🧾 Completion record
+
+For each phase, record the exact changed files, checks and results, failures, unresolved decisions, PR and merge date. Use conventional commits with factual bullets and `NO-TICKET` until a tracker exists. Do not claim that the scaffold is a connected AI app.

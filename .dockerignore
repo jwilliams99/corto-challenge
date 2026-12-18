@@ -1,0 +1,15 @@
+.git
+node_modules
+**/.next
+**/out
+.env*
+*.log
+coverage
+playwright-report
+test-results
+docs
+infra
+tests
+README.md
+AGENTS.md
+Encore-Handoff.md

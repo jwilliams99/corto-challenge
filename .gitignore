@@ -35,3 +35,17 @@ yarn-error.log*
 
 # os
 .DS_Store
+
+# Terraform and credentials
+.terraform/
+*.tfstate*
+*.tfplan
+*.tfvars
+*.tfvars.json
+crash.log
+*.pem
+*.key
+.aws/
+
+# AI findings of the codebase
+findings*

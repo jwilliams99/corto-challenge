@@ -1,13 +1,91 @@
-# MySubscriptions
+# Encore
 
-A connected-services dashboard with AI insights — take-home assignment.
+Encore is a social music app built around an AI DJ. A host plays music in the browser and invites friends to request songs. The signature experience is a recommendation grounded in real, authorised listening data, with an explanation that names the evidence behind the choice.
 
-## Status
+This is the **MySubscriptions take-home project**. Phase 1 foundation work is implemented locally in this checkout: Spotify registration, the sample party flow, display-only Spotify recent plays, MetaBrainz OAuth → ListenBrainz AI evidence, server-side OpenRouter recommendations with validated evidence and deterministic fallback, Concerts/Merch stubs, and a Docker Compose environment with PostgreSQL. It is not deployed, not pushed and not yet verified with a live account-to-model run in this checkout. See the [private handoff](Encore-Handoff.md) for recovery history and interview notes.
 
-🟡 Planning. Implementation begins once the plan in `docs/ai-planning/` is
-approved.
+## First experience
 
-## Documentation
+1. A listener registers with Encore through Spotify sign-in. Hosts and invited guests both need an Encore account before using the app.
+2. The listener can inspect recent Spotify plays (display-only) and separately connect a MetaBrainz identity with explicit consent so ListenBrainz recent listens can be used as DJ evidence.
+3. The host chooses a DJ preset, plays original browser synth loops and shares an expiring invitation.
+4. A registered guest makes a request. The host can ask the DJ for a next-track recommendation; the API validates the model's track and evidence IDs and falls back to deterministic fair rotation when consent, configuration, provider data or valid model output is unavailable.
 
-See [`docs/`](docs/README.md) for the planning documents, architecture notes
-and decision records.
+A sample/fallback result is clearly labelled separately from a connected model result. Concerts and Merch remain visible `coming_soon` screens and API responses.
+
+## Data, model and playback boundaries
+
+- **Spotify** provides Encore registration and display-only recent plays. Spotify content is never sent to the model or marked AI-eligible.
+- **MetaBrainz OAuth** verifies the listener's MusicBrainz identity, mapped to ListenBrainz recent listens, which are published under CC0 and used as DJ evidence only when the listener enables sharing.
+- **OpenRouter** is called server-side with bounded candidate track IDs and minimal consented evidence. API keys stay server-side. Model output must contain a candidate track ID, unique non-empty evidence IDs from the allowed evidence set and a bounded reason; invalid, timed-out, errored or stale-revision output falls back to deterministic fair rotation.
+- **Audio** uses original synthesised loops in the browser. Commercial recording rights and remote synchronised playback require separate decisions.
+
+## Architecture
+
+```
+ui/      Next.js static export (React views, Web Audio synth player, invite/guest flow,
+         listening consent UI, recommendation display)
+api/     Node HTTP service: Spotify auth, MetaBrainz OAuth, party rooms, provider policy,
+         OpenRouter DJ pipeline, deterministic fallback
+shared/  Zod schemas and types consumed by both UI and API
+infra/   Phase 4 infrastructure notes; local Docker/Postgres is the Phase 1 run path
+tests/   Browser checks (two browser contexts with mocked external providers)
+```
+
+Key modules: `api/src/auth.ts` (Spotify PKCE sessions), `api/src/musicbrainz.ts` (MetaBrainz OAuth client),
+`api/src/providers/index.ts` (display/AI/playable policy and recent-data adapters),
+`api/src/dj/index.ts` (presets and fair rotation), `api/src/dj/openrouter.ts` (model request/validation/fallback),
+`api/src/api.ts` (authoritative API and room state), `api/src/http.ts` (static/API HTTP adapter).
+
+## Local setup
+
+Requirements: Node ≥ 24.12, npm ≥ 10, Docker with Compose.
+
+Copy `.env.example` to `.env` and set local values. Never commit `.env`.
+
+Required variables:
+
+- `HOST`, `PORT` (defaults `127.0.0.1`, `3000`).
+- `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD` (generate locally; Compose runs PostgreSQL on `127.0.0.1:5433` with the `postgres-data` volume).
+- `SPOTIFY_CLIENT_ID`, `SPOTIFY_REDIRECT_URI` (default `http://127.0.0.1:3000/api/auth/spotify/callback`).
+- `METABRAINZ_CLIENT_ID`, `METABRAINZ_CLIENT_SECRET`, `METABRAINZ_REDIRECT_URI` (default `http://127.0.0.1:3000/api/auth/musicbrainz/callback`; it must match the redirect URI registered with the MetaBrainz application).
+- `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`.
+- `SPOTIFY_CLIENT_SECRET` is not read by the current PKCE flow; keep it out of the app unless the client exchange is changed.
+
+Docker (primary local run path):
+
+```sh
+docker compose up --build -d --wait
+# open http://127.0.0.1:3000
+docker compose down
+```
+
+Node path:
+
+```sh
+npm ci
+npm run check      # format:check, typecheck, tests, production build
+npm run test:e2e   # browser checks (requires a Playwright browser)
+npm start          # after build; serves ui/out and the API
+```
+
+## Verification recorded on 18 December 2026
+
+- `npm ci` completed (1 high-severity `zod` advisory remains).
+- `npm run check` passed: Prettier format check, TypeScript typecheck, 37 Node tests and Next.js production build.
+- `npm run test:e2e` passed: mocked Spotify/MetaBrainz/OpenRouter browser checks for host/guest flow, listening consent toggle, grounded recommendation display, invite and guest request, and cancelled sign-in.
+- Docker: `docker compose build` succeeded, `docker compose up -d --wait` left both `encore` and `postgres` healthy, `/api/health` returned 200, unauthenticated app routes returned 401, and Postgres data persisted across a container restart. Environment variables for Spotify, MetaBrainz and OpenRouter were present in the container.
+
+## Limitations and known gaps
+
+- Accounts, sessions, rooms and listening connections are still in memory; a restart loses them. PostgreSQL is provisioned as a container only until Phase 2 persistence work.
+- No real live Spotify sign-in or MetaBrainz OAuth/OpenRouter round trip has been verified in this checkout yet; browser and API tests use mocks. Spotify app access limits and a real permitted ListenBrainz account must be confirmed for reviewer access.
+- User-created DJ personality prompts and speech are Phase 3 work; Phase 1 uses three deterministic presets.
+- Playback uses one host browser with original synth loops. Remote synchronised playback, commercial recordings, mobile background playback and WebSockets are not implemented.
+- No AWS infrastructure, Terraform, CI/CD workflows or public deployment exist yet (Phase 4). No live API timing has been measured.
+- Concerts and Merch are `coming_soon` stubs only.
+- `docs/ai-planning/encore_phase_1_foundation.md` records pending rule decisions (CI gate wiring and merge-unit branch/PR granularity) and the outstanding real connected model evidence.
+
+## Delivery evidence still required
+
+The submission needs a public repository, a hosted link if feasible, a verified connected-data AI insight, a screenshot or short demo, measured slowest API response and a 1/5/20-day roadmap. No live timing or connected-account result has been verified in this checkout.
