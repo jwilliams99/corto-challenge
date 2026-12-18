@@ -1,3 +1,4 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import type { Knex } from 'knex'
 import type { Account } from './account-repository.ts'
 
@@ -25,6 +26,40 @@ export interface SessionRepository {
   sweepExpired(now: number): Promise<void>
 }
 
+export function hashSessionKey(key: string): string {
+  return createHash('sha256').update(key).digest('hex')
+}
+
+const tokenSecret =
+  process.env.ENCORE_TOKEN_KEY ||
+  process.env.ENCORE_SESSION_SECRET ||
+  'encore-dev-token-encryption-secret-32b'
+const encryptionKey = createHash('sha256').update(tokenSecret).digest()
+
+export function encryptToken(plain: string): string {
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', encryptionKey, iv)
+  const encrypted = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()])
+  const tag = cipher.getAuthTag()
+  return `${iv.toString('base64url')}:${tag.toString('base64url')}:${encrypted.toString('base64url')}`
+}
+
+export function decryptToken(payload: string): string {
+  const parts = payload.split(':')
+  if (parts.length !== 3) return payload
+  const [ivStr, tagStr, cipherStr] = parts
+  try {
+    const iv = Buffer.from(ivStr, 'base64url')
+    const tag = Buffer.from(tagStr, 'base64url')
+    const ciphertext = Buffer.from(cipherStr, 'base64url')
+    const decipher = createDecipheriv('aes-256-gcm', encryptionKey, iv)
+    decipher.setAuthTag(tag)
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8')
+  } catch {
+    return payload
+  }
+}
+
 export class KnexSessionRepository implements SessionRepository {
   private readonly db: Knex
 
@@ -34,10 +69,10 @@ export class KnexSessionRepository implements SessionRepository {
 
   async create(key: string, data: CreateSessionInput): Promise<void> {
     await this.db('sessions').insert({
-      key,
+      key: hashSessionKey(key),
       account_id: data.accountId,
-      access_token: data.access,
-      refresh_token: data.refresh,
+      access_token: encryptToken(data.access),
+      refresh_token: encryptToken(data.refresh),
       token_expires_at: data.tokenExpires,
       expires_at: data.expires,
     })
@@ -46,7 +81,7 @@ export class KnexSessionRepository implements SessionRepository {
   async find(key: string, now: number): Promise<SessionData | null> {
     const row = await this.db('sessions')
       .join('accounts', 'accounts.id', 'sessions.account_id')
-      .where('sessions.key', key)
+      .where('sessions.key', hashSessionKey(key))
       .andWhere('sessions.expires_at', '>', now)
       .select(
         'sessions.key',
@@ -63,8 +98,8 @@ export class KnexSessionRepository implements SessionRepository {
 
     return {
       account: { id: String(row.accountId), name: String(row.accountName) },
-      access: String(row.access),
-      refresh: String(row.refresh),
+      access: decryptToken(String(row.access)),
+      refresh: decryptToken(String(row.refresh)),
       tokenExpires: Number(row.tokenExpires),
       expires: Number(row.expires),
     }
@@ -76,15 +111,19 @@ export class KnexSessionRepository implements SessionRepository {
     refresh: string,
     tokenExpires: number,
   ): Promise<void> {
-    await this.db('sessions').where({ key }).update({
-      access_token: access,
-      refresh_token: refresh,
-      token_expires_at: tokenExpires,
-    })
+    await this.db('sessions')
+      .where({ key: hashSessionKey(key) })
+      .update({
+        access_token: encryptToken(access),
+        refresh_token: encryptToken(refresh),
+        token_expires_at: tokenExpires,
+      })
   }
 
   async delete(key: string): Promise<void> {
-    await this.db('sessions').where({ key }).delete()
+    await this.db('sessions')
+      .where({ key: hashSessionKey(key) })
+      .delete()
   }
 
   async sweepExpired(now: number): Promise<void> {
@@ -114,14 +153,15 @@ export class InMemorySessionRepository implements SessionRepository {
   }
 
   async create(key: string, data: CreateSessionInput): Promise<void> {
-    this.sessions.set(key, { ...data })
+    this.sessions.set(hashSessionKey(key), { ...data })
   }
 
   async find(key: string, now: number): Promise<SessionData | null> {
-    const session = this.sessions.get(key)
+    const hashedKey = hashSessionKey(key)
+    const session = this.sessions.get(hashedKey)
     if (!session) return null
     if (session.expires <= now) {
-      this.sessions.delete(key)
+      this.sessions.delete(hashedKey)
       return null
     }
     const account = await this.accounts.findById(session.accountId)
@@ -141,7 +181,7 @@ export class InMemorySessionRepository implements SessionRepository {
     refresh: string,
     tokenExpires: number,
   ): Promise<void> {
-    const session = this.sessions.get(key)
+    const session = this.sessions.get(hashSessionKey(key))
     if (session) {
       session.access = access
       session.refresh = refresh
@@ -150,7 +190,7 @@ export class InMemorySessionRepository implements SessionRepository {
   }
 
   async delete(key: string): Promise<void> {
-    this.sessions.delete(key)
+    this.sessions.delete(hashSessionKey(key))
   }
 
   async sweepExpired(now: number): Promise<void> {

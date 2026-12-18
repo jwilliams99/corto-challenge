@@ -2,7 +2,7 @@ import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { getDb, closeDb } from '../db/connection.ts'
 import { KnexAccountRepository } from './account-repository.ts'
-import { KnexSessionRepository } from './session-repository.ts'
+import { KnexSessionRepository, hashSessionKey } from './session-repository.ts'
 import { createAuth } from '../auth.ts'
 import { json } from '../test-utils.ts'
 
@@ -25,16 +25,17 @@ test('AccountRepository creates and updates accounts by spotify_id', async () =>
     const found = await repo.findById(account.id)
     assert.deepEqual(found, account)
 
-    // Upserting same spotify_id updates name and preserves account ID
+    // Upserting same spotify_id updates name and preserves account ID atomically
     const updated = await repo.upsertBySpotifyId('sp-test-1', 'Alex Renamed')
     assert.equal(updated.id, account.id)
     assert.equal(updated.name, 'Alex Renamed')
   } finally {
+    await db('accounts').where({ spotify_id: 'sp-test-1' }).delete()
     await closeDb()
   }
 })
 
-test('SessionRepository creates, reads, updates tokens, and deletes sessions', async () => {
+test('SessionRepository creates, reads, updates tokens, and deletes sessions with token at-rest encryption and hashed keys', async () => {
   const db = getDb()
   const accountRepo = new KnexAccountRepository(db)
   const sessionRepo = new KnexSessionRepository(db)
@@ -51,22 +52,90 @@ test('SessionRepository creates, reads, updates tokens, and deletes sessions', a
       expires: Date.now() + 14400000,
     })
 
+    // Verify session key is hashed at rest (not stored plaintext)
+    const rawDbRow = await db('sessions')
+      .where({ key: hashSessionKey(key) })
+      .first()
+    assert.ok(rawDbRow)
+    assert.notEqual(rawDbRow.key, key)
+    assert.equal(rawDbRow.key, hashSessionKey(key))
+
+    // Verify access and refresh tokens are encrypted at rest in PostgreSQL
+    assert.notEqual(rawDbRow.access_token, 'access-token-1')
+    assert.notEqual(rawDbRow.refresh_token, 'refresh-token-1')
+    assert.match(rawDbRow.access_token, /^[\w-]+:[\w-]+:[\w-]+$/)
+    assert.match(rawDbRow.refresh_token, /^[\w-]+:[\w-]+:[\w-]+$/)
+
     const active = await sessionRepo.find(key, Date.now())
     assert.ok(active)
     assert.equal(active.account.id, account.id)
     assert.equal(active.account.name, 'Session User')
     assert.equal(active.access, 'access-token-1')
+    assert.equal(active.refresh, 'refresh-token-1')
 
     // Update tokens
     await sessionRepo.updateTokens(key, 'access-token-2', 'refresh-token-2', Date.now() + 7200000)
     const refreshed = await sessionRepo.find(key, Date.now())
     assert.equal(refreshed?.access, 'access-token-2')
+    assert.equal(refreshed?.refresh, 'refresh-token-2')
 
     // Delete session
     await sessionRepo.delete(key)
     const deleted = await sessionRepo.find(key, Date.now())
     assert.equal(deleted, null)
   } finally {
+    await db('sessions')
+      .where({
+        account_id:
+          (await db('accounts').where({ spotify_id: 'sp-session-user' }).first())?.id ?? '',
+      })
+      .delete()
+    await db('accounts').where({ spotify_id: 'sp-session-user' }).delete()
+    await closeDb()
+  }
+})
+
+test('SessionRepository find returns null for expired session in database', async () => {
+  const db = getDb()
+  const accountRepo = new KnexAccountRepository(db)
+  const sessionRepo = new KnexSessionRepository(db)
+
+  try {
+    const account = await repoCreateAccount(accountRepo, 'sp-expired-user', 'Expired User')
+    const key = 'sess-expired-' + Date.now()
+
+    await sessionRepo.create(key, {
+      accountId: account.id,
+      access: 'expired-access',
+      refresh: 'expired-refresh',
+      tokenExpires: 1000,
+      expires: 2000,
+    })
+
+    // Assert find returns null when clock is past expires_at, even though row exists in DB
+    const found = await sessionRepo.find(key, 3000)
+    assert.equal(found, null)
+
+    // Row is still in database before sweep
+    const rawRow = await db('sessions')
+      .where({ key: hashSessionKey(key) })
+      .first()
+    assert.ok(rawRow)
+
+    // Sweep removes expired rows
+    await sessionRepo.sweepExpired(3000)
+    const sweptRow = await db('sessions')
+      .where({ key: hashSessionKey(key) })
+      .first()
+    assert.equal(sweptRow, undefined)
+  } finally {
+    await db('sessions')
+      .where({
+        account_id:
+          (await db('accounts').where({ spotify_id: 'sp-expired-user' }).first())?.id ?? '',
+      })
+      .delete()
+    await db('accounts').where({ spotify_id: 'sp-expired-user' }).delete()
     await closeDb()
   }
 })
@@ -138,6 +207,11 @@ test('createAuth persists sessions to PostgreSQL surviving auth instance restart
     assert.equal(sessionBody.authenticated, true)
     assert.equal(sessionBody.user.name, 'Persistent Listener')
   } finally {
+    const account = await db('accounts').where({ spotify_id: 'sp-persist-user' }).first()
+    if (account) {
+      await db('sessions').where({ account_id: account.id }).delete()
+      await db('accounts').where({ id: account.id }).delete()
+    }
     await closeDb()
   }
 })

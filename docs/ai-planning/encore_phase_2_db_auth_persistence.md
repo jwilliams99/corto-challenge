@@ -110,12 +110,13 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5**.
 
 ## 📊 Verification matrix
 
-| Evidence required                                      | Merge unit | Current state       |
-| ------------------------------------------------------ | ---------- | ------------------- |
-| Knex migrations on clean and existing DB with rollback | MU1, MU2   | 📝 Pending Approval |
-| Persistent sessions across restart                     | MU3        | 📝 Pending Approval |
-| Evaluator demo mode without external credentials       | MU4        | ✅ Complete         |
-| Full test suite green (`check` + `e2e`)                | MU5        | 📝 Pending Approval |
+| Evidence required                                        | Merge unit | Current state       |
+| -------------------------------------------------------- | ---------- | ------------------- |
+| Knex migrations on clean and existing DB with rollback   | MU1, MU2   | ✅ Complete         |
+| Persistent sessions across restart                       | MU3        | ✅ Complete         |
+| Session key SHA-256 hashing and token at-rest encryption | MU3, MU4   | ✅ Complete         |
+| Evaluator demo mode without external credentials         | MU4        | ✅ Complete         |
+| Full test suite green (`check` + `e2e`)                  | MU5        | 📝 Pending Approval |
 
 ## ⚠️ Risks and unresolved decisions
 
