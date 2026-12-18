@@ -7,6 +7,7 @@ import {
   hashSessionKey,
   encryptToken,
   decryptToken,
+  resolveTokenEncryptionKey,
 } from './session-repository.ts'
 import { createAuth } from '../auth.ts'
 import { json } from '../test-utils.ts'
@@ -221,6 +222,7 @@ test('createAuth persists sessions to PostgreSQL surviving auth instance restart
   }
 })
 
+<<<<<<< HEAD
 test('decryptToken round-trips encrypted payloads and passes legacy plaintext through silently', () => {
   const warnings: string[] = []
   const warn = (message: string) => warnings.push(message)
@@ -252,6 +254,63 @@ test('decryptToken warns once with a non-sensitive diagnostic when decryption fa
   assert.match(warnings[0], /decryption failed/)
   for (const part of [iv, tamperedTag, ciphertext, 'access-token-value']) {
     assert.ok(!warnings[0].includes(part))
+=======
+test('resolveTokenEncryptionKey fails fast when key is missing in production', () => {
+  assert.throws(
+    () => resolveTokenEncryptionKey({ NODE_ENV: 'production' }),
+    /ENCORE_TOKEN_KEY is required in production/,
+  )
+  assert.throws(
+    () =>
+      resolveTokenEncryptionKey({
+        NODE_ENV: 'production',
+        ENCORE_TOKEN_KEY: 'encore-dev-token-encryption-secret-32b',
+      }),
+    /ENCORE_TOKEN_KEY cannot use the placeholder dev secret in production/,
+  )
+})
+
+test('resolveTokenEncryptionKey resolves custom key when provided', () => {
+  const key = resolveTokenEncryptionKey({ ENCORE_TOKEN_KEY: 'my-custom-prod-token-secret-123456' })
+  assert.equal(key.length, 32)
+})
+
+test('KnexSessionRepository invalidates sessions and returns null when key rotation fails decryption', async () => {
+  const db = getDb()
+  const accountRepo = new KnexAccountRepository(db)
+  const keyA = 'key-A-secret-value-32-bytes-long!'
+  const keyB = 'key-B-secret-value-32-bytes-long!'
+  const sessionRepoA = new KnexSessionRepository(db, { tokenKey: keyA })
+  const sessionRepoB = new KnexSessionRepository(db, { tokenKey: keyB })
+
+  try {
+    const account = await repoCreateAccount(accountRepo, 'sp-rotated-user', 'Rotated User')
+    const key = 'sess-rot-' + Date.now()
+
+    await sessionRepoA.create(key, {
+      accountId: account.id,
+      access: 'access-secret-A',
+      refresh: 'refresh-secret-A',
+      tokenExpires: Date.now() + 3600000,
+      expires: Date.now() + 14400000,
+    })
+
+    const sessionA = await sessionRepoA.find(key, Date.now())
+    assert.equal(sessionA?.access, 'access-secret-A')
+
+    const sessionB = await sessionRepoB.find(key, Date.now())
+    assert.equal(sessionB, null)
+
+    const rawRow = await db('sessions').where({ key: hashSessionKey(key) }).first()
+    assert.equal(rawRow, undefined)
+  } finally {
+    const account = await db('accounts').where({ spotify_id: 'sp-rotated-user' }).first()
+    if (account) {
+      await db('sessions').where({ account_id: account.id }).delete()
+      await db('accounts').where({ id: account.id }).delete()
+    }
+    await closeDb()
+>>>>>>> c317bb2 (test(security): add failing tests for encryption-key provisioning and fail-fast [tdd-red])
   }
 })
 
