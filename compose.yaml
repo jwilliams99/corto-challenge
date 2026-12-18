@@ -32,6 +32,12 @@ services:
       METABRAINZ_REDIRECT_URI: ${METABRAINZ_REDIRECT_URI:-http://127.0.0.1:3000/api/auth/musicbrainz/callback}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: '5432'
+      POSTGRES_USER: ${POSTGRES_USER:-encore}
+      POSTGRES_DB: ${POSTGRES_DB:-encore}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      DATABASE_URL: postgres://${POSTGRES_USER:-encore}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-encore}
     read_only: true
     tmpfs:
       - /tmp
