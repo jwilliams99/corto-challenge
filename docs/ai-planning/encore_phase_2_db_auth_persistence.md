@@ -1,0 +1,127 @@
+# 🎵 Encore phase 2 database and auth persistence plan
+
+Created: 2026-12-18 15:50 Australia/Sydney
+Completed: Not completed
+Approved by: Pending — explicit human approval required
+Approved date: Pending
+Mirrors: None
+
+This document breaks Phase 2 of [`encore.md`](encore.md) into bounded merge units,
+acceptance criteria and required validation. It is **preparation only** and does not
+authorise implementation. Where this document and the parent plan differ, the parent plan
+is authoritative until the deviation process reconciles them.
+
+## 🔵 Phase status
+
+🔵 Not Started
+
+Phase 2 follows the merged completion of Phase 1 ([`encore_phase_1_foundation.md`](encore_phase_1_foundation.md)).
+It is prepared here for review and explicit human approval; no Phase 2 implementation may begin until this plan
+is approved with its pre-implementation gates confirmed.
+
+## 🎯 Outcome
+
+A robust PostgreSQL persistence foundation and data-access layer for Encore built in accordance with
+`DATABASE_MIGRATIONS.md`, replacing ephemeral in-memory session maps and adding Evaluator Demo Mode:
+
+- **PostgreSQL Persistence & Knex ORM**: App database access is migrated to Knex with the `pg` driver
+  and versioned, reversible up/down migrations.
+- **Persistent Accounts, Sessions & Connections**: Verified Spotify identities, session tokens, and MetaBrainz
+  listening consent records persist across application restarts.
+- **Zero-Credential Evaluator Demo Mode**: A reviewer entry path that bypasses Spotify Developer Mode allowlist limits,
+  granting instant authenticated access preloaded with realistic test listening histories.
+- **Migration & Database Discipline**: Automated tests verifying migrations run cleanly on empty and existing
+  databases, with verified rollback paths.
+
+## 📦 Scope and non-goals
+
+**In scope (Phase 2):**
+
+- Knex ORM configuration and database connection pool in `api/src/db/`.
+- Reversible migration `0001_auth_sessions.ts` creating `accounts`, `sessions`, and `listening_connections` tables.
+- Repository layer (`api/src/repositories/`) with parameterised queries replacing in-memory `accounts` and `sessions` in `auth.ts`.
+- Evaluator Demo Mode (`POST /api/auth/demo`) creating a pre-populated authenticated session.
+- Migration verification tests on clean and existing databases per `DATABASE_MIGRATIONS.md`.
+
+**Out of scope (deferred to later phases):**
+
+- Room, invitation, and queue table migrations (Phase 3).
+- User musical profiles and custom DJs with personality prompts (Phase 4).
+- Conversational DJ chat and music adaptation (Phase 5).
+- AWS ECS and Terraform infrastructure (Phase 6).
+- Final latency benchmarking and submission packaging (Phase 7).
+
+## 📜 Preserved contracts and invariants
+
+- Every schema change must be represented as a versioned, reversible migration.
+- Spotify listening data remains strictly display-only and is never marked AI-eligible.
+- Session tokens are stored securely; sessions expire per TTL and can be revoked on logout.
+- No direct raw SQL in route handlers; all database calls go through repositories.
+
+## 🚦 Pre-implementation gates
+
+### 🔎 Prior-art and reuse check
+
+- **Existing modules reused:** `api/src/auth.ts`, `shared/src/index.ts`, `compose.yaml` (existing PostgreSQL service).
+- **New abstractions introduced:** Knex migration runner, `AccountRepository`, `SessionRepository`.
+
+### 🛡️ Threat model
+
+- **Assets at risk:** Session tokens, provider tokens, account identifiers.
+- **Mitigations:** Parameterised queries prevent SQL injection; sessions stored hashed with expiry; database published only on loopback.
+
+## 🧩 Merge units
+
+Execution order: **MU1 → MU2 → MU3 → MU4 → MU5**.
+
+### 📝 🗄️ MU1 · Knex ORM configuration & migration framework
+
+- **Status:** 📝 Pending Approval
+- **Scope:** Add Knex and `pg` dependencies; configure database connection pool and migration scripts (`migrate:latest`, `migrate:rollback`); verify connection to Compose PostgreSQL container.
+- **Acceptance criteria:** Knex connects cleanly to local PostgreSQL container; migration commands run without error.
+- **Required validation:** Connection test, `npm run typecheck`.
+
+### 📝 📜 MU2 · Auth and sessions schema migration
+
+- **Status:** 📝 Pending Approval
+- **Scope:** Create reversible migration creating `accounts`, `sessions`, and `listening_connections` tables with proper foreign keys, constraints, and indexes.
+- **Acceptance criteria:** Migration runs up cleanly on empty DB, rolls back down cleanly, and re-runs cleanly.
+- **Required validation:** Migration up/down integration test against PostgreSQL.
+
+### 📝 👤 MU3 · Repository layer and auth refactoring
+
+- **Status:** 📝 Pending Approval
+- **Scope:** Implement `AccountRepository` and `SessionRepository` with parameterised queries; refactor `api/src/auth.ts` to use repositories.
+- **Acceptance criteria:** Sign-in, session reading, token refresh, and logout all operate against PostgreSQL; sessions survive server restart.
+- **Required validation:** Unit and integration tests in `api/src/auth.test.ts`.
+
+### 📝 🎭 MU4 · Evaluator demo mode
+
+- **Status:** 📝 Pending Approval
+- **Scope:** Add `/api/auth/demo` endpoint creating an authenticated reviewer session preloaded with curated listening history.
+- **Acceptance criteria:** Evaluators can click demo mode on welcome screen and enter app without Spotify credentials.
+- **Required validation:** Browser test in `tests/e2e/party.mjs` and integration test in `api/src/api.test.ts`.
+
+### 📝 📋 MU5 · Verification and Phase 2 evidence record
+
+- **Status:** 📝 Pending Approval
+- **Scope:** Run full verification suite (`npm run check` and `npm run test:e2e`), verify restart persistence, record evidence in plan, and transition Phase 2 to `🟢 Complete`.
+- **Acceptance criteria:** All tests pass, build succeeds, documentation is updated, and plan is ready for merge.
+- **Required validation:** `npm run check`, `npm run test:e2e`.
+
+## 📊 Verification matrix
+
+| Evidence required                                      | Merge unit | Current state       |
+| ------------------------------------------------------ | ---------- | ------------------- |
+| Knex migrations on clean and existing DB with rollback | MU1, MU2   | 📝 Pending Approval |
+| Persistent sessions across restart                     | MU3        | 📝 Pending Approval |
+| Evaluator demo mode without external credentials       | MU4        | 📝 Pending Approval |
+| Full test suite green (`check` + `e2e`)                | MU5        | 📝 Pending Approval |
+
+## ⚠️ Risks and unresolved decisions
+
+- **PostgreSQL availability:** Local Compose container must be running for persistence tests. Tests will check container readiness or spin up an isolated test DB.
+
+## 📝 Deviations
+
+None recorded.
