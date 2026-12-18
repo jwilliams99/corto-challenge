@@ -208,6 +208,46 @@ async function connectListenBrainz(stack: Stack, cookie: string, shareForAi = tr
   return callback
 }
 
+test('evaluator demo mode provides curated listening history and connected AI sharing', async () => {
+  const stack = setup()
+  const demoResponse = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
+  assert.equal(demoResponse.status, 302)
+  assert.equal(demoResponse.headers.get('location'), '/')
+  const sessionCookie = readCookie(demoResponse, 'encore_session')!
+  assert.ok(sessionCookie)
+
+  const session = await (
+    await stack.api(makeRequest('/api/auth/session', { cookie: sessionCookie }))
+  ).json()
+  assert.equal(session.authenticated, true)
+  assert.equal(session.user.name, 'Evaluator Demo')
+
+  const connStatus = await (
+    await stack.api(makeRequest('/api/listening/connection', { cookie: sessionCookie }))
+  ).json()
+  assert.equal(connStatus.connected, true)
+  assert.equal(connStatus.provider, 'listenbrainz')
+  assert.equal(connStatus.shareForAi, true)
+
+  const spotifyRes = await stack.api(makeRequest('/api/listening/spotify', { cookie: sessionCookie }))
+  assert.equal(spotifyRes.status, 200)
+  const spotifyData = await spotifyRes.json()
+  assert.equal(spotifyData.provider, 'spotify')
+  assert.equal(spotifyData.usage, 'display_only')
+  assert.ok(Array.isArray(spotifyData.items))
+  assert.ok(spotifyData.items.length > 0)
+
+  const lbRes = await stack.api(
+    makeRequest('/api/listening/listenbrainz', { cookie: sessionCookie }),
+  )
+  assert.equal(lbRes.status, 200)
+  const lbData = await lbRes.json()
+  assert.equal(lbData.provider, 'listenbrainz')
+  assert.equal(lbData.usage, 'ai_eligible')
+  assert.ok(Array.isArray(lbData.items))
+  assert.ok(lbData.items.length > 0)
+})
+
 test('health is public and all app routes require a registered account', async () => {
   const stack = setup()
   const health = await stack.api(makeRequest('/api/health'))
