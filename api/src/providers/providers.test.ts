@@ -1,0 +1,107 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  catalogue,
+  isPlayable,
+  listenbrainzRecent,
+  providerPolicy,
+  spotifyRecent,
+} from './index.ts'
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+test('provider policy keeps display, AI and playable boundaries separate', () => {
+  assert.equal(providerPolicy.spotify.usage, 'display_only')
+  assert.equal(providerPolicy.spotify.aiEligible, false)
+  assert.equal(providerPolicy.spotify.playable, false)
+  assert.equal(providerPolicy.listenbrainz.usage, 'ai_eligible')
+  assert.equal(providerPolicy.listenbrainz.aiEligible, true)
+  assert.equal(providerPolicy.listenbrainz.playable, false)
+  assert.equal(providerPolicy.sampleCatalogue.playable, true)
+  assert.equal(isPlayable('lights'), true)
+  assert.equal(isPlayable('unknown'), false)
+  assert.equal(new Set(catalogue.map((track) => track.id)).size, catalogue.length)
+})
+
+test('spotifyRecent maps, trims and deduplicates recent tracks', async () => {
+  let requested = ''
+  let authorization = ''
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requested = String(input)
+    authorization = new Headers(init?.headers).get('authorization') ?? ''
+    return json({
+      items: [
+        {
+          track: {
+            id: 't1',
+            name: '  Song One  ',
+            artists: [{ name: 'Artist A' }, { name: 'Artist B' }],
+          },
+        },
+        { track: { id: 't1', name: 'Song One', artists: [{ name: 'Artist A' }] } },
+        { track: { id: 't2', name: 'Song Two', artists: [{ name: 'Artist C' }] } },
+      ],
+    })
+  }) as typeof fetch
+  const items = await spotifyRecent('spotify-token', fetcher)
+  assert.equal(requested, 'https://api.spotify.com/v1/me/player/recently-played?limit=20')
+  assert.equal(authorization, 'Bearer spotify-token')
+  assert.deepEqual(items, [
+    { id: 't1', title: 'Song One', artist: 'Artist A' },
+    { id: 't2', title: 'Song Two', artist: 'Artist C' },
+  ])
+})
+
+test('spotifyRecent returns empty list and throws on provider failures or malformed data', async () => {
+  const empty = (async () => json({ items: [] })) as typeof fetch
+  assert.deepEqual(await spotifyRecent('token', empty), [])
+  for (const status of [401, 403, 429, 500]) {
+    const failing = (async () => json({ error: 'provider' }, status)) as typeof fetch
+    await assert.rejects(() => spotifyRecent('token', failing))
+  }
+  const malformed = (async () => json({ items: [{ track: { id: 'x' } }] })) as typeof fetch
+  await assert.rejects(() => spotifyRecent('token', malformed))
+  const timeout = (async () => {
+    throw new DOMException('timed out', 'TimeoutError')
+  }) as typeof fetch
+  await assert.rejects(() => spotifyRecent('token', timeout))
+})
+
+test('listenbrainzRecent maps listen metadata with bounded opaque evidence IDs', async () => {
+  let requested = ''
+  const fetcher = (async (input: RequestInfo | URL) => {
+    requested = String(input)
+    return json({
+      payload: {
+        listens: [
+          { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+          { track_metadata: { track_name: 'red lights', artist_name: 'the afterhours' } },
+          { track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' } },
+          { track_metadata: { track_name: 'Missing Artist' } },
+        ],
+      },
+    })
+  }) as typeof fetch
+  const items = await listenbrainzRecent('test user', fetcher)
+  assert.equal(requested, 'https://api.listenbrainz.org/1/user/test%20user/listens?count=20')
+  assert.deepEqual(items, [
+    { id: 'lb-1', title: 'Red Lights', artist: 'The Afterhours' },
+    { id: 'lb-2', title: 'Low Orbit', artist: 'Astral Club' },
+  ])
+})
+
+test('listenbrainzRecent handles empty and failed responses', async () => {
+  const empty = (async () => json({ payload: { listens: [] } })) as typeof fetch
+  assert.deepEqual(await listenbrainzRecent('listener', empty), [])
+  for (const status of [404, 500, 503]) {
+    const failing = (async () => json({ error: 'provider' }, status)) as typeof fetch
+    await assert.rejects(() => listenbrainzRecent('listener', failing))
+  }
+  const malformed = (async () => json({ payload: {} })) as typeof fetch
+  await assert.rejects(() => listenbrainzRecent('listener', malformed))
+  const timeout = (async () => {
+    throw new DOMException('timed out', 'TimeoutError')
+  }) as typeof fetch
+  await assert.rejects(() => listenbrainzRecent('listener', timeout))
+})

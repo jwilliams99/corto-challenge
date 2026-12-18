@@ -1,0 +1,103 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  changeSchema,
+  connectionStatusSchema,
+  evidenceSchema,
+  features,
+  listenbrainzConsentSchema,
+  listeningResponseSchema,
+  previewSchema,
+  recommendationSchema,
+  roomSchema,
+} from './index.ts'
+
+test('preview schema accepts both coming_soon stubs only', () => {
+  for (const feature of features) {
+    assert.deepEqual(previewSchema.parse({ feature, status: 'coming_soon', items: [] }), {
+      feature,
+      status: 'coming_soon',
+      items: [],
+    })
+  }
+  assert.equal(
+    previewSchema.safeParse({ feature: 'concerts', status: 'live', items: [] }).success,
+    false,
+  )
+  assert.equal(
+    previewSchema.safeParse({ feature: 'tickets', status: 'coming_soon', items: [] }).success,
+    false,
+  )
+})
+
+test('room and change schemas enforce strict bounded input', () => {
+  assert.deepEqual(roomSchema.parse({ dj: 'Roxy', current: 'lights' }), {
+    dj: 'Roxy',
+    current: 'lights',
+  })
+  assert.equal(roomSchema.safeParse({ dj: 'Roxy', current: 'lights', extra: true }).success, false)
+  assert.equal(roomSchema.safeParse({ dj: 'Other', current: 'lights' }).success, false)
+  assert.equal(roomSchema.safeParse({ dj: 'Roxy', current: '' }).success, false)
+  assert.equal(changeSchema.safeParse({ track: 'x'.repeat(41) }).success, false)
+  assert.equal(changeSchema.safeParse({ track: 'sun' }).success, true)
+})
+
+test('listening and evidence schemas match provider policy shapes', () => {
+  const item = { id: 'lb-1', title: 'Red Lights', artist: 'The Afterhours' }
+  assert.equal(
+    listeningResponseSchema.parse({ provider: 'listenbrainz', usage: 'ai_eligible', items: [item] })
+      .usage,
+    'ai_eligible',
+  )
+  assert.equal(evidenceSchema.parse({ ...item, source: 'listenbrainz' }).source, 'listenbrainz')
+  assert.equal(evidenceSchema.safeParse({ ...item, source: 'spotify' }).success, false)
+  assert.equal(
+    listeningResponseSchema.safeParse({ provider: 'spotify', usage: 'ai_eligible', items: [] })
+      .success,
+    false,
+  )
+})
+
+test('listenbrainz consent schema enforces a strict boolean', () => {
+  assert.deepEqual(listenbrainzConsentSchema.parse({ shareForAi: true }), { shareForAi: true })
+  assert.equal(listenbrainzConsentSchema.safeParse({ shareForAi: 'yes' }).success, false)
+  assert.equal(
+    listenbrainzConsentSchema.safeParse({ shareForAi: true, username: 'x' }).success,
+    false,
+  )
+  assert.equal(listenbrainzConsentSchema.safeParse({}).success, false)
+})
+
+test('connection status and recommendation schemas validate shapes', () => {
+  assert.deepEqual(
+    connectionStatusSchema.parse({
+      connected: false,
+      provider: null,
+      username: null,
+      shareForAi: false,
+    }),
+    { connected: false, provider: null, username: null, shareForAi: false },
+  )
+  assert.equal(
+    recommendationSchema.safeParse({
+      trackId: 'sun',
+      dj: 'Roxy',
+      reason: 'Grounded in a shared recent listen.',
+      evidenceIds: ['lb-1'],
+      source: 'model',
+      revision: 3,
+    }).success,
+    true,
+  )
+  assert.equal(
+    recommendationSchema.safeParse({
+      trackId: 'sun',
+      dj: 'Roxy',
+      reason: 'x',
+      evidenceIds: [],
+      source: 'other',
+      revision: -1,
+    }).success,
+    false,
+  )
+})
