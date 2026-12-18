@@ -4,6 +4,12 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@encore/contracts": "*"
+    "@encore/contracts": "*",
+    "knex": "^3.1.0",
+    "pg": "^8.13.0"
+  },
+  "scripts": {
+    "migrate:latest": "knex --knexfile src/db/knexfile.ts migrate:latest",
+    "migrate:rollback": "knex --knexfile src/db/knexfile.ts migrate:rollback"
   }
 }
