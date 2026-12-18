@@ -73,9 +73,9 @@ A robust PostgreSQL persistence foundation and data-access layer for Encore buil
 
 Execution order: **MU1 → MU2 → MU3 → MU4 → MU5**.
 
-### ⏳ 🗄️ MU1 · Knex ORM configuration & migration framework
+### ✅ 🗄️ MU1 · Knex ORM configuration & migration framework
 
-- **Status:** ⏳ In Progress
+- **Status:** ✅ Complete — Knex configured with `pg` driver, pool connection helper, knexfile, and migration scripts
 - **Scope:** Add Knex and `pg` dependencies; configure database connection pool and migration scripts (`migrate:latest`, `migrate:rollback`); verify connection to Compose PostgreSQL container.
 - **Acceptance criteria:** Knex connects cleanly to local PostgreSQL container; migration commands run without error.
 - **Required validation:** Connection test, `npm run typecheck`.

@@ -21,6 +21,8 @@
     "test:e2e": "npm run build && node tests/e2e/party.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "migrate:latest": "npm run migrate:latest --workspace @encore/api",
+    "migrate:rollback": "npm run migrate:rollback --workspace @encore/api",
     "check": "npm run format:check && npm run typecheck && npm test && npm run build"
   },
   "devDependencies": {
