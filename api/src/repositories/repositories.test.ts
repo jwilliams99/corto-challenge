@@ -2,7 +2,12 @@ import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { getDb, closeDb } from '../db/connection.ts'
 import { KnexAccountRepository } from './account-repository.ts'
-import { KnexSessionRepository, hashSessionKey } from './session-repository.ts'
+import {
+  KnexSessionRepository,
+  hashSessionKey,
+  encryptToken,
+  decryptToken,
+} from './session-repository.ts'
 import { createAuth } from '../auth.ts'
 import { json } from '../test-utils.ts'
 
@@ -213,6 +218,40 @@ test('createAuth persists sessions to PostgreSQL surviving auth instance restart
       await db('accounts').where({ id: account.id }).delete()
     }
     await closeDb()
+  }
+})
+
+test('decryptToken round-trips encrypted payloads and passes legacy plaintext through silently', () => {
+  const warnings: string[] = []
+  const warn = (message: string) => warnings.push(message)
+
+  const encrypted = encryptToken('access-token-value')
+  assert.equal(decryptToken(encrypted, warn), 'access-token-value')
+  assert.equal(warnings.length, 0)
+
+  // Legacy plaintext rows predate encryption; pass-through is expected and must stay silent
+  assert.equal(decryptToken('legacy-plaintext-token', warn), 'legacy-plaintext-token')
+  assert.equal(warnings.length, 0)
+})
+
+test('decryptToken warns once with a non-sensitive diagnostic when decryption fails', () => {
+  const warnings: string[] = []
+  const warn = (message: string) => warnings.push(message)
+
+  const encrypted = encryptToken('access-token-value')
+  const [iv, tag, ciphertext] = encrypted.split(':')
+  // Flip a full byte of the auth tag so AES-GCM authentication genuinely fails
+  // (flipping the last base64url character can be lost in padding bits)
+  const tagBytes = Buffer.from(tag, 'base64url')
+  tagBytes[0] = tagBytes[0] ^ 0xff
+  const tamperedTag = tagBytes.toString('base64url')
+  const tampered = `${iv}:${tamperedTag}:${ciphertext}`
+
+  assert.equal(decryptToken(tampered, warn), tampered)
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /decryption failed/)
+  for (const part of [iv, tamperedTag, ciphertext, 'access-token-value']) {
+    assert.ok(!warnings[0].includes(part))
   }
 })
 
