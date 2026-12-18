@@ -1,0 +1,942 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createAuth } from './auth.ts'
+import { createApi } from './api.ts'
+
+const base = 'https://app.test'
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+type Handler = (url: string, init?: RequestInit) => Response | Promise<Response>
+
+const unexpected: Handler = async (url) => {
+  throw new Error('unexpected api fetch ' + url)
+}
+
+function setup(
+  options: {
+    openRouter?: { apiKey: string; model: string; timeoutMs?: number }
+    handler?: Handler
+    metaBrainz?: {
+      clientId: string
+      clientSecret: string
+      redirectUri: string
+      authorizeUrl?: string
+      tokenUrl?: string
+      userInfoUrl?: string
+    }
+  } = {},
+) {
+  let now = 0
+  let handler = options.handler ?? unexpected
+  const authFetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (url === 'https://accounts.spotify.com/api/token') {
+      const body = new URLSearchParams(String(init?.body))
+      if (body.get('grant_type') === 'authorization_code') {
+        const code = body.get('code') ?? ''
+        return json({ access_token: `at-${code}`, refresh_token: `rt-${code}`, expires_in: 3600 })
+      }
+      return json({ error: 'refresh failed' }, 400)
+    }
+    if (url === 'https://api.spotify.com/v1/me') {
+      const token = (new Headers(init?.headers).get('authorization') ?? '').replace(/^Bearer /, '')
+      const code = token.replace(/^at-/, '')
+      return json({ id: `sp-${code}`, display_name: `User ${code.toUpperCase()}` })
+    }
+    throw new Error('unexpected auth fetch ' + url)
+  }) as typeof fetch
+  const auth = createAuth({
+    clientId: 'cid',
+    redirectUri: base + '/api/auth/spotify/callback',
+    fetcher: authFetcher,
+    clock: () => now,
+  })
+  const apiFetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (url === 'https://metabrainz.org/oauth2/token') {
+      const body = new URLSearchParams(String(init?.body))
+      if (
+        body.get('grant_type') !== 'authorization_code' ||
+        body.get('client_id') !== 'mb-id' ||
+        body.get('client_secret') !== 'mb-secret' ||
+        !body.get('code_verifier')
+      )
+        return json({ error: 'invalid client' }, 400)
+      if (body.get('code') === 'fail') return json({ error: 'invalid code' }, 400)
+      return json({ access_token: 'mb-at', token_type: 'Bearer', expires_in: 3600 })
+    }
+    if (url === 'https://metabrainz.org/oauth2/userinfo') {
+      if (new Headers(init?.headers).get('authorization') !== 'Bearer mb-at')
+        return json({ error: 'unauthorised' }, 401)
+      return json({ sub: 'listener' })
+    }
+    return handler(url, init)
+  }) as typeof fetch
+  const api = createApi(auth, {
+    clock: () => now,
+    fetcher: apiFetcher,
+    openRouter: options.openRouter,
+    metaBrainz: options.metaBrainz ?? {
+      clientId: 'mb-id',
+      clientSecret: 'mb-secret',
+      redirectUri: base + '/api/auth/musicbrainz/callback',
+    },
+  })
+  return {
+    api,
+    auth,
+    advance(ms: number) {
+      now += ms
+    },
+    setHandler(next: Handler) {
+      handler = next
+    },
+  }
+}
+
+type Stack = ReturnType<typeof setup>
+
+const readCookie = (response: Response, name: string) =>
+  response.headers
+    .getSetCookie()
+    .find((cookie) => cookie.startsWith(name + '='))
+    ?.split(';')[0]
+
+async function signIn(stack: Stack, code: string) {
+  const start = await stack.api(new Request(base + '/api/auth/spotify/start'))
+  assert.equal(start.status, 302)
+  const state = new URL(start.headers.get('location')!).searchParams.get('state')!
+  const stateCookie = readCookie(start, 'encore_oauth_state')!
+  assert.ok(stateCookie)
+  const callback = await stack.api(
+    new Request(
+      `${base}/api/auth/spotify/callback?state=${encodeURIComponent(state)}&code=${encodeURIComponent(code)}`,
+      {
+        headers: { cookie: stateCookie },
+      },
+    ),
+  )
+  assert.equal(callback.status, 302)
+  assert.equal(callback.headers.get('location'), '/')
+  const sessionCookie = readCookie(callback, 'encore_session')!
+  assert.ok(sessionCookie)
+  const info = await (
+    await stack.api(new Request(base + '/api/auth/session', { headers: { cookie: sessionCookie } }))
+  ).json()
+  assert.equal(info.authenticated, true)
+  return { sessionCookie, account: info.user as { id: string; name: string } }
+}
+
+type RequestOptions = {
+  method?: string
+  cookie?: string
+  token?: string
+  hostKey?: string
+  body?: unknown
+  contentType?: string
+}
+
+function makeRequest(path: string, options: RequestOptions = {}) {
+  const headers: Record<string, string> = {}
+  if (options.cookie) headers.cookie = options.cookie
+  if (options.token) headers.authorization = 'Bearer ' + options.token
+  if (options.hostKey) headers['x-host-key'] = options.hostKey
+  if (options.body !== undefined)
+    headers['content-type'] = options.contentType ?? 'application/json'
+  const body =
+    options.body === undefined
+      ? undefined
+      : typeof options.body === 'string'
+        ? options.body
+        : JSON.stringify(options.body)
+  return new Request(base + path, { method: options.method ?? 'GET', headers, body })
+}
+
+async function createRoom(
+  stack: Stack,
+  cookie: string,
+  body: unknown = { dj: 'Roxy', current: 'lights' },
+) {
+  const response = await stack.api(makeRequest('/api/party', { method: 'POST', cookie, body }))
+  assert.equal(response.status, 201)
+  return (await response.json()) as { guest: string; host: string }
+}
+
+async function beginListenBrainz(stack: Stack, cookie: string, shareForAi = true) {
+  const response = await stack.api(
+    makeRequest('/api/auth/musicbrainz/start?share=' + (shareForAi ? '1' : '0'), { cookie }),
+  )
+  assert.equal(response.status, 302)
+  const location = new URL(response.headers.get('location')!)
+  const state = location.searchParams.get('state')!
+  const stateCookie = readCookie(response, 'encore_mb_state')!
+  assert.ok(stateCookie)
+  return { response, location, state, stateCookie }
+}
+
+async function completeListenBrainz(
+  stack: Stack,
+  cookie: string,
+  options: { shareForAi?: boolean; code?: string } = {},
+) {
+  const began = await beginListenBrainz(stack, cookie, options.shareForAi ?? true)
+  const callback = await stack.api(
+    makeRequest(
+      `/api/auth/musicbrainz/callback?state=${encodeURIComponent(began.state)}&code=${encodeURIComponent(options.code ?? 'good')}`,
+      { cookie: cookie + '; ' + began.stateCookie },
+    ),
+  )
+  return { began, callback }
+}
+
+async function connectListenBrainz(stack: Stack, cookie: string, shareForAi = true) {
+  const { began, callback } = await completeListenBrainz(stack, cookie, { shareForAi })
+  assert.equal(began.location.origin, 'https://metabrainz.org')
+  assert.equal(began.location.pathname, '/oauth2/authorize')
+  assert.equal(began.location.searchParams.get('client_id'), 'mb-id')
+  assert.equal(began.location.searchParams.get('response_type'), 'code')
+  assert.equal(began.location.searchParams.get('scope'), 'profile')
+  assert.equal(began.location.searchParams.get('code_challenge_method'), 'S256')
+  assert.equal(
+    began.location.searchParams.get('redirect_uri'),
+    base + '/api/auth/musicbrainz/callback',
+  )
+  assert.match(began.location.searchParams.get('code_challenge') ?? '', /^[\w-]{43}$/)
+  assert.equal(callback.status, 302)
+  assert.equal(callback.headers.get('location'), '/?view=listening&listenbrainz=connected')
+  assert.ok(callback.headers.getSetCookie().some((value) => value.startsWith('encore_mb_state=;')))
+  return callback
+}
+
+test('health is public and all app routes require a registered account', async () => {
+  const stack = setup()
+  const health = await stack.api(makeRequest('/api/health'))
+  assert.equal(health.status, 200)
+  assert.deepEqual(await health.json(), { status: 'ok' })
+  const session = await stack.api(makeRequest('/api/auth/session'))
+  assert.deepEqual(await session.json(), { authenticated: false, user: null })
+  for (const [path, method] of [
+    ['/api/programmes', 'GET'],
+    ['/api/concerts', 'GET'],
+    ['/api/merch', 'GET'],
+    ['/api/listening/connection', 'GET'],
+    ['/api/listening/spotify', 'GET'],
+    ['/api/listening/listenbrainz', 'GET'],
+    ['/api/auth/musicbrainz/start', 'GET'],
+    ['/api/auth/musicbrainz/callback', 'GET'],
+    ['/api/party', 'POST'],
+    ['/api/party', 'GET'],
+  ] as const) {
+    const response = await stack.api(
+      makeRequest(path, {
+        method,
+        body: method === 'POST' ? { dj: 'Roxy', current: 'lights' } : undefined,
+      }),
+    )
+    assert.equal(response.status, 401, `${method} ${path}`)
+  }
+})
+
+test('stubs and programmes keep their contracts', async () => {
+  const stack = setup()
+  const { sessionCookie } = await signIn(stack, 'a')
+  for (const feature of ['concerts', 'merch']) {
+    const response = await stack.api(makeRequest('/api/' + feature, { cookie: sessionCookie }))
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { feature, status: 'coming_soon', items: [] })
+  }
+  const programmes = await (
+    await stack.api(makeRequest('/api/programmes', { cookie: sessionCookie }))
+  ).json()
+  assert.deepEqual(
+    programmes.map((item: { dj: string }) => item.dj),
+    ['Roxy', 'Luna', 'Frankie'],
+  )
+  assert.equal(programmes[0].tracks.length, 6)
+})
+
+test('host and guest party flow tracks revisions and suppresses duplicates', async () => {
+  const stack = setup()
+  const owner = await signIn(stack, 'owner')
+  const guest = await signIn(stack, 'guest')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  assert.match(keys.guest, /^[\w-]{32}$/)
+  assert.match(keys.host, /^[\w-]{32}$/)
+
+  const read = await stack.api(
+    makeRequest('/api/party', { cookie: guest.sessionCookie, token: keys.guest }),
+  )
+  assert.equal(read.status, 200)
+  assert.deepEqual(await read.json(), { current: 'lights', dj: 'Roxy', requests: [], revision: 1 })
+
+  const requested = await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: guest.sessionCookie,
+      token: keys.guest,
+      body: { track: 'sun' },
+    }),
+  )
+  assert.equal(requested.status, 200)
+  const requestedBody = await requested.json()
+  assert.deepEqual(requestedBody.requests, ['sun'])
+  assert.equal(requestedBody.revision, 2)
+
+  const duplicate = await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: guest.sessionCookie,
+      token: keys.guest,
+      body: { track: 'sun' },
+    }),
+  )
+  assert.equal((await duplicate.json()).revision, 2)
+
+  const currentRequest = await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: guest.sessionCookie,
+      token: keys.guest,
+      body: { track: 'lights' },
+    }),
+  )
+  assert.deepEqual(await currentRequest.json(), {
+    current: 'lights',
+    dj: 'Roxy',
+    requests: ['sun'],
+    revision: 2,
+  })
+
+  const unknown = await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: guest.sessionCookie,
+      token: keys.guest,
+      body: { track: 'nope' },
+    }),
+  )
+  assert.equal(unknown.status, 400)
+
+  const updated = await stack.api(
+    makeRequest('/api/party/current', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+      body: { current: 'sun', dj: 'Luna' },
+    }),
+  )
+  assert.equal(updated.status, 200)
+  assert.deepEqual(await updated.json(), { current: 'sun', dj: 'Luna', requests: [], revision: 3 })
+
+  const closed = await stack.api(
+    makeRequest('/api/party', {
+      method: 'DELETE',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+    }),
+  )
+  assert.equal(closed.status, 200)
+  assert.deepEqual(await closed.json(), { closed: true })
+  const afterClose = await stack.api(
+    makeRequest('/api/party', { cookie: guest.sessionCookie, token: keys.guest }),
+  )
+  assert.equal(afterClose.status, 404)
+})
+
+test('party input validation rejects invalid bodies and content types', async () => {
+  const stack = setup()
+  const { sessionCookie } = await signIn(stack, 'a')
+  const nonJson = await stack.api(
+    makeRequest('/api/party', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: '{',
+      contentType: 'text/plain',
+    }),
+  )
+  assert.equal(nonJson.status, 415)
+  const invalid = await stack.api(
+    makeRequest('/api/party', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { dj: 'Roxy', current: 'nope' },
+    }),
+  )
+  assert.equal(invalid.status, 400)
+  const badDj = await stack.api(
+    makeRequest('/api/party', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { dj: 'Nobody', current: 'lights' },
+    }),
+  )
+  assert.equal(badDj.status, 400)
+  const malformed = await stack.api(
+    makeRequest('/api/party', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: '{',
+      contentType: 'application/json',
+    }),
+  )
+  assert.equal(malformed.status, 400)
+  const missingKeys = await stack.api(
+    makeRequest('/api/party', { cookie: sessionCookie, token: 'x'.repeat(32) }),
+  )
+  assert.equal(missingKeys.status, 404)
+})
+
+test('two accounts are isolated for host actions, sessions and listening connections', async () => {
+  const stack = setup()
+  const owner = await signIn(stack, 'alice')
+  const other = await signIn(stack, 'bob')
+  assert.notEqual(owner.account.id, other.account.id)
+  const keys = await createRoom(stack, owner.sessionCookie)
+
+  const guestView = await stack.api(
+    makeRequest('/api/party', { cookie: other.sessionCookie, token: keys.guest }),
+  )
+  assert.equal(guestView.status, 200)
+
+  const forgedHost = await stack.api(
+    makeRequest('/api/party/current', {
+      method: 'POST',
+      cookie: other.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+      body: { current: 'sun', dj: 'Roxy' },
+    }),
+  )
+  assert.equal(forgedHost.status, 403)
+  const forgedClose = await stack.api(
+    makeRequest('/api/party', {
+      method: 'DELETE',
+      cookie: other.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+    }),
+  )
+  assert.equal(forgedClose.status, 403)
+  const forgedRecommendation = await stack.api(
+    makeRequest('/api/party/recommendation', {
+      method: 'POST',
+      cookie: other.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+      body: {},
+    }),
+  )
+  assert.equal(forgedRecommendation.status, 403)
+
+  const wrongHostKey = await stack.api(
+    makeRequest('/api/party/current', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: 'x'.repeat(32),
+      body: { current: 'sun', dj: 'Roxy' },
+    }),
+  )
+  assert.equal(wrongHostKey.status, 403)
+  const noToken = await stack.api(makeRequest('/api/party', { cookie: other.sessionCookie }))
+  assert.equal(noToken.status, 404)
+
+  await connectListenBrainz(stack, owner.sessionCookie)
+  const otherStatus = await stack.api(
+    makeRequest('/api/listening/connection', { cookie: other.sessionCookie }),
+  )
+  assert.deepEqual(await otherStatus.json(), {
+    connected: false,
+    provider: null,
+    username: null,
+    shareForAi: false,
+  })
+  const otherDelete = await stack.api(
+    makeRequest('/api/listening/listenbrainz', { method: 'DELETE', cookie: other.sessionCookie }),
+  )
+  assert.equal((await otherDelete.json()).connected, false)
+  const ownerStatus = await stack.api(
+    makeRequest('/api/listening/connection', { cookie: owner.sessionCookie }),
+  )
+  assert.deepEqual(await ownerStatus.json(), {
+    connected: true,
+    provider: 'listenbrainz',
+    username: 'listener',
+    shareForAi: true,
+  })
+  const otherRecent = await stack.api(
+    makeRequest('/api/listening/listenbrainz', { cookie: other.sessionCookie }),
+  )
+  assert.equal(otherRecent.status, 409)
+})
+
+test('room expiry and the hundred-room cap are enforced', async () => {
+  const stack = setup()
+  const first = await signIn(stack, 'a')
+  const room = await createRoom(stack, first.sessionCookie)
+  stack.advance(60 * 60 * 1000)
+  const renewed = await signIn(stack, 'a')
+  stack.advance(3 * 60 * 60 * 1000 + 1)
+  const expired = await stack.api(
+    makeRequest('/api/party', { cookie: renewed.sessionCookie, token: room.guest }),
+  )
+  assert.equal(expired.status, 404)
+  for (let index = 0; index < 100; index++) {
+    const response = await stack.api(
+      makeRequest('/api/party', {
+        method: 'POST',
+        cookie: renewed.sessionCookie,
+        body: { dj: 'Roxy', current: 'lights' },
+      }),
+    )
+    assert.equal(response.status, 201)
+  }
+  const overLimit = await stack.api(
+    makeRequest('/api/party', {
+      method: 'POST',
+      cookie: renewed.sessionCookie,
+      body: { dj: 'Roxy', current: 'lights' },
+    }),
+  )
+  assert.equal(overLimit.status, 429)
+})
+
+function listeningHandler(
+  mode: 'ok' | 'empty' | 'fail' | 'spotify-ok' | 'spotify-empty' | 'spotify-fail',
+): Handler {
+  return async (url, init) => {
+    if (url.startsWith('https://api.listenbrainz.org/')) {
+      if (mode === 'fail') return json({ error: 'down' }, 500)
+      if (mode === 'empty') return json({ payload: { listens: [] } })
+      return json({
+        payload: {
+          listens: [
+            { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+            { track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' } },
+          ],
+        },
+      })
+    }
+    if (url.startsWith('https://api.spotify.com/')) {
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer at-a')
+      if (mode === 'spotify-empty') return json({ items: [] })
+      if (mode === 'spotify-ok') {
+        return json({
+          items: [
+            {
+              track: {
+                id: 'sp-track',
+                name: 'Spotify Song',
+                artists: [{ name: 'Spotify Artist' }],
+              },
+            },
+          ],
+        })
+      }
+      return json({ error: 'down' }, 500)
+    }
+    throw new Error('unexpected api fetch ' + url)
+  }
+}
+
+test('MetaBrainz OAuth connection, consent states, recent listens and disconnect', async () => {
+  const stack = setup({ handler: listeningHandler('ok') })
+  const { sessionCookie } = await signIn(stack, 'a')
+  const initial = await stack.api(
+    makeRequest('/api/listening/connection', { cookie: sessionCookie }),
+  )
+  assert.equal((await initial.json()).connected, false)
+
+  const nonJson = await stack.api(
+    makeRequest('/api/listening/listenbrainz', {
+      method: 'POST',
+      cookie: sessionCookie,
+      contentType: 'text/plain',
+      body: 'x',
+    }),
+  )
+  assert.equal(nonJson.status, 415)
+  const noConnection = await stack.api(
+    makeRequest('/api/listening/listenbrainz', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { shareForAi: false },
+    }),
+  )
+  assert.equal(noConnection.status, 409)
+
+  await connectListenBrainz(stack, sessionCookie, true)
+  const connected = await stack.api(
+    makeRequest('/api/listening/connection', { cookie: sessionCookie }),
+  )
+  assert.deepEqual(await connected.json(), {
+    connected: true,
+    provider: 'listenbrainz',
+    username: 'listener',
+    shareForAi: true,
+  })
+  const recent = await stack.api(
+    makeRequest('/api/listening/listenbrainz', { cookie: sessionCookie }),
+  )
+  assert.equal(recent.status, 200)
+  assert.deepEqual(await recent.json(), {
+    provider: 'listenbrainz',
+    usage: 'ai_eligible',
+    items: [
+      { id: 'lb-1', title: 'Red Lights', artist: 'The Afterhours' },
+      { id: 'lb-2', title: 'Low Orbit', artist: 'Astral Club' },
+    ],
+  })
+
+  const invalidConsent = await stack.api(
+    makeRequest('/api/listening/listenbrainz', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { shareForAi: 'yes' },
+    }),
+  )
+  assert.equal(invalidConsent.status, 400)
+  const updated = await stack.api(
+    makeRequest('/api/listening/listenbrainz', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { shareForAi: false },
+    }),
+  )
+  assert.deepEqual(await updated.json(), {
+    connected: true,
+    provider: 'listenbrainz',
+    username: 'listener',
+    shareForAi: false,
+  })
+  const displayOnly = await (
+    await stack.api(makeRequest('/api/listening/listenbrainz', { cookie: sessionCookie }))
+  ).json()
+  assert.equal(displayOnly.usage, 'display_only')
+
+  const disconnected = await stack.api(
+    makeRequest('/api/listening/listenbrainz', { method: 'DELETE', cookie: sessionCookie }),
+  )
+  assert.equal((await disconnected.json()).connected, false)
+  const missing = await stack.api(
+    makeRequest('/api/listening/listenbrainz', { cookie: sessionCookie }),
+  )
+  assert.equal(missing.status, 409)
+})
+
+test('MetaBrainz OAuth rejects unconfigured, denied, invalid, expired, failed and cross-account callbacks', async () => {
+  const unconfigured = setup({
+    metaBrainz: { clientId: '', clientSecret: '', redirectUri: '' },
+  })
+  const first = await signIn(unconfigured, 'first')
+  const unavailable = await unconfigured.api(
+    makeRequest('/api/auth/musicbrainz/start', { cookie: first.sessionCookie }),
+  )
+  assert.equal(unavailable.status, 503)
+
+  const stack = setup({ handler: listeningHandler('ok') })
+  const owner = await signIn(stack, 'owner')
+  const other = await signIn(stack, 'other')
+
+  const deniedBegin = await beginListenBrainz(stack, owner.sessionCookie)
+  const denied = await stack.api(
+    makeRequest(`/api/auth/musicbrainz/callback?state=${deniedBegin.state}&error=access_denied`, {
+      cookie: owner.sessionCookie + '; ' + deniedBegin.stateCookie,
+    }),
+  )
+  assert.equal(denied.headers.get('location'), '/?view=listening&listenbrainz=denied')
+
+  const invalidBegin = await beginListenBrainz(stack, owner.sessionCookie)
+  const mismatched = await stack.api(
+    makeRequest(`/api/auth/musicbrainz/callback?state=${invalidBegin.state}&code=good`, {
+      cookie: owner.sessionCookie + '; encore_mb_state=wrong',
+    }),
+  )
+  assert.equal(mismatched.headers.get('location'), '/?view=listening&listenbrainz=invalid')
+
+  const expiredBegin = await beginListenBrainz(stack, owner.sessionCookie)
+  stack.advance(600001)
+  const expired = await stack.api(
+    makeRequest(`/api/auth/musicbrainz/callback?state=${expiredBegin.state}&code=good`, {
+      cookie: owner.sessionCookie + '; ' + expiredBegin.stateCookie,
+    }),
+  )
+  assert.equal(expired.headers.get('location'), '/?view=listening&listenbrainz=invalid')
+
+  const failedBegin = await beginListenBrainz(stack, owner.sessionCookie)
+  const failed = await stack.api(
+    makeRequest(`/api/auth/musicbrainz/callback?state=${failedBegin.state}&code=fail`, {
+      cookie: owner.sessionCookie + '; ' + failedBegin.stateCookie,
+    }),
+  )
+  assert.equal(failed.headers.get('location'), '/?view=listening&listenbrainz=failed')
+
+  const crossBegin = await beginListenBrainz(stack, owner.sessionCookie)
+  const cross = await stack.api(
+    makeRequest(`/api/auth/musicbrainz/callback?state=${crossBegin.state}&code=good`, {
+      cookie: other.sessionCookie + '; ' + crossBegin.stateCookie,
+    }),
+  )
+  assert.equal(cross.headers.get('location'), '/?view=listening&listenbrainz=invalid')
+
+  for (const account of [owner, other]) {
+    const status = await (
+      await stack.api(makeRequest('/api/listening/connection', { cookie: account.sessionCookie }))
+    ).json()
+    assert.equal(status.connected, false)
+  }
+})
+
+test('provider failures and empty listening states return graceful responses', async () => {
+  const stack = setup({ handler: listeningHandler('fail') })
+  const { sessionCookie } = await signIn(stack, 'a')
+  await connectListenBrainz(stack, sessionCookie, true)
+  const failed = await stack.api(
+    makeRequest('/api/listening/listenbrainz', { cookie: sessionCookie }),
+  )
+  assert.equal(failed.status, 502)
+  assert.deepEqual(await failed.json(), { error: 'ListenBrainz listening data unavailable' })
+  const spotifyFailed = await stack.api(
+    makeRequest('/api/listening/spotify', { cookie: sessionCookie }),
+  )
+  assert.equal(spotifyFailed.status, 502)
+  assert.deepEqual(await spotifyFailed.json(), { error: 'Spotify listening data unavailable' })
+
+  stack.setHandler(listeningHandler('empty'))
+  const empty = await stack.api(
+    makeRequest('/api/listening/listenbrainz', { cookie: sessionCookie }),
+  )
+  assert.equal(empty.status, 200)
+  assert.deepEqual(await empty.json(), {
+    provider: 'listenbrainz',
+    usage: 'ai_eligible',
+    items: [],
+  })
+
+  stack.setHandler(listeningHandler('spotify-empty'))
+  const spotifyEmpty = await stack.api(
+    makeRequest('/api/listening/spotify', { cookie: sessionCookie }),
+  )
+  assert.equal(spotifyEmpty.status, 200)
+  assert.deepEqual(await spotifyEmpty.json(), {
+    provider: 'spotify',
+    usage: 'display_only',
+    items: [],
+  })
+})
+
+test('Spotify recent data is display-only and handles expiry and failure', async () => {
+  const stack = setup({ handler: listeningHandler('spotify-ok') })
+  const { sessionCookie } = await signIn(stack, 'a')
+  const recent = await stack.api(makeRequest('/api/listening/spotify', { cookie: sessionCookie }))
+  assert.equal(recent.status, 200)
+  assert.deepEqual(await recent.json(), {
+    provider: 'spotify',
+    usage: 'display_only',
+    items: [{ id: 'sp-track', title: 'Spotify Song', artist: 'Spotify Artist' }],
+  })
+
+  stack.setHandler(listeningHandler('spotify-fail'))
+  const failed = await stack.api(makeRequest('/api/listening/spotify', { cookie: sessionCookie }))
+  assert.equal(failed.status, 502)
+
+  stack.advance(3601 * 1000)
+  const expired = await stack.api(makeRequest('/api/listening/spotify', { cookie: sessionCookie }))
+  assert.equal(expired.status, 502)
+  assert.deepEqual(await expired.json(), { error: 'Spotify listening data unavailable' })
+})
+
+test('recommendation falls back without consent or provider access', async () => {
+  const stack = setup({ openRouter: { apiKey: 'test-key', model: 'test/model' } })
+  const owner = await signIn(stack, 'owner')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  const callRecommendation = () =>
+    stack.api(
+      makeRequest('/api/party/recommendation', {
+        method: 'POST',
+        cookie: owner.sessionCookie,
+        token: keys.guest,
+        hostKey: keys.host,
+        body: {},
+      }),
+    )
+  const fallback = await callRecommendation()
+  assert.equal(fallback.status, 200)
+  assert.deepEqual(await fallback.json(), {
+    trackId: 'midnight',
+    dj: 'Roxy',
+    reason:
+      'No permitted listening evidence is shared; fair rotation chose the next track without model inference.',
+    evidenceIds: [],
+    source: 'fallback',
+    revision: 1,
+  })
+
+  await connectListenBrainz(stack, owner.sessionCookie, false)
+  const displayOnly = await callRecommendation()
+  assert.equal(displayOnly.status, 200)
+  assert.equal((await displayOnly.json()).source, 'fallback')
+
+  stack.setHandler(listeningHandler('fail'))
+  await connectListenBrainz(stack, owner.sessionCookie, true)
+  const providerFailure = await callRecommendation()
+  const providerBody = await providerFailure.json()
+  assert.equal(providerBody.source, 'fallback')
+  assert.match(providerBody.reason, /ListenBrainz listening data was unavailable/)
+})
+
+test('recommendation validates and returns grounded model output', async () => {
+  let modelRequest: { url: string; init?: RequestInit } | undefined
+  const stack = setup({
+    openRouter: { apiKey: 'test-key', model: 'test/model' },
+    handler: async (url, init) => {
+      if (url.startsWith('https://api.listenbrainz.org/')) {
+        return json({
+          payload: {
+            listens: [
+              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              { track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' } },
+            ],
+          },
+        })
+      }
+      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
+        modelRequest = { url, init }
+        return json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  trackId: 'sun',
+                  evidenceIds: ['lb-1'],
+                  reason: 'Shares an artist with your recent listen.',
+                }),
+              },
+            },
+          ],
+        })
+      }
+      throw new Error('unexpected api fetch ' + url)
+    },
+  })
+  const owner = await signIn(stack, 'owner')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  await connectListenBrainz(stack, owner.sessionCookie, true)
+  const response = await stack.api(
+    makeRequest('/api/party/recommendation', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+      body: {},
+    }),
+  )
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), {
+    trackId: 'sun',
+    dj: 'Roxy',
+    reason: 'Shares an artist with your recent listen.',
+    evidenceIds: ['lb-1'],
+    source: 'model',
+    revision: 1,
+  })
+  assert.ok(modelRequest)
+  assert.equal(new Headers(modelRequest.init?.headers).get('authorization'), 'Bearer test-key')
+  const body = JSON.parse(String(modelRequest.init?.body))
+  const userPayload = JSON.parse(body.messages[1].content)
+  assert.deepEqual(
+    userPayload.evidence.map((item: { id: string }) => item.id),
+    ['lb-1', 'lb-2'],
+  )
+  assert.equal(
+    userPayload.candidates.some((item: { id: string }) => item.id === 'lights'),
+    false,
+  )
+  assert.equal(String(modelRequest.init?.body).includes('test-key'), false)
+})
+
+test('invalid model output falls back and stale revisions discard model output', async () => {
+  const stack = setup({
+    openRouter: { apiKey: 'test-key', model: 'test/model' },
+    handler: async (url) => {
+      if (url.startsWith('https://api.listenbrainz.org/')) {
+        return json({
+          payload: {
+            listens: [
+              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+            ],
+          },
+        })
+      }
+      return json({ choices: [{ message: { content: 'not json' } }] })
+    },
+  })
+  const owner = await signIn(stack, 'owner')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  await connectListenBrainz(stack, owner.sessionCookie, true)
+  const recommendation = () =>
+    stack.api(
+      makeRequest('/api/party/recommendation', {
+        method: 'POST',
+        cookie: owner.sessionCookie,
+        token: keys.guest,
+        hostKey: keys.host,
+        body: {},
+      }),
+    )
+  const invalid = await (await recommendation()).json()
+  assert.equal(invalid.source, 'fallback')
+  assert.match(invalid.reason, /invalid response/)
+  assert.equal(invalid.revision, 1)
+
+  let nestedRequest: Promise<Response> | undefined
+  let guestCookie = ''
+  const guest = await signIn(stack, 'guest')
+  guestCookie = guest.sessionCookie
+  stack.setHandler(async (url) => {
+    if (url.startsWith('https://api.listenbrainz.org/')) {
+      return json({
+        payload: {
+          listens: [
+            { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+          ],
+        },
+      })
+    }
+    if (url === 'https://openrouter.ai/api/v1/chat/completions') {
+      nestedRequest = stack.api(
+        makeRequest('/api/party/requests', {
+          method: 'POST',
+          cookie: guestCookie,
+          token: keys.guest,
+          body: { track: 'sun' },
+        }),
+      )
+      const changed = await nestedRequest
+      assert.equal(changed.status, 200)
+      return json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                trackId: 'midnight',
+                evidenceIds: ['lb-1'],
+                reason: 'Stale choice.',
+              }),
+            },
+          },
+        ],
+      })
+    }
+    throw new Error('unexpected api fetch ' + url)
+  })
+  const stale = await (await recommendation()).json()
+  assert.equal(stale.source, 'fallback')
+  assert.equal(stale.trackId, 'sun')
+  assert.equal(stale.revision, 2)
+  assert.match(stale.reason, /queue changed/)
+  assert.ok(nestedRequest)
+})
