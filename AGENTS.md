@@ -19,7 +19,7 @@ Read `Encore-Handoff.md`, `README.md`, `docs/README.md` and the active plan in `
 - `tests/e2e`: host and guest journeys in separate browser contexts.
 - `infra` and `.github/workflows`: reviewed infrastructure and CI/CD when the delivery phase begins.
 
-Keep Concerts and Merch visible as UI and API `coming_soon` stubs. Do not add ticketing or commerce. Keep private listening history separate from party context; share only the selected, permitted evidence. Do not send Spotify content to a model unless a fresh terms review explicitly establishes permission.
+Keep Concerts and Merch visible as UI and API `coming_soon` stubs. Do not add ticketing or commerce. Keep private listening history separate from party context; share only the selected, permitted evidence.
 
 Every host and invited guest must register with Encore through Spotify sign-in before using the app. A separate music data connection may supply permitted AI evidence. Do not bypass registration for the sample party.
 
