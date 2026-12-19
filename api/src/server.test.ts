@@ -30,7 +30,11 @@ test('startServer executes pending database migrations before listening', async 
     const afterSessions = await testDb.schema.hasTable('sessions')
     assert.equal(afterSessions, true, 'sessions table must exist after startServer migration')
     const afterConnections = await testDb.schema.hasTable('listening_connections')
-    assert.equal(afterConnections, true, 'listening_connections table must exist after startServer migration')
+    assert.equal(
+      afterConnections,
+      true,
+      'listening_connections table must exist after startServer migration',
+    )
 
     // Verify HTTP server is listening
     assert.ok(server.listening, 'server must be listening')
