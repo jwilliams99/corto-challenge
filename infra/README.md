@@ -57,6 +57,6 @@ Set `CLOUDFLARE_API_TOKEN` in your environment, then:
 ```sh
 cd infra/cloudflare
 terraform init
-terraform plan -var="cloudflare_account_id=..." -var="cloudflare_zone_id=..." -var="domain=encore.yourdomain.com" -var="alb_dns_name=..." -var='allowed_user_emails=["reviewer@example.com"]'
+terraform plan -var="cloudflare_account_id=..." -var="cloudflare_zone_id=..." -var="domain=hitsbyencore.com" -var="alb_dns_name=..." -var='allowed_user_emails=["reviewer@example.com"]'
 terraform apply
 ```

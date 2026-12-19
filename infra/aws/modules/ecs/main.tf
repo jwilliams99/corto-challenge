@@ -59,6 +59,44 @@ resource "aws_ecs_task_definition" "app" {
         }
       ]
 
+      environment = [
+        { name = "NODE_ENV", value = "production" },
+        { name = "HOST", value = "0.0.0.0" },
+        { name = "PORT", value = "3000" },
+        { name = "POSTGRES_HOST", value = "127.0.0.1" },
+        { name = "POSTGRES_PORT", value = "5432" },
+        { name = "POSTGRES_DB", value = "encore" },
+        { name = "POSTGRES_USER", value = "encore" }
+      ]
+
+      # Level 2 Secrets Injection: ECS agent injects values from Secrets Manager into process.env at task boot
+      secrets = [
+        {
+          name      = "ENCORE_TOKEN_KEY"
+          valueFrom = "${var.app_secrets_arn}:ENCORE_TOKEN_KEY::"
+        },
+        {
+          name      = "POSTGRES_PASSWORD"
+          valueFrom = "${var.db_secrets_arn}:POSTGRES_PASSWORD::"
+        },
+        {
+          name      = "SPOTIFY_CLIENT_ID"
+          valueFrom = "${var.app_secrets_arn}:SPOTIFY_CLIENT_ID::"
+        },
+        {
+          name      = "SPOTIFY_CLIENT_SECRET"
+          valueFrom = "${var.app_secrets_arn}:SPOTIFY_CLIENT_SECRET::"
+        },
+        {
+          name      = "OPENROUTER_API_KEY"
+          valueFrom = "${var.app_secrets_arn}:OPENROUTER_API_KEY::"
+        },
+        {
+          name      = "METABRAINZ_CLIENT_SECRET"
+          valueFrom = "${var.app_secrets_arn}:METABRAINZ_CLIENT_SECRET::"
+        }
+      ]
+
       mountPoints = [
         {
           sourceVolume  = "tmpfs"
@@ -116,6 +154,18 @@ resource "aws_ecs_task_definition" "postgres" {
           containerPort = 5432
           hostPort      = 5432
           protocol      = "tcp"
+        }
+      ]
+
+      environment = [
+        { name = "POSTGRES_DB", value = "encore" },
+        { name = "POSTGRES_USER", value = "encore" }
+      ]
+
+      secrets = [
+        {
+          name      = "POSTGRES_PASSWORD"
+          valueFrom = "${var.db_secrets_arn}:POSTGRES_PASSWORD::"
         }
       ]
 

@@ -58,3 +58,13 @@ variable "app_image" {
   default     = "node:24-alpine"
   description = "Docker image for Encore unified container"
 }
+
+variable "app_secrets_arn" {
+  type        = string
+  description = "ARN of Secrets Manager application secret container"
+}
+
+variable "db_secrets_arn" {
+  type        = string
+  description = "ARN of Secrets Manager database secret container"
+}

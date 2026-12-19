@@ -87,3 +87,13 @@ output "github_deploy_role_arn" {
   value       = module.iam.github_deploy_role_arn
   description = "GitHub Actions OIDC Deployment Role ARN"
 }
+
+output "app_secrets_arn" {
+  value       = module.secrets.app_secrets_arn
+  description = "ARN of Application Secrets in AWS Secrets Manager"
+}
+
+output "db_secrets_arn" {
+  value       = module.secrets.db_secrets_arn
+  description = "ARN of Database Secrets in AWS Secrets Manager"
+}

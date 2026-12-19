@@ -10,7 +10,8 @@ variable "cloudflare_zone_id" {
 
 variable "domain" {
   type        = string
-  description = "Domain name for Encore (e.g. encore.example.com)"
+  default     = "hitsbyencore.com"
+  description = "Domain name for Encore (e.g. hitsbyencore.com)"
 }
 
 variable "alb_dns_name" {

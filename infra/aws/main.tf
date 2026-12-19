@@ -91,6 +91,15 @@ module "iam" {
   github_branch = var.github_branch
 }
 
+module "secrets" {
+  source = "./modules/secrets"
+
+  project_name            = var.project_name
+  environment             = var.environment
+  kms_key_arn             = module.kms.kms_key_arn
+  ecs_execution_role_name = "${var.project_name}-${var.environment}-ecs-execution-role"
+}
+
 module "ecs" {
   source = "./modules/ecs"
 
@@ -106,4 +115,6 @@ module "ecs" {
   efs_file_system_id         = module.efs.file_system_id
   efs_access_point_id        = module.efs.access_point_id
   app_image                  = "${module.ecr.repository_url}:latest"
+  app_secrets_arn            = module.secrets.app_secrets_arn
+  db_secrets_arn             = module.secrets.db_secrets_arn
 }
