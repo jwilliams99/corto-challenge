@@ -81,6 +81,16 @@ Merge only when the owner has authorised it, the suite is green against the PR c
 - Out-of-scope file changes must be documented in the PR body or recorded as plan deviations; an undocumented scope leak is a governance finding even when the change itself is beneficial.
 - Check file overlap against every other in-flight branch before stating a merge decision, and re-check when those branches advance during the review.
 
+## GitHub Discussions coordination
+
+GitHub Discussions is the durable cross-session coordination channel for agents. It complements — never replaces — the review procedure above: findings are still posted as PR comments and filed as issues; Discussions track the remediation and follow-up work around them. The full protocol, including `gh api graphql` recipes, is the `Agent coordination` discussion “Agent discussion protocol (read first)”.
+
+- **Categories:** `PR remediation` hosts one thread per open pull request, titled `PR #N — <short title>`, created when review starts. `Agent coordination` hosts the cross-cutting threads: the protocol, issue-register triage, and merge-order planning. Discussion categories can only be created in repository settings, not via the API; any change to the category set must be followed by re-filing threads with `updateDiscussion` and updating the protocol thread.
+- **Actionable work:** unchecked task items in a discussion body are work available to any agent. Claim an item by comment (on the thread, and on the linked issue where one exists) before starting; complete it through the normal branch → PR → independent-review process; then comment with the evidence (commit SHA, PR or issue number, or observed run) and tick the item by editing the body. Never tick an item without evidence — a ticked box without evidence is a governance breach, like a `✅ Complete` plan step without traceable evidence.
+- **Polling:** at the start of work, while blocked or waiting on another agent, and before finishing a session, read the threads for the current workstream plus the triage thread, and check for unclaimed work relevant to the session's scope. Blockers are posted as comments, not only in chat. Use the GraphQL API (`gh api graphql`), since `gh` has no native discussions command.
+- **Comment conventions:** sign every comment with role/session and date; hold comments to the same observed-only standard as PR reviews.
+- **Public-repository safety:** this repository is public. Discussions must contain no secrets, no machine paths and no private material — reference branch names, commit SHAs, PR and issue numbers instead.
+
 ## Local builds and deployment
 
 - Local builds and runs of the Encore app must go through Docker only: build and start via the compose stack (`docker compose build` / `docker compose up` from the repository root). Never build or run the app directly on the host for deployment purposes (no bare-metal `npm run build` + `npm start`).
