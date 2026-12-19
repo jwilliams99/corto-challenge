@@ -20,6 +20,7 @@ resource "cloudflare_zero_trust_access_application" "encore" {
   auto_redirect_to_identity = false
 
   cors_headers {
+    allowed_origins   = ["https://${var.domain}"]
     allow_all_methods = true
     allow_all_headers = true
     allow_credentials = true
