@@ -193,19 +193,19 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 - PR #112 merged to `main` (commit `c35f475`).
 
-### 🟡 🔎 MU4 · Spotify resolution and Web Playback engine
+### 🔎 🔎 MU4 · Spotify resolution and Web Playback engine
 
 ### Status
 
-🟡 In Progress
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P4.4
-  Status: ⏳ In Progress
+  Status: 🔎 Under Review
   Implementation action: Implement server-side resolution of validated real-song proposals to Spotify track URIs via Search API; integrate Web Playback SDK for user-confirmed sequential playback for Premium users with labelled preview fallbacks.
   Verification action: Integration tests with mocked Search API and browser e2e checks.
-  Evidence: pending
+  Evidence: `resolveSpotifyTrack` implemented in `api/src/providers/index.ts` querying Spotify Search API; server-side resolution integrated in `/api/party/recommendation` with clean fallback to fair rotation on unresolved proposals; endpoints `POST /api/spotify/resolve` and `POST /api/spotify/play` wired; Spotify OAuth scopes updated for streaming and player control; client-side `initiateTrackPlayback` controller added in `ui/app/spotify-player.ts` with Web Playback SDK, audio preview clips, and synth loop fallbacks; unit and integration tests passing cleanly in `api/src/providers/providers.test.ts`, `api/src/api.test.ts`, and `ui/app/spotify-player.test.ts`, 118 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
@@ -263,15 +263,15 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 ## 📊 Verification matrix
 
-| Evidence required                             | Merge unit | Current state  |
-| --------------------------------------------- | ---------- | -------------- |
-| Max 3 DJs database constraint enforcement     | MU1        | ✅ Complete    |
-| DJ CRUD and rename endpoints with validation  | MU2        | ✅ Complete    |
-| Liked songs sync, DJ telemetry & track muting | MU2b       | ✅ Complete    |
-| Real-song proposals with genre continuity     | MU3        | ✅ Complete    |
-| Spotify resolution and Web Playback journey   | MU4        | 🟡 In Progress |
-| Announcements with voice-off and labelling    | MU5        | 🔵 Not Started |
-| Profile and DJ management UI flow             | MU6        | 🔵 Not Started |
+| Evidence required                             | Merge unit | Current state   |
+| --------------------------------------------- | ---------- | --------------- |
+| Max 3 DJs database constraint enforcement     | MU1        | ✅ Complete     |
+| DJ CRUD and rename endpoints with validation  | MU2        | ✅ Complete     |
+| Liked songs sync, DJ telemetry & track muting | MU2b       | ✅ Complete     |
+| Real-song proposals with genre continuity     | MU3        | ✅ Complete     |
+| Spotify resolution and Web Playback journey   | MU4        | 🔎 Under Review |
+| Announcements with voice-off and labelling    | MU5        | 🔵 Not Started  |
+| Profile and DJ management UI flow             | MU6        | 🔵 Not Started  |
 
 ## ⚠️ Risks and unresolved decisions
 
