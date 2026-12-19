@@ -208,3 +208,135 @@ test('migration 0003 creates rooms, memberships, invitations and queue_items tab
     await closeDb()
   }
 })
+
+test('migration 0004 creates user_profiles and custom_djs tables and enforces max 3 custom DJs per account reversibly', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0004_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+
+  try {
+    await testDb.migrate.latest()
+
+    // Verify user_profiles table exists with required columns
+    assert.equal(
+      await testDb.schema.hasTable('user_profiles'),
+      true,
+      'user_profiles table must exist',
+    )
+    for (const col of [
+      'account_id',
+      'top_genres',
+      'tempo_preference',
+      'energy_preference',
+      'discovery_posture',
+      'updated_at',
+    ]) {
+      assert.equal(
+        await testDb.schema.hasColumn('user_profiles', col),
+        true,
+        `user_profiles.${col} must exist`,
+      )
+    }
+
+    // Verify custom_djs table exists with required columns
+    assert.equal(await testDb.schema.hasTable('custom_djs'), true, 'custom_djs table must exist')
+    for (const col of ['id', 'account_id', 'name', 'prompt', 'style', 'created_at', 'updated_at']) {
+      assert.equal(
+        await testDb.schema.hasColumn('custom_djs', col),
+        true,
+        `custom_djs.${col} must exist`,
+      )
+    }
+
+    // Insert an account for constraint testing
+    await testDb('accounts').insert({
+      id: 'acc-dj-limit-test',
+      name: 'DJ Limit Tester',
+    })
+
+    // Insert 3 custom DJs -> all 3 must succeed
+    for (let i = 1; i <= 3; i++) {
+      await testDb('custom_djs').insert({
+        id: `dj-${i}`,
+        account_id: 'acc-dj-limit-test',
+        name: `DJ Number ${i}`,
+        prompt: `Persona prompt ${i}`,
+        style: 'House',
+      })
+    }
+
+    // Attempting to insert a 4th custom DJ must be rejected by the database constraint / trigger
+    await assert.rejects(
+      async () => {
+        await testDb('custom_djs').insert({
+          id: 'dj-4',
+          account_id: 'acc-dj-limit-test',
+          name: 'DJ Number 4 (Excess)',
+          prompt: 'Should fail',
+          style: 'Techno',
+        })
+      },
+      /Maximum of 3 custom DJs/,
+      'Database must enforce max 3 custom DJs per account',
+    )
+
+    // Concurrency test: race two concurrent inserts for the 3rd slot across multiple rounds
+    for (let round = 1; round <= 5; round++) {
+      const accountId = `acc-dj-race-${round}`
+      await testDb('accounts').insert({ id: accountId, name: `Race Account ${round}` })
+      // Seed exactly 2 existing DJs
+      await testDb('custom_djs').insert([
+        { id: `dj-${round}-a`, account_id: accountId, name: 'DJ A', style: 'House' },
+        { id: `dj-${round}-b`, account_id: accountId, name: 'DJ B', style: 'Disco' },
+      ])
+      // Race two concurrent inserts for the remaining 3rd slot
+      const results = await Promise.allSettled([
+        testDb('custom_djs').insert({
+          id: `dj-${round}-c1`,
+          account_id: accountId,
+          name: 'DJ C1',
+          style: 'Electro',
+        }),
+        testDb('custom_djs').insert({
+          id: `dj-${round}-c2`,
+          account_id: accountId,
+          name: 'DJ C2',
+          style: 'Techno',
+        }),
+      ])
+      const fulfilled = results.filter((r) => r.status === 'fulfilled')
+      const rejected = results.filter((r) => r.status === 'rejected')
+      assert.equal(
+        fulfilled.length,
+        1,
+        `Round ${round}: exactly one concurrent insert must succeed`,
+      )
+      assert.equal(
+        rejected.length,
+        1,
+        `Round ${round}: the other concurrent insert must be rejected`,
+      )
+      const rows = await testDb('custom_djs').where({ account_id: accountId })
+      assert.equal(rows.length, 3, `Round ${round}: total custom DJs must never exceed 3`)
+    }
+
+    // Rollback drops tables cleanly
+    await testDb.migrate.rollback()
+    assert.equal(await testDb.schema.hasTable('custom_djs'), false)
+    assert.equal(await testDb.schema.hasTable('user_profiles'), false)
+
+    // Re-running recreates tables and trigger cleanly
+    await testDb.migrate.latest()
+    assert.equal(await testDb.schema.hasTable('user_profiles'), true)
+    assert.equal(await testDb.schema.hasTable('custom_djs'), true)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
