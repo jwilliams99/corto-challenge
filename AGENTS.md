@@ -31,6 +31,13 @@ Every host and invited guest must register with Encore through Spotify sign-in b
 - **Atomic mutations:** Use atomic database operations (such as PostgreSQL `onConflict(...).merge()`) rather than select-then-insert/update patterns to prevent concurrency race conditions.
 - **Isolated test state:** Tests operating against the database must clean up their records or execute in temporary isolated schemas (`searchPath`) to prevent state residue and cross-test contamination.
 
+## Rebase, merge, and pre-push verification invariants
+
+- **No unresolved conflict markers:** Never commit or push files containing git conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`). After any merge or rebase, explicitly verify all conflicts are resolved and inspect the diff (`git diff`) before staging or committing.
+- **Mandatory post-rebase verification:** Never push or request review on a rebased branch without re-running `npm run check` (and `npm run test:e2e` if browser behaviour was touched) against the exact rebased commit. Rebasing against concurrent branch merges frequently changes function signatures, imports, or test expectations; a rebase is never complete until the test suite runs and passes cleanly.
+- **Pre-push suite clean gate:** Every push to remote must be preceded by a clean run of `npm run check` (Prettier format check, TypeScript typecheck, all unit and integration tests, and production build). Never claim or report a suite as passing without observing its successful exit in the current session.
+- **Clean diff review:** Before opening or updating a pull request, inspect `git diff origin/main...HEAD` to verify only intentional, fully resolved, and well-formed changes are present.
+
 ## Pull request reviews
 
 An agent must never review, approve, or merge its own pull requests, unless explicitly instructed to do so by the human operator for that specific pull request (blanket overrides are never permitted). In all other cases, PRs must not be merged by the agent that creates them and must be independently reviewed by a different agent who will comment on the PR.
