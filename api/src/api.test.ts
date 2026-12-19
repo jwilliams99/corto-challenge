@@ -1521,3 +1521,64 @@ test('scope leak: party members endpoint isolates members across rooms', async (
   assert.equal(memberBIds.includes(hostA.account.id), false, 'Room B must not leak Host A')
   assert.equal(memberBIds.includes(guestA.account.id), false, 'Room B must not leak Guest A')
 })
+
+test('queue mutations reject stale revisions with 409 Conflict and suppress concurrent duplicate track requests', async () => {
+  const stack = setup()
+  const host = await signIn(stack, 'queue-host')
+  const guest = await signIn(stack, 'queue-guest')
+
+  const room = await createRoom(stack, host.sessionCookie)
+
+  // Guest requests a track
+  const req1 = await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: guest.sessionCookie,
+      token: room.guest,
+      body: { track: 'sun' },
+    }),
+  )
+  assert.equal(req1.status, 200)
+  const req1Body = await req1.json()
+  assert.deepEqual(req1Body.requests, ['sun'])
+  assert.equal(req1Body.revision, 2)
+
+  // Guest attempts to queue the same track concurrently (duplicate suppression)
+  const duplicateReq = await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: guest.sessionCookie,
+      token: room.guest,
+      body: { track: 'sun' },
+    }),
+  )
+  assert.equal(duplicateReq.status, 200)
+  const dupBody = await duplicateReq.json()
+  assert.deepEqual(dupBody.requests, ['sun'])
+  assert.equal(dupBody.revision, 2)
+
+  // Host attempts to change current track with a STALE revision (passing revision 1 when room is at revision 2) -> 409 Conflict
+  const staleChange = await stack.api(
+    makeRequest('/api/party/current', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: room.guest,
+      body: { current: 'sun', dj: 'Luna', revision: 1 },
+    }),
+  )
+  assert.equal(staleChange.status, 409, 'Stale revision update must return 409 Conflict')
+
+  // Host updates current track with matching revision (revision 2) -> 200 OK, revision becomes 3
+  const validChange = await stack.api(
+    makeRequest('/api/party/current', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: room.guest,
+      body: { current: 'sun', dj: 'Luna', revision: 2 },
+    }),
+  )
+  assert.equal(validChange.status, 200)
+  const validBody = await validChange.json()
+  assert.equal(validBody.current, 'sun')
+  assert.equal(validBody.revision, 3)
+})

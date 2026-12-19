@@ -122,19 +122,19 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 
 - PR #76 merged to `main` (commit `e74416b`).
 
-### 🔎 🎟️ MU3 · Invitation lifecycle & revocation
+### ✅ 🎟️ MU3 · Invitation lifecycle & revocation
 
 ### Status
 
-🔎 Under Review
+✅ Complete
 
 ### Implementation steps
 
 - Step: P3.3
-  Status: 🔎 Under Review
+  Status: ✅ Complete
   Implementation action: Implement invitation repository and API endpoints to issue, verify, expire, and revoke party invitations with membership tracking.
   Verification action: Run `node --test api/src/api.test.ts`.
-  Evidence: `KnexInvitationRepository` and `InMemoryInvitationRepository` in `api/src/repositories/invitation-repository.ts` with SHA-256 token hashing at rest, membership tracking in `memberships` table, endpoints `POST /api/party/invitations`, `DELETE /api/party/invitations`, `GET /api/party/members` wired in `api.ts`, strict revocation invalidation with `guest_key` rotation, negative authorisation and cross-room scope-leak tests passing, 82 tests passing cleanly, Playwright e2e green.
+  Evidence: PR #84, merge commit `a39ddc0`; `KnexInvitationRepository` and `InMemoryInvitationRepository` in `api/src/repositories/invitation-repository.ts` with SHA-256 token hashing at rest, membership tracking in `memberships` table, endpoints `POST /api/party/invitations`, `DELETE /api/party/invitations`, `GET /api/party/members` wired in `api.ts`, strict revocation invalidation with `guest_key` rotation, negative authorisation and cross-room scope-leak tests passing, 82 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
@@ -143,18 +143,18 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 
 ### Merge boundary
 
-- PR merged to `main`.
+- PR #84 merged to `main` (commit `a39ddc0`).
 
-### 📝 🔄 MU4 · Race-safe queue revisions & conflict handling
+### ⏳ 🔄 MU4 · Race-safe queue revisions & conflict handling
 
 ### Status
 
-🔵 Not Started
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P3.4
-  Status: ⚪ Not Started
+  Status: ⏳ In Progress
   Implementation action: Implement transactional queue mutations with row-level locks and optimistic revision conflict rejection (409 Conflict) on concurrent or stale updates.
   Verification action: Concurrency integration test in `api/src/api.test.ts`.
   Evidence: pending
@@ -170,12 +170,12 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 
 ## 📊 Verification matrix
 
-| Evidence required                            | Merge unit | Current state       |
-| -------------------------------------------- | ---------- | ------------------- |
-| Room and queue Knex migrations with rollback | MU1        | ✅ Complete         |
-| Host authority recovery across reload        | MU2        | ✅ Complete         |
-| Invitation revocation and expiry rejection   | MU3        | 🔎 Under Review     |
-| Concurrent duplicate request suppression     | MU4        | 📝 Pending Approval |
+| Evidence required                            | Merge unit | Current state  |
+| -------------------------------------------- | ---------- | -------------- |
+| Room and queue Knex migrations with rollback | MU1        | ✅ Complete    |
+| Host authority recovery across reload        | MU2        | ✅ Complete    |
+| Invitation revocation and expiry rejection   | MU3        | ✅ Complete    |
+| Concurrent duplicate request suppression     | MU4        | ⏳ In Progress |
 
 ## ⚠️ Risks and unresolved decisions
 
