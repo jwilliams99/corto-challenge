@@ -33,6 +33,8 @@ Every host and invited guest must register with Encore through Spotify sign-in b
 
 ## Pull request reviews
 
+An agent must never review, approve, or merge its own pull requests, unless explicitly instructed to do so by the human operator for that specific pull request (blanket overrides are never permitted). In all other cases, PRs must not be merged by the agent that creates them and must be independently reviewed by a different agent who will comment on the PR.
+
 Review every PR before merge, and review it independently: fetch the branch, read the full diff, and run `npm run check` against the PR code, plus `npm run test:e2e` when browser behaviour changed. Use a separate git worktree when the primary checkout holds uncommitted work. Report only what actually ran and was observed; never restate the PR description's claims as your own verification.
 
 Post findings as a PR comment, since an author cannot approve its own PR. Classify every finding:
@@ -40,7 +42,7 @@ Post findings as a PR comment, since an author cannot approve its own PR. Classi
 - **Critical or high** — correctness, security, consent or data-boundary defects, and plan-governance breaches such as implementing a step still marked `📝 Pending Approval`, or marking a step `✅ Complete` without traceable evidence or before its merge boundary. These block the merge: the PR must not be merged until each finding is remediated, or the owner explicitly accepts it and the acceptance is recorded as a deviation in the plan.
 - **Minor** — improvements and observations that do not block the merge but must be recorded so they are not lost.
 
-Merge only when the owner has authorised it, the suite is green against the PR code, and no critical or high finding remains open. State the merge decision explicitly either way, and coordinate merge order with any other in-flight branch touching the same files.
+Merge only when the owner has authorised it, the suite is green against the PR code, no critical or high finding remains open, and the merge is performed by an entity other than the author agent (or upon explicit, single-PR operator override). State the merge decision explicitly either way, and coordinate merge order with any other in-flight branch touching the same files.
 
 ## Verification and handover
 
