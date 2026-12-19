@@ -223,7 +223,11 @@ test('migration 0004 creates user_profiles and custom_djs tables and enforces ma
     await testDb.migrate.latest()
 
     // Verify user_profiles table exists with required columns
-    assert.equal(await testDb.schema.hasTable('user_profiles'), true, 'user_profiles table must exist')
+    assert.equal(
+      await testDb.schema.hasTable('user_profiles'),
+      true,
+      'user_profiles table must exist',
+    )
     for (const col of [
       'account_id',
       'top_genres',

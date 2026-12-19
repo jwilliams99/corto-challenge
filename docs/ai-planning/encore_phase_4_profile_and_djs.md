@@ -97,19 +97,19 @@ constraint of maximum 3 DJs per account:
 
 Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6**.
 
-### ⏳ 🗄️ MU1 · Profile and custom DJ schema migration (max 3 DJs)
+### 🔎 🗄️ MU1 · Profile and custom DJ schema migration (max 3 DJs)
 
 ### Status
 
-🟡 In Progress
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P4.1
-  Status: ⏳ In Progress
+  Status: 🔎 Under Review
   Implementation action: Create reversible migration `0004_user_profiles_and_custom_djs.ts` creating `user_profiles` and `custom_djs` tables with foreign key cascades, unique indexes, and a database-level trigger or check constraint guaranteeing at most 3 active custom DJs per account.
   Verification action: Run `node --test api/src/db/migrations.test.ts` asserting table and column creation, 4th-insert constraint rejection in PostgreSQL, and clean rollback.
-  Evidence: pending
+  Evidence: Migration `0004_user_profiles_and_custom_djs.ts`, database trigger `check_max_djs_per_account` rejecting 4th insert in `api/src/db/migrations.test.ts`, 93 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
@@ -240,7 +240,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6**.
 
 | Evidence required                            | Merge unit | Current state       |
 | -------------------------------------------- | ---------- | ------------------- |
-| Max 3 DJs database constraint enforcement    | MU1        | ⏳ In Progress      |
+| Max 3 DJs database constraint enforcement    | MU1        | 🔎 Under Review     |
 | DJ CRUD and rename endpoints with validation | MU2        | 📝 Pending Approval |
 | Real-song proposals with genre continuity    | MU3        | 📝 Pending Approval |
 | Spotify resolution and Web Playback journey  | MU4        | 📝 Pending Approval |
