@@ -39,6 +39,9 @@ Complete, flawless fulfillment of every explicit requirement in the take-home as
 - Benchmark script `scripts/measure-latency.mjs` executing representative batches and calculating percentiles.
 - Complete documentation updates across `README.md`.
 - Verification of public repository access, reviewer instructions, and demo assets.
+- Interview playbook document (`docs/interview/encore-interview-playbook.md`) consolidating the agentic development
+  process, architecture, design-decision defences, trade-offs and the AWS solution for interview presentation;
+  owner-directed and authored ahead of Phase 7 approval as documentation-only preparation (no product code).
 
 **Out of scope:**
 
@@ -97,4 +100,16 @@ Execution order: **MU1 → MU2 → MU3**.
 
 ## 📝 Deviations
 
-None recorded.
+### Interview playbook document produced before Phase 7 approval
+
+- Date: 2026-12-19 Australia/Sydney
+- Recorded by: Oz agent (Warp)
+- Deviation: `docs/interview/encore-interview-playbook.md` was authored and linked to this phase before Phase 7
+  approval, as a documentation-only deliverable. No product code, latency instrumentation or README rubric work
+  (MU1–MU3) has begun.
+- Reason: Jason Williams directed the interview playbook document in conversation on 19 December 2026 and tied it
+  to Phase 7.
+- Impact: `docs/interview/` tree and the `docs/README.md` index only; MU1–MU3 scope and statuses are unchanged.
+- Requires approval: yes
+- Approved by: Pending
+- Approved date: Pending

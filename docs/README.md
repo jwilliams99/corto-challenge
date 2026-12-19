@@ -3,6 +3,8 @@
 - `ai-planning/` — the phased implementation plan; the source of truth for
   scope, phase status, and validation/merge boundaries.
 - `decisions/` — architecture decision records (ADRs), numbered sequentially.
+- `interview/` — interview playbook material linked to Phase 7: the agentic
+  development process, architecture, decision defences and the AWS solution.
 
 ## Working conventions
 
