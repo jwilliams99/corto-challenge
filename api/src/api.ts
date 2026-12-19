@@ -4,7 +4,6 @@ import {
   MAX_CUSTOM_DJS_PER_ACCOUNT,
   MAX_TOTAL_ACTIVE_ROOMS,
   PARTY_TTL_MS,
-  changeSchema,
   changeSchemaWithRevision,
   connectionStatusSchema,
   createDjInputSchema,
