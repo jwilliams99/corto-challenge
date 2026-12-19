@@ -12,6 +12,7 @@ import {
   recommendationSchema,
   resolvedSpotifyTrackSchema,
   resolveTrackInputSchema,
+  playSpotifyInputSchema,
   roomSchema,
   updateCurrentSchema,
   usernameSchema,
@@ -151,6 +152,19 @@ test('connection status and recommendation schemas validate shapes', () => {
     resolveTrackInputSchema.safeParse({
       title: '',
       artist: 'Kelly Clarkson',
+    }).success,
+    false,
+  )
+  assert.equal(
+    playSpotifyInputSchema.safeParse({
+      uri: 'spotify:track:sp-123456789012345678',
+      deviceId: 'dev-1',
+    }).success,
+    true,
+  )
+  assert.equal(
+    playSpotifyInputSchema.safeParse({
+      uri: 'invalid-uri-scheme',
     }).success,
     false,
   )

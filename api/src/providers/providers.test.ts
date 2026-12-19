@@ -153,3 +153,33 @@ test('resolveSpotifyTrack returns null when no tracks match or provider fails', 
   const failed = await resolveSpotifyTrack('token', 'Song', 'Artist', failing)
   assert.equal(failed, null)
 })
+
+test('resolveSpotifyTrack rejects non-matching tracks and returns null instead of wrong track', async () => {
+  const fetcher = (async () =>
+    json({
+      tracks: {
+        items: [
+          {
+            id: 'wrong-track-1',
+            uri: 'spotify:track:wrong-track-1',
+            name: 'Completely Different Song',
+            artists: [{ name: 'Unrelated Artist' }],
+            preview_url: null,
+            duration_ms: 200000,
+          },
+        ],
+      },
+    })) as typeof fetch
+
+  const resolved = await resolveSpotifyTrack(
+    'mock-token',
+    'Since U Been Gone',
+    'Kelly Clarkson',
+    fetcher,
+  )
+  assert.equal(
+    resolved,
+    null,
+    'must not return unrelated track when neither title nor artist matches',
+  )
+})
