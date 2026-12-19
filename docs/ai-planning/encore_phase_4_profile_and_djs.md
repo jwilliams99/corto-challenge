@@ -170,19 +170,19 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 - PR #110 merged to `main` (commit `de1ada9`).
 
-### 🔎 🧠 MU3 · Real-song proposals, genre continuity and prompt integration
+### ✅ 🧠 MU3 · Real-song proposals, genre continuity and prompt integration
 
 ### Status
 
-🔎 Under Review
+✅ Complete
 
 ### Implementation steps
 
 - Step: P4.3
-  Status: 🔎 Under Review
+  Status: ✅ Complete
   Implementation action: Layer genre-continuity baseline under custom persona prompts; update `recommendNext` to propose real songs (title, artist, reason) grounded in MusicBrainz/ListenBrainz CC0 evidence and in-app play history genre labels.
   Verification action: Run `node --test api/src/dj/dj.test.ts`.
-  Evidence: PR #112 (in review); `GENRE_CONTINUITY_PROMPT` exported in `shared/src/index.ts`, `recommendationSchema` extended with real-song `title` and `artist`; `recommendNext` in `api/src/dj/openrouter.ts` layers genre continuity under custom DJ persona prompts with strict untrusted data boundaries; `/api/party/recommendation` wires custom DJ prompts, genre history from `track_plays`, and current track metadata; unit and integration tests passing cleanly in `api/src/dj/dj.test.ts` and `api/src/api.test.ts`, 109 tests passing cleanly, Playwright e2e green.
+  Evidence: PR #112 merged to `main` (commit `c35f475`); `GENRE_CONTINUITY_PROMPT` exported in `shared/src/index.ts`, `recommendationSchema` extended with real-song `title` and `artist`; `recommendNext` in `api/src/dj/openrouter.ts` layers genre continuity under custom DJ persona prompts with strict untrusted data boundaries; `/api/party/recommendation` wires custom DJ prompts, genre history from `track_plays`, and current track metadata; unit and integration tests passing cleanly in `api/src/dj/dj.test.ts` and `api/src/api.test.ts`, 109 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
@@ -191,18 +191,18 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 ### Merge boundary
 
-- PR merged to `main`.
+- PR #112 merged to `main` (commit `c35f475`).
 
-### 🔵 🔎 MU4 · Spotify resolution and Web Playback engine
+### 🟡 🔎 MU4 · Spotify resolution and Web Playback engine
 
 ### Status
 
-🔵 Not Started
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P4.4
-  Status: ⚪ Not Started
+  Status: ⏳ In Progress
   Implementation action: Implement server-side resolution of validated real-song proposals to Spotify track URIs via Search API; integrate Web Playback SDK for user-confirmed sequential playback for Premium users with labelled preview fallbacks.
   Verification action: Integration tests with mocked Search API and browser e2e checks.
   Evidence: pending
@@ -263,15 +263,15 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 ## 📊 Verification matrix
 
-| Evidence required                             | Merge unit | Current state   |
-| --------------------------------------------- | ---------- | --------------- |
-| Max 3 DJs database constraint enforcement     | MU1        | ✅ Complete     |
-| DJ CRUD and rename endpoints with validation  | MU2        | ✅ Complete     |
-| Liked songs sync, DJ telemetry & track muting | MU2b       | ✅ Complete     |
-| Real-song proposals with genre continuity     | MU3        | 🔎 Under Review |
-| Spotify resolution and Web Playback journey   | MU4        | 🔵 Not Started  |
-| Announcements with voice-off and labelling    | MU5        | 🔵 Not Started  |
-| Profile and DJ management UI flow             | MU6        | 🔵 Not Started  |
+| Evidence required                             | Merge unit | Current state  |
+| --------------------------------------------- | ---------- | -------------- |
+| Max 3 DJs database constraint enforcement     | MU1        | ✅ Complete    |
+| DJ CRUD and rename endpoints with validation  | MU2        | ✅ Complete    |
+| Liked songs sync, DJ telemetry & track muting | MU2b       | ✅ Complete    |
+| Real-song proposals with genre continuity     | MU3        | ✅ Complete    |
+| Spotify resolution and Web Playback journey   | MU4        | 🟡 In Progress |
+| Announcements with voice-off and labelling    | MU5        | 🔵 Not Started |
+| Profile and DJ management UI flow             | MU6        | 🔵 Not Started |
 
 ## ⚠️ Risks and unresolved decisions
 
