@@ -13,6 +13,7 @@ import { KnexListeningItemRepository } from './listening-item-repository.ts'
 import { KnexTrackPlayRepository } from './track-play-repository.ts'
 import { KnexRoomRepository, hashRoomKey } from './room-repository.ts'
 import { KnexInvitationRepository, hashInvitationToken } from './invitation-repository.ts'
+import { KnexQueueRepository } from './queue-repository.ts'
 import { createAuth } from '../auth.ts'
 import { json } from '../test-utils.ts'
 
@@ -573,6 +574,147 @@ test('InvitationRepository creates invitations with hashed tokens, records membe
         await db('rooms').where({ owner_id: acc.id }).delete()
         await db('accounts').where({ id: acc.id }).delete()
       }
+    }
+    await closeDb()
+  }
+})
+
+test('QueueRepository adds tracks, suppresses duplicates, pops tracks, and clears by room in PostgreSQL', async () => {
+  const db = getDb()
+  const accountRepo = new KnexAccountRepository(db)
+  const roomRepo = new KnexRoomRepository(db)
+  const queueRepo = new KnexQueueRepository(db)
+
+  try {
+    const account = await repoCreateAccount(accountRepo, 'sp-q-user', 'Queue User')
+    const room = await roomRepo.create({
+      id: 'room-q-' + Date.now(),
+      ownerId: account.id,
+      hostKey: 'hk-q',
+      guestKey: 'gk-q',
+      dj: 'Roxy',
+      currentTrack: 'lights',
+      expiresAt: Date.now() + 3600000,
+    })
+
+    // Add track
+    const res1 = await queueRepo.addTrack(room.id, 'sun', account.id)
+    assert.equal(res1.queued, true)
+    assert.equal(res1.revision, 2)
+    assert.deepEqual(res1.requests, ['sun'])
+
+    const requests1 = await queueRepo.getRequests(room.id)
+    assert.deepEqual(requests1, ['sun'])
+
+    // Duplicate track is suppressed
+    const resDup = await queueRepo.addTrack(room.id, 'sun', account.id)
+    assert.equal(resDup.queued, false)
+    assert.equal(resDup.revision, 2)
+    assert.deepEqual(resDup.requests, ['sun'])
+
+    const requestsDup = await queueRepo.getRequests(room.id)
+    assert.deepEqual(requestsDup, ['sun'])
+
+    // Add second track
+    const res2 = await queueRepo.addTrack(room.id, 'midnight', account.id)
+    assert.equal(res2.queued, true)
+    assert.equal(res2.revision, 3)
+    assert.deepEqual(res2.requests, ['sun', 'midnight'])
+
+    const requests2 = await queueRepo.getRequests(room.id)
+    assert.deepEqual(requests2, ['sun', 'midnight'])
+
+    // Pop first track
+    const afterPop = await queueRepo.popTrack(room.id, 'sun')
+    assert.deepEqual(afterPop, ['midnight'])
+
+    // Clear by room
+    const cleared = await queueRepo.clearByRoom(room.id)
+    assert.equal(cleared, 1)
+
+    const afterClear = await queueRepo.getRequests(room.id)
+    assert.deepEqual(afterClear, [])
+  } finally {
+    const acc = await db('accounts').where({ spotify_id: 'sp-q-user' }).first()
+    if (acc) {
+      await db('rooms').where({ owner_id: acc.id }).delete()
+      await db('accounts').where({ id: acc.id }).delete()
+    }
+    await closeDb()
+  }
+})
+
+test('QueueRepository and RoomRepository concurrency: concurrent duplicate adds suppress duplicates with single revision bump, concurrent distinct adds order sequentially, and concurrent revision updates reject conflicts', async () => {
+  const db = getDb()
+  const accountRepo = new KnexAccountRepository(db)
+  const roomRepo = new KnexRoomRepository(db)
+  const queueRepo = new KnexQueueRepository(db)
+
+  try {
+    const account = await repoCreateAccount(accountRepo, 'sp-conc-user', 'Conc User')
+    const room = await roomRepo.create({
+      id: 'room-conc-' + Date.now(),
+      ownerId: account.id,
+      hostKey: 'hk-conc',
+      guestKey: 'gk-conc',
+      dj: 'Roxy',
+      currentTrack: 'lights',
+      revision: 1,
+      expiresAt: Date.now() + 3600000,
+    })
+
+    // 1. Concurrent duplicate add: Promise.all([addTrack('sun'), addTrack('sun')])
+    const [res1, res2] = await Promise.all([
+      queueRepo.addTrack(room.id, 'sun', account.id),
+      queueRepo.addTrack(room.id, 'sun', account.id),
+    ])
+    // Exactly one is queued, the other is suppressed
+    assert.equal(res1.queued !== res2.queued, true, 'Exactly one concurrent add must succeed')
+    // Both return the same consistent revision (2)
+    assert.equal(res1.revision, 2)
+    assert.equal(res2.revision, 2)
+
+    // Exactly one row in PostgreSQL
+    const rowsInDb = await db('queue_items').where({ room_id: room.id, track_id: 'sun' })
+    assert.equal(rowsInDb.length, 1)
+
+    // Room revision is bumped exactly once in database
+    const roomInDb = await db('rooms').where({ id: room.id }).first()
+    assert.equal(Number(roomInDb.revision), 2)
+
+    // 2. Concurrent distinct adds: Promise.all([addTrack('midnight'), addTrack('coast')])
+    const [res3, res4] = await Promise.all([
+      queueRepo.addTrack(room.id, 'midnight', account.id),
+      queueRepo.addTrack(room.id, 'coast', account.id),
+    ])
+    assert.equal(res3.queued, true)
+    assert.equal(res4.queued, true)
+
+    // Positions are distinct sequential integers
+    const positionsInDb = await db('queue_items')
+      .where({ room_id: room.id })
+      .orderBy('position', 'asc')
+      .select('track_id', 'position')
+    const positions = positionsInDb.map((p) => Number(p.position))
+    assert.deepEqual(positions, [1, 2, 3])
+
+    // 3. Concurrent conflicting updates on current track with expectedRevision
+    const currentRoom = await roomRepo.findById(room.id)
+    const revBefore = currentRoom!.revision
+    const [upd1, upd2] = await Promise.all([
+      roomRepo.updateCurrentTrack(room.id, 'sun', 'Luna', revBefore),
+      roomRepo.updateCurrentTrack(room.id, 'midnight', 'Frankie', revBefore),
+    ])
+    // Exactly one update succeeds; the other fails due to revision mismatch
+    const succeeded = [upd1, upd2].filter((u) => u !== null)
+    const failed = [upd1, upd2].filter((u) => u === null)
+    assert.equal(succeeded.length, 1, 'Exactly one concurrent update must succeed')
+    assert.equal(failed.length, 1, 'The competing concurrent update must return null conflict')
+  } finally {
+    const acc = await db('accounts').where({ spotify_id: 'sp-conc-user' }).first()
+    if (acc) {
+      await db('rooms').where({ owner_id: acc.id }).delete()
+      await db('accounts').where({ id: acc.id }).delete()
     }
     await closeDb()
   }

@@ -39,7 +39,12 @@ export interface RoomRepository {
   findById(id: string, now?: number): Promise<RoomRecord | null>
   findByGuestKey(guestKey: string, now?: number): Promise<RoomRecord | null>
   findActiveByOwner(ownerId: string, now: number): Promise<RoomRecord[]>
-  updateCurrentTrack(id: string, currentTrack: string, dj?: string): Promise<RoomRecord | null>
+  updateCurrentTrack(
+    id: string,
+    currentTrack: string,
+    dj?: string,
+    expectedRevision?: number,
+  ): Promise<RoomRecord | null>
   incrementRevision(id: string): Promise<number | null>
   rotateGuestKey(id: string, newGuestKey: string): Promise<void>
   delete(id: string): Promise<boolean>
@@ -149,7 +154,12 @@ export class KnexRoomRepository implements RoomRepository {
     id: string,
     currentTrack: string,
     dj?: string,
+    expectedRevision?: number,
   ): Promise<RoomRecord | null> {
+    let query = this.db('rooms').where({ id })
+    if (expectedRevision !== undefined) {
+      query = query.andWhere({ revision: expectedRevision })
+    }
     const updates: Record<string, unknown> = {
       current_track: currentTrack,
       revision: this.db.raw('revision + 1'),
@@ -158,7 +168,7 @@ export class KnexRoomRepository implements RoomRepository {
     if (dj !== undefined) {
       updates.dj = dj
     }
-    const [row] = await this.db('rooms').where({ id }).update(updates).returning('*')
+    const [row] = await query.update(updates).returning('*')
     return row ? mapRoomRow(row) : null
   }
 
@@ -283,9 +293,13 @@ export class InMemoryRoomRepository implements RoomRepository {
     id: string,
     currentTrack: string,
     dj?: string,
+    expectedRevision?: number,
   ): Promise<RoomRecord | null> {
     const r = this.rooms.get(id)
     if (!r) return null
+    if (expectedRevision !== undefined && r.revision !== expectedRevision) {
+      return null
+    }
     r.currentTrack = currentTrack
     if (dj !== undefined) r.dj = dj
     r.revision += 1

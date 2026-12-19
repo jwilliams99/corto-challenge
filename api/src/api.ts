@@ -1,6 +1,8 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { z } from 'zod'
 import {
   changeSchema,
+  changeSchemaWithRevision,
   connectionStatusSchema,
   features,
   listenbrainzConsentSchema,
@@ -8,6 +10,7 @@ import {
   previewSchema,
   recommendationSchema,
   roomSchema,
+  updateCurrentSchema,
   modes,
   type Evidence,
   type Party,
@@ -40,6 +43,7 @@ import {
   type InvitationRepository,
   InMemoryInvitationRepository,
 } from './repositories/invitation-repository.ts'
+import { type QueueRepository, InMemoryQueueRepository } from './repositories/queue-repository.ts'
 import type { Auth } from './auth.ts'
 import { isTrustedOrigin } from './auth.ts'
 
@@ -53,6 +57,7 @@ export type ApiOptions = {
   trackPlayRepo?: TrackPlayRepository
   roomRepo?: RoomRepository
   invitationRepo?: InvitationRepository
+  queueRepo?: QueueRepository
 }
 
 const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
@@ -91,7 +96,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const trackPlayRepo = options.trackPlayRepo ?? new InMemoryTrackPlayRepository()
   const roomRepo = options.roomRepo ?? new InMemoryRoomRepository()
   const invitationRepo = options.invitationRepo ?? new InMemoryInvitationRepository()
-  const requestsMap = new Map<string, string[]>()
+  const queueRepo = options.queueRepo ?? new InMemoryQueueRepository(roomRepo)
   const listening = new Map<string, ListeningConnection>()
   const initializedDemoAccounts = new Set<string>()
   const metaBrainz = createMetaBrainz({
@@ -291,7 +296,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         )
         await invitationRepo.recordMembership(created.id, account.id, 'host')
         await invitationRepo.createInvitation(created.id, guest, now + ttl)
-        requestsMap.set(created.id, [])
         return Response.json({ guest, host }, { status: 201 })
       } catch (err: unknown) {
         if ((err as Error & { statusCode?: number }).statusCode === 429) {
@@ -358,7 +362,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       })
     }
     if (path === '/api/party' && req.method === 'GET') {
-      const requests = requestsMap.get(room.id) ?? []
+      const requests = await queueRepo.getRequests(room.id)
       return Response.json({
         current: room.currentTrack,
         dj: room.dj,
@@ -368,47 +372,37 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     }
     if (path === '/api/party' && req.method === 'DELETE') {
       if (!isHost) return error(403, 'Host access required')
+      await queueRepo.clearByRoom(room.id)
       await roomRepo.delete(room.id)
-      requestsMap.delete(room.id)
       return Response.json({ closed: true })
     }
     if (req.method === 'POST' && path === '/api/party/current') {
       if (!isHost) return error(403, 'Host access required')
-      const parsed = roomSchema.safeParse(await readJson(req))
+      const parsed = updateCurrentSchema.safeParse(await readJson(req))
       if (!parsed.success || !isPlayable(parsed.data.current))
         return error(400, 'Invalid programme')
-      const existingRequests = requestsMap.get(room.id) ?? []
-      const filteredRequests = existingRequests.filter((id) => id !== parsed.data.current)
-      requestsMap.set(room.id, filteredRequests)
+      if (parsed.data.revision !== undefined && parsed.data.revision !== room.revision) {
+        return error(409, 'Queue revision conflict')
+      }
       const updated = await roomRepo.updateCurrentTrack(
         room.id,
         parsed.data.current,
         parsed.data.dj,
+        parsed.data.revision,
       )
-      if (!updated) return missing()
+      if (!updated) {
+        if (parsed.data.revision !== undefined) {
+          return error(409, 'Queue revision conflict')
+        }
+        return missing()
+      }
+      await queueRepo.popTrack(room.id, parsed.data.current)
       room = updated
       const playedTrack = catalogue.find((t) => t.id === parsed.data.current)
       if (playedTrack) {
         await trackPlayRepo.recordPlay(account.id, playedTrack.id, 'catalogue', playedTrack.style)
       }
-      return Response.json({
-        current: room.currentTrack,
-        dj: room.dj,
-        requests: filteredRequests,
-        revision: room.revision,
-      })
-    }
-    if (req.method === 'POST' && path === '/api/party/requests') {
-      const parsed = changeSchema.safeParse(await readJson(req))
-      if (!parsed.success || !isPlayable(parsed.data.track)) return error(400, 'Unknown track')
-      const id = parsed.data.track
-      let requests = requestsMap.get(room.id) ?? []
-      if (room.currentTrack !== id && !requests.includes(id)) {
-        requests = [...requests, id]
-        requestsMap.set(room.id, requests)
-        const nextRev = await roomRepo.incrementRevision(room.id)
-        if (nextRev !== null) room.revision = nextRev
-      }
+      const requests = await queueRepo.getRequests(room.id)
       return Response.json({
         current: room.currentTrack,
         dj: room.dj,
@@ -416,9 +410,35 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         revision: room.revision,
       })
     }
+    if (req.method === 'POST' && path === '/api/party/requests') {
+      const parsed = changeSchemaWithRevision.safeParse(await readJson(req))
+      if (!parsed.success || !isPlayable(parsed.data.track)) return error(400, 'Unknown track')
+      if (parsed.data.revision !== undefined && parsed.data.revision !== room.revision) {
+        return error(409, 'Queue revision conflict')
+      }
+      try {
+        const result = await queueRepo.addTrack(
+          room.id,
+          parsed.data.track,
+          account.id,
+          parsed.data.revision,
+        )
+        return Response.json({
+          current: room.currentTrack,
+          dj: room.dj,
+          requests: result.requests,
+          revision: result.revision,
+        })
+      } catch (err: unknown) {
+        if ((err as Error & { statusCode?: number }).statusCode === 409) {
+          return error(409, 'Queue revision conflict')
+        }
+        throw err
+      }
+    }
     if (req.method === 'POST' && path === '/api/party/recommendation') {
       if (!isHost) return error(403, 'Host access required')
-      const currentRequests = requestsMap.get(room.id) ?? []
+      const currentRequests = await queueRepo.getRequests(room.id)
       const snapshot = {
         dj: room.dj,
         current: room.currentTrack,
@@ -467,7 +487,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       const latest = await roomRepo.findById(room.id, now)
       if (!latest) return missing()
       if (latest.revision !== snapshot.revision) {
-        const freshRequests = requestsMap.get(room.id) ?? []
+        const freshRequests = await queueRepo.getRequests(room.id)
         const fresh = {
           ...input,
           dj: latest.dj as 'Roxy' | 'Luna' | 'Frankie',
