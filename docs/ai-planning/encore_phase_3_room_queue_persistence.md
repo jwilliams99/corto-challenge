@@ -71,19 +71,19 @@ Persistent party rooms, invitations, and race-safe queue mutations backed by Pos
 
 Execution order: **MU1 → MU2 → MU3 → MU4**.
 
-### ⏳ 🗄️ MU1 · Room and queue schema migration
+### 🔎 🗄️ MU1 · Room and queue schema migration
 
 ### Status
 
-🟡 In Progress
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P3.1
-  Status: ⏳ In Progress
+  Status: 🔎 Under Review
   Implementation action: Create reversible migration `0003_rooms_invitations_queue.ts` creating `rooms`, `memberships`, `invitations`, and `queue_items` tables with proper foreign keys, constraints, indexes, and idempotent `hasTable` guards.
   Verification action: Run `node --test api/src/db/migrations.test.ts` to assert table and column creation, rollback drop, and clean re-run in isolated test schema.
-  Evidence: pending
+  Evidence: Migration `0003_rooms_invitations_queue.ts`, test in `api/src/db/migrations.test.ts` passing up/down/re-run in isolated test schema, 73 tests passing.
 
 ### Validation boundary
 
@@ -170,7 +170,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 
 | Evidence required                            | Merge unit | Current state       |
 | -------------------------------------------- | ---------- | ------------------- |
-| Room and queue Knex migrations with rollback | MU1        | ⏳ In Progress      |
+| Room and queue Knex migrations with rollback | MU1        | 🔎 Under Review     |
 | Host authority recovery across reload        | MU2        | 📝 Pending Approval |
 | Invitation revocation and expiry rejection   | MU3        | 📝 Pending Approval |
 | Concurrent duplicate request suppression     | MU4        | 📝 Pending Approval |
