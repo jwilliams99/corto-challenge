@@ -33,11 +33,11 @@ import {
 import {
   type RoomRepository,
   type RoomRecord,
+  hashRoomKey,
   InMemoryRoomRepository,
 } from './repositories/room-repository.ts'
 import type { Auth } from './auth.ts'
 
-type Room = { host: string; ownerId: string; state: Party; expires: number }
 type ListeningConnection = { username: string; shareForAi: boolean }
 export type ApiOptions = {
   clock?: () => number
@@ -259,30 +259,29 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (!parsed.success || !isPlayable(parsed.data.current))
         return error(400, 'Invalid programme')
 
-      // Evict oldest rooms owned by this account if quota (2) is reached
-      const maxRoomsPerOwner = 2
-      const ownerRooms = await roomRepo.findActiveByOwner(account.id, now)
-      while (ownerRooms.length >= maxRoomsPerOwner) {
-        const oldest = ownerRooms.shift()!
-        await roomRepo.delete(oldest.id)
-        requestsMap.delete(oldest.id)
+      try {
+        const guest = token()
+        const host = token()
+        const created = await roomRepo.create(
+          {
+            ownerId: account.id,
+            hostKey: host,
+            guestKey: guest,
+            dj: parsed.data.dj,
+            currentTrack: parsed.data.current,
+            revision: 1,
+            expiresAt: now + ttl,
+          },
+          { maxPerOwner: 2, maxTotal: 100, now },
+        )
+        requestsMap.set(created.id, [])
+        return Response.json({ guest, host }, { status: 201 })
+      } catch (err: unknown) {
+        if ((err as Error & { statusCode?: number }).statusCode === 429) {
+          return error(429, 'Party limit reached')
+        }
+        throw err
       }
-
-      const totalActive = await roomRepo.countActive(now)
-      if (totalActive >= 100) return error(429, 'Party limit reached')
-      const guest = token()
-      const host = token()
-      const created = await roomRepo.create({
-        ownerId: account.id,
-        hostKey: host,
-        guestKey: guest,
-        dj: parsed.data.dj,
-        currentTrack: parsed.data.current,
-        revision: 1,
-        expiresAt: now + ttl,
-      })
-      requestsMap.set(created.id, [])
-      return Response.json({ guest, host }, { status: 201 })
     }
     let room: RoomRecord | null = capability ? await roomRepo.findByGuestKey(capability, now) : null
     if (!room && !capability) {
@@ -296,7 +295,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     const hostKeyHeader = req.headers.get('x-host-key')
     const isHost =
       account.id === room.ownerId &&
-      (hostKeyHeader ? matchesSecret(hostKeyHeader, room.hostKey) : true)
+      (hostKeyHeader ? matchesSecret(hashRoomKey(hostKeyHeader), room.hostKey) : true)
     if (path === '/api/party' && req.method === 'GET') {
       const requests = requestsMap.get(room.id) ?? []
       return Response.json({
@@ -425,7 +424,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       }
       return Response.json(recommendationSchema.parse(recommendation))
     }
-    return missing()
     return missing()
   }
 }

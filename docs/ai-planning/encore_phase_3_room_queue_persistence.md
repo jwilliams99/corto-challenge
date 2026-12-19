@@ -45,7 +45,8 @@ Persistent party rooms, invitations, and race-safe queue mutations backed by Pos
 
 ## 📜 Preserved contracts and invariants
 
-- Host authority requires authenticated room owner account plus timing-safe verification.
+- Host authority requires an authenticated room owner account; when `x-host-key` is absent (such as on browser reload or reconnect), the verified owner account alone grants host authority; when `x-host-key` is presented, it must match the stored host key digest.
+- Room credentials (`host_key`, `guest_key`) must be hashed with SHA-256 at rest in PostgreSQL, adhering to token-at-rest protection invariants.
 - Reversible migrations with tested rollback.
 - Optimistic queue revisions prevent concurrent request overwrites.
 - Existing shared room contracts and preview stubs preserved.
@@ -61,9 +62,13 @@ Persistent party rooms, invitations, and race-safe queue mutations backed by Pos
 ### 🛡️ Threat model
 
 - **Assets at risk:** Party host tokens, guest invite tokens, room state, queue integrity.
-- **Threats:** Host key hijacking, unauthorized room deletion/closure, cross-room queue manipulation, invite link reuse after host revocation.
+- **Threats:** Host key theft/hijacking, unauthorized room deletion/closure, cross-room queue manipulation, invite link reuse after host revocation, concurrent quota bypass.
 - **Mitigations:**
-  - Host authority verified against session account identity and stored room owner ID.
+  - Room credentials stored as one-way SHA-256 digests (`hashRoomKey(key)`) in PostgreSQL (`rooms.host_key`, `rooms.guest_key`), preventing credential compromise from database breaches.
+  - Host authority requires the authenticated owner account; a stolen host key without the owner account grants no host privileges; conversely, owner session compromise bypasses host-key protection (accepted operational trade-off for browser reload recovery).
+  - Row-level locking (`forUpdate()`) and transactional quota/capacity checks prevent concurrent race conditions (TOCTOU).
+  - Invitations expire with server-enforced TTLs and explicit revocation tracking.
+  - Revision counters prevent concurrent write corruption and duplicate track injection.
   - Invitations expire with server-enforced TTLs and explicit revocation tracking.
   - Row-level locks and revision counters prevent concurrent write corruption and duplicate track injection.
 
@@ -180,4 +185,20 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 
 ## 📝 Deviations
 
-None recorded.
+### Security tests landed in green commit rather than red-first commit (MU2)
+
+- Date: 2026-12-19 Australia/Sydney
+- Recorded by: Oz agent (Warp)
+- Deviation: The initial red commit (`4e95819`) covered RoomRepository CRUD assertions; the negative authorisation tests (guest 403, guest-without-token 404) and host authority recovery tests landed in the green commit (`0fff358`).
+- Reason: Initial test scaffolding focused on the repository contract before full API wiring.
+- Impact: Retroactive demonstration confirmed that the negative authorisation and reload tests fail as expected against the pre-implementation baseline; no scope was bypassed.
+- Requires re-approval: no (governance deviation recorded for audit traceability).
+
+### Hoisted batch timestamp in InMemoryListeningItemRepository.upsertMany
+
+- Date: 2026-12-19 Australia/Sydney
+- Recorded by: Oz agent (Warp)
+- Deviation: In `api/src/repositories/listening-item-repository.ts`, hoisted `importedAt = new Date().toISOString()` to the batch level rather than generating a per-item timestamp within the loop.
+- Reason: Fixed transient millisecond jitter in `api.test.ts:327` where items within the same batch crossed a millisecond boundary, inverting the tie-breaking sort order. Aligns in-memory batch behavior with Knex single-statement batch semantics.
+- Impact: Test harness stability fix for listening item repository; no functional API contract change.
+- Requires re-approval: no.

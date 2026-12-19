@@ -11,7 +11,7 @@ import {
 } from './session-repository.ts'
 import { KnexListeningItemRepository } from './listening-item-repository.ts'
 import { KnexTrackPlayRepository } from './track-play-repository.ts'
-import { KnexRoomRepository } from './room-repository.ts'
+import { KnexRoomRepository, hashRoomKey } from './room-repository.ts'
 import { createAuth } from '../auth.ts'
 import { json } from '../test-utils.ts'
 
@@ -398,7 +398,7 @@ test('TrackPlayRepository records in-app track plays and aggregates genre histor
   }
 })
 
-test('RoomRepository creates, reads by guestKey and owner, updates track, and sweeps expired rooms', async () => {
+test('RoomRepository creates with hashed keys at rest, reads by guestKey and owner, updates track, sweeps expired rooms, and enforces quota', async () => {
   const db = getDb()
   const accountRepo = new KnexAccountRepository(db)
   const roomRepo = new KnexRoomRepository(db)
@@ -421,11 +421,18 @@ test('RoomRepository creates, reads by guestKey and owner, updates track, and sw
 
     assert.ok(room.id)
     assert.equal(room.ownerId, account.id)
-    assert.equal(room.guestKey, 'gk-invite-1234')
     assert.equal(room.currentTrack, 'lights')
     assert.equal(room.revision, 1)
 
-    // Lookup by guestKey
+    // Verify raw credentials are NEVER stored at rest in PostgreSQL
+    const rawRow = await db('rooms').where({ id: room.id }).first()
+    assert.ok(rawRow)
+    assert.notEqual(rawRow.host_key, 'hk-secret-1234')
+    assert.equal(rawRow.host_key, hashRoomKey('hk-secret-1234'))
+    assert.notEqual(rawRow.guest_key, 'gk-invite-1234')
+    assert.equal(rawRow.guest_key, hashRoomKey('gk-invite-1234'))
+
+    // Lookup by raw guestKey (hashes internally)
     const byGuest = await roomRepo.findByGuestKey('gk-invite-1234', now)
     assert.ok(byGuest)
     assert.equal(byGuest.id, room.id)
@@ -443,12 +450,49 @@ test('RoomRepository creates, reads by guestKey and owner, updates track, and sw
     assert.equal(updated.dj, 'Luna')
     assert.equal(updated.revision, 2)
 
-    // Delete room
-    const deleted = await roomRepo.delete(room.id)
-    assert.equal(deleted, true)
+    // findById with now filter returns null if expired
+    assert.equal(await roomRepo.findById(room.id, expiresAt + 1), null)
+    assert.ok(await roomRepo.findById(room.id, now))
 
-    const afterDelete = await roomRepo.findByGuestKey('gk-invite-1234', now)
-    assert.equal(afterDelete, null)
+    // countActive reflects active rooms
+    const activeCount = await roomRepo.countActive(now)
+    assert.ok(activeCount >= 1)
+
+    // Test transactional quota eviction in Knex: creating rooms beyond maxPerOwner=2 evicts oldest
+    const room2 = await roomRepo.create(
+      {
+        id: 'room2-' + Date.now(),
+        ownerId: account.id,
+        hostKey: 'hk-2',
+        guestKey: 'gk-2',
+        dj: 'Roxy',
+        currentTrack: 'lights',
+        expiresAt,
+      },
+      { maxPerOwner: 2, maxTotal: 100, now },
+    )
+    const room3 = await roomRepo.create(
+      {
+        id: 'room3-' + Date.now(),
+        ownerId: account.id,
+        hostKey: 'hk-3',
+        guestKey: 'gk-3',
+        dj: 'Roxy',
+        currentTrack: 'lights',
+        expiresAt,
+      },
+      { maxPerOwner: 2, maxTotal: 100, now },
+    )
+    // First room should have been evicted
+    assert.equal(await roomRepo.findById(room.id), null)
+    assert.ok(await roomRepo.findById(room2.id))
+    assert.ok(await roomRepo.findById(room3.id))
+
+    // Sweep expired rooms in PostgreSQL
+    const swept = await roomRepo.sweepExpired(expiresAt + 1)
+    assert.ok(swept >= 2)
+    assert.equal(await roomRepo.findById(room2.id), null)
+    assert.equal(await roomRepo.findById(room3.id), null)
   } finally {
     const account = await db('accounts').where({ spotify_id: 'sp-room-user' }).first()
     if (account) {
