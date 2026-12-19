@@ -104,11 +104,43 @@ test('http adapter sets HSTS header when request is served over HTTPS or x-forwa
   }
 })
 
-test('http adapter configures explicit request and headers timeouts on server', () => {
+test('http adapter configures ordered keepAliveTimeout < headersTimeout <= requestTimeout on server', () => {
   const api = async () => Response.json({ ok: true })
   const server = createEncoreServer(api)
+  assert.equal(server.keepAliveTimeout, 5000, 'server.keepAliveTimeout must be 5000ms')
+  assert.equal(server.headersTimeout, 8000, 'server.headersTimeout must be 8000ms')
   assert.equal(server.requestTimeout, 10000, 'server.requestTimeout must be 10000ms')
-  assert.equal(server.headersTimeout, 12000, 'server.headersTimeout must be 12000ms')
+  assert.ok(
+    server.keepAliveTimeout < server.headersTimeout &&
+      server.headersTimeout <= server.requestTimeout,
+    'keepAliveTimeout < headersTimeout <= requestTimeout must hold so headersTimeout is not inert',
+  )
+})
+
+test('http adapter terminates stalled API handler execution with 504 Gateway Timeout', async () => {
+  const logs: string[] = []
+  const originalError = console.error
+  console.error = (...args: unknown[]) => {
+    logs.push(args.map(String).join(' '))
+  }
+  const api = async (_req: Request) => {
+    // Hang forever simulating a stalled external provider or model call
+    return new Promise<Response>(() => {})
+  }
+  const server = createEncoreServer(api, { executionTimeoutMs: 100 })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+  const { port } = server.address() as AddressInfo
+  const url = `http://127.0.0.1:${port}`
+  try {
+    const res = await fetch(url + '/api/stalled')
+    assert.equal(res.status, 504)
+    const body = await res.json()
+    assert.deepEqual(body, { error: 'Gateway Timeout' })
+    assert.ok(logs.some((l) => l.includes('timed out')))
+  } finally {
+    console.error = originalError
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
 })
 
 test('http adapter returns 500 and logs error when API handler throws unexpected internal error', async () => {
