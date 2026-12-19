@@ -38,3 +38,9 @@ variable "origin_secret_header" {
   sensitive   = true
   description = "Shared secret header value sent by Cloudflare to ALB to authenticate origin requests (X-Encore-Origin-Secret)"
 }
+
+variable "enable_rate_limiting" {
+  type        = bool
+  default     = false
+  description = "Enable edge WAF rate limiting ruleset (requires Zone WAF Edit permission on API token)"
+}

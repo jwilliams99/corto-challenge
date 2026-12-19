@@ -121,12 +121,26 @@ resource "aws_ecs_task_definition" "app" {
         retries     = 3
         startPeriod = 20
       }
+
+      linuxParameters = {
+        capabilities = {
+          drop = ["ALL"]
+        }
+      }
     },
     {
-      name      = "cloudflared"
-      image     = "cloudflare/cloudflared:latest"
-      essential = true
-      command   = ["tunnel", "--no-autoupdate", "run"]
+      name                   = "cloudflared"
+      image                  = "cloudflare/cloudflared:latest"
+      essential              = true
+      user                   = "nonroot"
+      readonlyRootFilesystem = true
+      command                = ["tunnel", "--no-autoupdate", "run"]
+
+      linuxParameters = {
+        capabilities = {
+          drop = ["ALL"]
+        }
+      }
 
       environment = [
         { name = "TUNNEL_METRICS", value = "0.0.0.0:2000" }
