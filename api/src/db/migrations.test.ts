@@ -68,3 +68,63 @@ test('migration 0001 creates accounts, sessions and listening_connections tables
     await closeDb()
   }
 })
+
+test('migration 0002 creates listening_items and track_plays tables reversibly', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0002_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+
+  try {
+    await testDb.migrate.latest()
+
+    // Verify listening_items exists with required columns
+    const hasListeningItems = await testDb.schema.hasTable('listening_items')
+    assert.equal(hasListeningItems, true, 'listening_items table must exist')
+    for (const col of [
+      'id',
+      'account_id',
+      'provider',
+      'item_key',
+      'title',
+      'artist',
+      'played_at',
+      'imported_at',
+    ]) {
+      assert.equal(
+        await testDb.schema.hasColumn('listening_items', col),
+        true,
+        `listening_items.${col} must exist`,
+      )
+    }
+
+    // Verify track_plays exists with required columns
+    const hasTrackPlays = await testDb.schema.hasTable('track_plays')
+    assert.equal(hasTrackPlays, true, 'track_plays table must exist')
+    for (const col of ['id', 'account_id', 'track_id', 'source', 'genre', 'played_at']) {
+      assert.equal(
+        await testDb.schema.hasColumn('track_plays', col),
+        true,
+        `track_plays.${col} must exist`,
+      )
+    }
+
+    // Verify rollback drops tables in reverse order
+    await testDb.migrate.rollback()
+    assert.equal(await testDb.schema.hasTable('track_plays'), false)
+    assert.equal(await testDb.schema.hasTable('listening_items'), false)
+
+    // Re-running migration recreates them
+    await testDb.migrate.latest()
+    assert.equal(await testDb.schema.hasTable('listening_items'), true)
+    assert.equal(await testDb.schema.hasTable('track_plays'), true)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
