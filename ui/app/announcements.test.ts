@@ -37,7 +37,10 @@ test('formatAnnouncement formats DJ attribution and announcement text including 
     title: 'Sun Room',
     reason: 'Builds from your shared ListenBrainz evidence.',
   })
-  assert.equal(withTitle, 'Roxy announcing Sun Room: Builds from your shared ListenBrainz evidence.')
+  assert.equal(
+    withTitle,
+    'Roxy announcing Sun Room: Builds from your shared ListenBrainz evidence.',
+  )
 
   const withoutTitle = formatAnnouncement({
     dj: 'Luna',

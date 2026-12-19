@@ -1,13 +1,17 @@
-export type MockSpeechSynthesisUtterance = {
+export const DEFAULT_ANNOUNCEMENT_TIMEOUT_MS = 15000
+
+export type SpeechSynthesisUtteranceLike = {
   text: string
   onend: ((ev?: unknown) => void) | null
   onerror: ((error?: unknown) => void) | null
 }
+export type MockSpeechSynthesisUtterance = SpeechSynthesisUtteranceLike
 
-export type MockSpeechSynthesis = {
+export type SpeechSynthesisLike = {
   cancel(): void
-  speak(utterance: MockSpeechSynthesisUtterance | SpeechSynthesisUtterance): void
+  speak(utterance: SpeechSynthesisUtteranceLike | SpeechSynthesisUtterance): void
 }
+export type MockSpeechSynthesis = SpeechSynthesisLike
 
 export type FormatAnnouncementInput = {
   dj: string
@@ -18,8 +22,8 @@ export type FormatAnnouncementInput = {
 export type PlayAnnouncementOptions = {
   text: string
   voiceEnabled: boolean
-  speechSynthesis?: MockSpeechSynthesis
-  utteranceFactory?: (text: string) => MockSpeechSynthesisUtterance
+  speechSynthesis?: SpeechSynthesisLike
+  utteranceFactory?: (text: string) => SpeechSynthesisUtteranceLike
   timeoutMs?: number
 }
 
@@ -32,14 +36,18 @@ export type AnnouncementResult = {
 export function formatAnnouncement(input: FormatAnnouncementInput): string {
   const dj = input.dj.trim()
   const reason = input.reason.trim()
+  const title = input.title?.trim()
+  if (title) {
+    return `${dj} announcing ${title}: ${reason}`
+  }
   return `${dj}: ${reason}`
 }
 
-export function cancelAnnouncement(synth?: MockSpeechSynthesis): void {
+export function cancelAnnouncement(synth?: SpeechSynthesisLike): void {
   const s =
     synth ??
     (typeof window !== 'undefined'
-      ? (window.speechSynthesis as unknown as MockSpeechSynthesis)
+      ? (window.speechSynthesis as unknown as SpeechSynthesisLike)
       : undefined)
   s?.cancel()
 }
@@ -50,8 +58,9 @@ export async function playAnnouncement(
   const synth =
     options.speechSynthesis ??
     (typeof window !== 'undefined'
-      ? (window.speechSynthesis as unknown as MockSpeechSynthesis)
+      ? (window.speechSynthesis as unknown as SpeechSynthesisLike)
       : undefined)
+
   if (!options.voiceEnabled || !synth) {
     synth?.cancel()
     return {
@@ -74,17 +83,26 @@ export async function playAnnouncement(
       const utterance = createUtterance(options.text)
       let resolved = false
 
+      const timeoutMs =
+        options.timeoutMs ??
+        Math.min(30000, Math.max(DEFAULT_ANNOUNCEMENT_TIMEOUT_MS, options.text.length * 80))
+
       const timer = setTimeout(() => {
         if (!resolved) {
           resolved = true
+          synth.cancel()
+          utterance.onend = null
+          utterance.onerror = null
           resolve({ spoken: false, cancelled: true, text: options.text })
         }
-      }, options.timeoutMs ?? 10000)
+      }, timeoutMs)
 
       utterance.onend = () => {
         if (!resolved) {
           resolved = true
           clearTimeout(timer)
+          utterance.onend = null
+          utterance.onerror = null
           resolve({ spoken: true, cancelled: false, text: options.text })
         }
       }
@@ -93,12 +111,16 @@ export async function playAnnouncement(
         if (!resolved) {
           resolved = true
           clearTimeout(timer)
+          synth.cancel()
+          utterance.onend = null
+          utterance.onerror = null
           resolve({ spoken: false, cancelled: true, text: options.text })
         }
       }
 
       synth.speak(utterance)
     } catch {
+      synth?.cancel()
       resolve({ spoken: false, cancelled: true, text: options.text })
     }
   })

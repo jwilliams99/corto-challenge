@@ -248,7 +248,9 @@ try {
     'ListenBrainz evidence should be sent to the model',
   )
   await hostPage.getByRole('button', { name: 'Queue Sun Room' }).click()
-  await hostPage.getByText('Roxy: Builds from your shared ListenBrainz evidence.').waitFor()
+  await hostPage
+    .getByText('Roxy announcing Sun Room: Builds from your shared ListenBrainz evidence.')
+    .waitFor()
   await hostPage.getByText('Playing via Spotify Web Playback (Premium)').waitFor()
   await hostPage.locator('.hero h1').getByText('Sun Room').waitFor()
 

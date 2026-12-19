@@ -131,6 +131,9 @@ export default function Home() {
   const [voiceEnabled, setVoiceEnabled] = useState(true)
   const [announcement, setAnnouncement] = useState<string | null>(null)
   const [isAnnouncing, setIsAnnouncing] = useState(false)
+  const [isQueuing, setIsQueuing] = useState(false)
+  const trackPlaybackStop = useRef<(() => void) | null>(null)
+  const queueGeneration = useRef(0)
   const guest = !!keys && !keys.host
   const show = shows[index]
   const current = show?.tracks.find((t) => t.id === trackId) ?? show?.tracks[0]
@@ -164,7 +167,11 @@ export default function Home() {
         setSession('signed-out')
         tell('Could not check your sign-in. Reload to retry.')
       })
-    return () => stop.current?.()
+    return () => {
+      stop.current?.()
+      trackPlaybackStop.current?.()
+      cancelAnnouncement()
+    }
   }, [])
 
   useEffect(() => {
@@ -236,6 +243,8 @@ export default function Home() {
     setIsAnnouncing(false)
     stop.current?.()
     stop.current = null
+    trackPlaybackStop.current?.()
+    trackPlaybackStop.current = null
     setPlaying(false)
     if (track) {
       try {
@@ -248,6 +257,12 @@ export default function Home() {
   }
 
   async function change(track: Track, n = index) {
+    queueGeneration.current += 1
+    cancelAnnouncement()
+    setIsAnnouncing(false)
+    setIsQueuing(false)
+    trackPlaybackStop.current?.()
+    trackPlaybackStop.current = null
     setRecommendation(undefined)
     setTrack(track.id)
     select(n)
@@ -284,6 +299,12 @@ export default function Home() {
   }
 
   async function close() {
+    queueGeneration.current += 1
+    cancelAnnouncement()
+    setIsAnnouncing(false)
+    setIsQueuing(false)
+    trackPlaybackStop.current?.()
+    trackPlaybackStop.current = null
     try {
       await call('party', keys, undefined, 'DELETE')
       setKeys(undefined)
@@ -371,6 +392,7 @@ export default function Home() {
   }
 
   async function signOut() {
+    queueGeneration.current += 1
     try {
       const response = await fetch('/api/auth/logout', { method: 'POST' })
       if (!response.ok) throw new Error('Sign-out failed')
@@ -378,6 +400,9 @@ export default function Home() {
       cancelAnnouncement()
       setAnnouncement(null)
       setIsAnnouncing(false)
+      setIsQueuing(false)
+      trackPlaybackStop.current?.()
+      trackPlaybackStop.current = null
       setSession('signed-out')
       setUser(null)
       setKeys(undefined)
@@ -723,8 +748,10 @@ export default function Home() {
                       {recommendedTrack && (
                         <button
                           className="play"
-                          disabled={isAnnouncing}
+                          disabled={isQueuing || isAnnouncing}
                           onClick={async () => {
+                            const gen = ++queueGeneration.current
+                            setIsQueuing(true)
                             const formatted = formatAnnouncement({
                               dj: recommendation.dj,
                               title: recommendedTrack.title,
@@ -734,11 +761,26 @@ export default function Home() {
                             setIsAnnouncing(true)
                             setPlaybackStatus(`Announcing next track with ${recommendation.dj}…`)
 
+                            // 0. Silence any prior track playback so previous audio does not overlap speech
+                            stop.current?.()
+                            stop.current = null
+                            trackPlaybackStop.current?.()
+                            trackPlaybackStop.current = null
+                            setPlaying(false)
+
                             // 1. Await announcement speech; speech completes before audio playback starts without overlapping
-                            await playAnnouncement({
+                            const announcementResult = await playAnnouncement({
                               text: formatted,
                               voiceEnabled,
                             })
+
+                            // Check if cancelled, signed out, or superseded by navigation/manual action
+                            if (queueGeneration.current !== gen || announcementResult.cancelled) {
+                              setIsAnnouncing(false)
+                              setIsQueuing(false)
+                              return
+                            }
+
                             setIsAnnouncing(false)
 
                             // 2. Initiate audio playback only after announcement finishes
@@ -747,8 +789,20 @@ export default function Home() {
                                 uri: recommendation.spotifyUri,
                                 previewUrl: recommendation.previewUrl,
                               })
+                              if (queueGeneration.current !== gen) {
+                                res.stop?.()
+                                setIsQueuing(false)
+                                return
+                              }
+                              if (res.stop) {
+                                trackPlaybackStop.current = res.stop
+                              }
                               setPlaybackStatus(res.label)
+                            } else {
+                              setPlaybackStatus('Playing Encore Synth Loop Fallback')
                             }
+
+                            setIsQueuing(false)
                             await change(recommendedTrack)
                           }}
                         >
