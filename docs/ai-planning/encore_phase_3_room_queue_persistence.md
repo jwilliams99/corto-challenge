@@ -95,19 +95,19 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 
 - PR #73 merged to `main` (commit `e796c4b`).
 
-### ⏳ 🏠 MU2 · Room repository & reload authority recovery
+### 🔎 🏠 MU2 · Room repository & reload authority recovery
 
 ### Status
 
-🟡 In Progress
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P3.2
-  Status: ⏳ In Progress
+  Status: 🔎 Under Review
   Implementation action: Implement `RoomRepository` with Knex parameterised queries; refactor `api/src/api.ts` room endpoints to persist rooms in PostgreSQL; enable host authority recovery upon page reload via session account ID.
   Verification action: Run `node --test api/src/api.test.ts` and `api/src/repositories/repositories.test.ts`.
-  Evidence: pending
+  Evidence: `KnexRoomRepository` and `InMemoryRoomRepository` implemented in `api/src/repositories/room-repository.ts`, wired into `api/src/api.ts` and `api/src/server.ts`, integration tests passing in `api/src/repositories/repositories.test.ts` and `api/src/api.test.ts`, 75 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
@@ -170,7 +170,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 | Evidence required                            | Merge unit | Current state       |
 | -------------------------------------------- | ---------- | ------------------- |
 | Room and queue Knex migrations with rollback | MU1        | ✅ Complete         |
-| Host authority recovery across reload        | MU2        | ⏳ In Progress      |
+| Host authority recovery across reload        | MU2        | 🔎 Under Review     |
 | Invitation revocation and expiry rejection   | MU3        | 📝 Pending Approval |
 | Concurrent duplicate request suppression     | MU4        | 📝 Pending Approval |
 

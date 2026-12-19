@@ -30,6 +30,11 @@ import {
   type TrackPlayRepository,
   InMemoryTrackPlayRepository,
 } from './repositories/track-play-repository.ts'
+import {
+  type RoomRepository,
+  type RoomRecord,
+  InMemoryRoomRepository,
+} from './repositories/room-repository.ts'
 import type { Auth } from './auth.ts'
 
 type Room = { host: string; ownerId: string; state: Party; expires: number }
@@ -41,6 +46,7 @@ export type ApiOptions = {
   metaBrainz?: MetaBrainzOptions
   listeningItemRepo?: ListeningItemRepository
   trackPlayRepo?: TrackPlayRepository
+  roomRepo?: RoomRepository
 }
 
 const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
@@ -77,7 +83,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const { clock = Date.now, fetcher = fetch, openRouter = { apiKey: '', model: '' } } = options
   const listeningItemRepo = options.listeningItemRepo ?? new InMemoryListeningItemRepository()
   const trackPlayRepo = options.trackPlayRepo ?? new InMemoryTrackPlayRepository()
-  const rooms = new Map<string, Room>()
+  const roomRepo = options.roomRepo ?? new InMemoryRoomRepository()
+  const requestsMap = new Map<string, string[]>()
   const listening = new Map<string, ListeningConnection>()
   const initializedDemoAccounts = new Set<string>()
   const metaBrainz = createMetaBrainz({
@@ -246,7 +253,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (!path.startsWith('/api/party')) return missing()
     if (req.method === 'POST' && !isJson(req)) return error(415, 'Send JSON')
     const now = clock()
-    for (const [key, room] of rooms) if (room.expires <= now) rooms.delete(key)
+    await roomRepo.sweepExpired(now)
     if (path === '/api/party' && req.method === 'POST') {
       const parsed = roomSchema.safeParse(await readJson(req))
       if (!parsed.success || !isPlayable(parsed.data.current))
@@ -254,34 +261,55 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
 
       // Evict oldest rooms owned by this account if quota (2) is reached
       const maxRoomsPerOwner = 2
-      const ownerRoomKeys: string[] = []
-      for (const [key, r] of rooms) {
-        if (r.ownerId === account.id) ownerRoomKeys.push(key)
-      }
-      while (ownerRoomKeys.length >= maxRoomsPerOwner) {
-        const oldestKey = ownerRoomKeys.shift()!
-        rooms.delete(oldestKey)
+      const ownerRooms = await roomRepo.findActiveByOwner(account.id, now)
+      while (ownerRooms.length >= maxRoomsPerOwner) {
+        const oldest = ownerRooms.shift()!
+        await roomRepo.delete(oldest.id)
+        requestsMap.delete(oldest.id)
       }
 
-      if (rooms.size >= 100) return error(429, 'Party limit reached')
+      const totalActive = await roomRepo.countActive(now)
+      if (totalActive >= 100) return error(429, 'Party limit reached')
       const guest = token()
       const host = token()
-      rooms.set(guest, {
-        host,
+      const created = await roomRepo.create({
         ownerId: account.id,
-        expires: now + ttl,
-        state: { ...parsed.data, requests: [], revision: 1 },
+        hostKey: host,
+        guestKey: guest,
+        dj: parsed.data.dj,
+        currentTrack: parsed.data.current,
+        revision: 1,
+        expiresAt: now + ttl,
       })
+      requestsMap.set(created.id, [])
       return Response.json({ guest, host }, { status: 201 })
     }
-    const room = capability && rooms.get(capability)
-    if (!room || !capability) return missing()
-    if (path === '/api/party' && req.method === 'GET') return Response.json(room.state)
+    let room: RoomRecord | null = capability ? await roomRepo.findByGuestKey(capability, now) : null
+    if (!room && !capability) {
+      // Host Authority Recovery: recover active room owned by authenticated account (most recent)
+      const ownerRooms = await roomRepo.findActiveByOwner(account.id, now)
+      if (ownerRooms.length > 0) {
+        room = ownerRooms[ownerRooms.length - 1]
+      }
+    }
+    if (!room) return missing()
+    const hostKeyHeader = req.headers.get('x-host-key')
     const isHost =
-      account.id === room.ownerId && matchesSecret(req.headers.get('x-host-key'), room.host)
+      account.id === room.ownerId &&
+      (hostKeyHeader ? matchesSecret(hostKeyHeader, room.hostKey) : true)
+    if (path === '/api/party' && req.method === 'GET') {
+      const requests = requestsMap.get(room.id) ?? []
+      return Response.json({
+        current: room.currentTrack,
+        dj: room.dj,
+        requests,
+        revision: room.revision,
+      })
+    }
     if (path === '/api/party' && req.method === 'DELETE') {
       if (!isHost) return error(403, 'Host access required')
-      rooms.delete(capability)
+      await roomRepo.delete(room.id)
+      requestsMap.delete(room.id)
       return Response.json({ closed: true })
     }
     if (req.method === 'POST' && path === '/api/party/current') {
@@ -289,37 +317,58 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       const parsed = roomSchema.safeParse(await readJson(req))
       if (!parsed.success || !isPlayable(parsed.data.current))
         return error(400, 'Invalid programme')
-      room.state = {
-        ...parsed.data,
-        requests: room.state.requests.filter((id) => id !== parsed.data.current),
-        revision: room.state.revision + 1,
-      }
+      const existingRequests = requestsMap.get(room.id) ?? []
+      const filteredRequests = existingRequests.filter((id) => id !== parsed.data.current)
+      requestsMap.set(room.id, filteredRequests)
+      const updated = await roomRepo.updateCurrentTrack(
+        room.id,
+        parsed.data.current,
+        parsed.data.dj,
+      )
+      if (!updated) return missing()
+      room = updated
       const playedTrack = catalogue.find((t) => t.id === parsed.data.current)
       if (playedTrack) {
         await trackPlayRepo.recordPlay(account.id, playedTrack.id, 'catalogue', playedTrack.style)
       }
-      return Response.json(room.state)
+      return Response.json({
+        current: room.currentTrack,
+        dj: room.dj,
+        requests: filteredRequests,
+        revision: room.revision,
+      })
     }
     if (req.method === 'POST' && path === '/api/party/requests') {
       const parsed = changeSchema.safeParse(await readJson(req))
       if (!parsed.success || !isPlayable(parsed.data.track)) return error(400, 'Unknown track')
       const id = parsed.data.track
-      if (room.state.current !== id && !room.state.requests.includes(id)) {
-        room.state = {
-          ...room.state,
-          requests: [...room.state.requests, id],
-          revision: room.state.revision + 1,
-        }
+      let requests = requestsMap.get(room.id) ?? []
+      if (room.currentTrack !== id && !requests.includes(id)) {
+        requests = [...requests, id]
+        requestsMap.set(room.id, requests)
+        const nextRev = await roomRepo.incrementRevision(room.id)
+        if (nextRev !== null) room.revision = nextRev
       }
-      return Response.json(room.state)
+      return Response.json({
+        current: room.currentTrack,
+        dj: room.dj,
+        requests,
+        revision: room.revision,
+      })
     }
     if (req.method === 'POST' && path === '/api/party/recommendation') {
       if (!isHost) return error(403, 'Host access required')
-      const snapshot = { ...room.state, requests: [...room.state.requests] }
+      const currentRequests = requestsMap.get(room.id) ?? []
+      const snapshot = {
+        dj: room.dj,
+        current: room.currentTrack,
+        requests: [...currentRequests],
+        revision: room.revision,
+      }
       const candidates = catalogue.filter((track) => track.id !== snapshot.current)
       if (candidates.length === 0) return error(409, 'No playable track available')
       const input = {
-        dj: snapshot.dj,
+        dj: room.dj as 'Roxy' | 'Luna' | 'Frankie',
         candidates,
         requests: snapshot.requests,
         currentId: snapshot.current,
@@ -355,16 +404,17 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         }
       }
       const recommendation = await recommendNext({ ...input, evidence }, openRouter, fetcher)
-      const latest = rooms.get(capability)
+      const latest = await roomRepo.findById(room.id, now)
       if (!latest) return missing()
-      if (latest.state.revision !== snapshot.revision) {
+      if (latest.revision !== snapshot.revision) {
+        const freshRequests = requestsMap.get(room.id) ?? []
         const fresh = {
           ...input,
-          dj: latest.state.dj,
-          requests: [...latest.state.requests],
-          currentId: latest.state.current,
-          revision: latest.state.revision,
-          candidates: catalogue.filter((track) => track.id !== latest.state.current),
+          dj: latest.dj as 'Roxy' | 'Luna' | 'Frankie',
+          requests: [...freshRequests],
+          currentId: latest.currentTrack,
+          revision: latest.revision,
+          candidates: catalogue.filter((track) => track.id !== latest.currentTrack),
           evidence,
         }
         const fallback = fallbackRecommendation(
@@ -375,6 +425,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       }
       return Response.json(recommendationSchema.parse(recommendation))
     }
+    return missing()
     return missing()
   }
 }
