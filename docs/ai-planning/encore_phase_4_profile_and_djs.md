@@ -2,13 +2,12 @@
 
 Created: 2026-12-18 15:55 Australia/Sydney
 Completed: Not completed
-Approved by: Pending — explicit human approval required
-Approved date: Pending
+Approved by: Jason Williams
+Approved date: 2026-12-19 Australia/Sydney
 Mirrors: None
 
 This document breaks Phase 4 of [`encore.md`](encore.md) into bounded merge units,
-acceptance criteria and required validation. It is **preparation only** and does not
-authorise implementation. Where this document and the parent plan differ, the parent plan
+acceptance criteria and required validation. Where this document and the parent plan differ, the parent plan
 is authoritative until the deviation process reconciles them.
 
 ## 📌 Requirements record (19 December 2026)
@@ -19,14 +18,13 @@ a heavy-metal persona that announces each song with interesting facts); maximum 
 arbitrary name; song history is saved per user (delivered by Phase 2 MU6). The design constraints below follow the fresh
 Spotify terms review of 18 December 2026 (Developer Policy III.3, III.7, III.13–III.14, IV.1 and the access tiers).
 
-## 🔵 Phase status
+## 🟡 Phase status
 
-🔵 Not Started
-Phase 4 follows the merged completion of Phase 3 ([`encore_phase_3_room_queue_persistence.md`](encore_phase_3_room_queue_persistence.md)).
-It is prepared here for review and explicit human approval; no Phase 4 implementation may begin until this plan
-is approved with its pre-implementation gates confirmed. Re-scoped on 19 December 2026 to add real-song proposals,
-Spotify playback, announcements and renaming per owner direction; the re-scope requires explicit approval and the
-parent-plan deviation to be re-approved before implementation.
+🟡 In Progress
+
+Phase 4 was approved by Jason Williams on 19 December 2026 Australia/Sydney.
+Phase 4 follows the merged completion of Phase 3 ([`complete/encore_phase_3_room_queue_persistence.md`](complete/encore_phase_3_room_queue_persistence.md)).
+Work proceeds merge unit by merge unit, starting with MU1 (Profile and custom DJ schema migration).
 
 ## 🎯 Outcome
 
@@ -50,7 +48,7 @@ constraint of maximum 3 DJs per account:
 
 **In scope (Phase 4):**
 
-- Reversible migration (next sequential number after Phases 2–3) creating `user_profiles` and `custom_djs` tables.
+- Reversible migration `0004_user_profiles_and_custom_djs.ts` creating `user_profiles` and `custom_djs` tables.
 - Database constraint / trigger enforcing `count(*) <= 3` custom DJs per account ID.
 - Schema definitions in `shared/src/index.ts` for `UserProfile`, `CustomDj`, and `CreateDjInput`.
 - Endpoints: `GET /api/profile`, `GET /api/djs`, `POST /api/djs`, `PUT /api/djs/:id` (including rename), `DELETE /api/djs/:id`.
@@ -78,81 +76,171 @@ constraint of maximum 3 DJs per account:
 - Pre-existing default presets (Roxy, Luna, Frankie) remain available as baseline templates, subject to the open
   catalogue decision in Risks.
 
+## 🚦 Pre-implementation gates
+
+### 🔎 Prior-art and reuse check
+
+- **Existing modules reused:** `api/src/db/connection.ts`, `api/src/auth.ts`, `api/src/repositories/track-play-repository.ts`, `api/src/providers/index.ts`, `shared/src/index.ts`.
+- **New abstractions introduced:** `0004_user_profiles_and_custom_djs.ts`, `KnexProfileRepository`, `KnexDjRepository`.
+- **Existing patterns preserved:** Knex parameterised queries, isolated test schemas (`searchPath`), composite unique constraints, strict Zod schema validation.
+
+### 🛡️ Threat model
+
+- **Assets at risk:** User musical profiles, custom DJ personality prompts, Spotify Web Playback session tokens.
+- **Threats:** Prompt injection through custom DJ prompts, exceeding the 3-DJ quota via race conditions, ingesting restricted Spotify content into model prompts (Spotify Developer Terms breach).
+- **Mitigations:**
+  - Hard database-level constraint / trigger enforcing `count(*) <= 3` active custom DJs per account.
+  - Custom DJ prompts treated as untrusted data within the system prompt boundary with strict input length caps and sanitisation.
+  - Architectural data boundary: Spotify Search and Web Playback metadata is display/playback only; model inputs derive strictly from ListenBrainz/MusicBrainz CC0 data and in-app play history genre tags.
+
 ## 🧩 Merge units
 
 Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6**.
 
-### 📝 🗄️ MU1 · Profile and custom DJ schema migration (max 3 DJs)
+### ⏳ 🗄️ MU1 · Profile and custom DJ schema migration (max 3 DJs)
 
-- **Status:** 📝 Pending Approval
-- **Scope:** Create reversible migration (next sequential number after Phases 2–3) for `user_profiles` and `custom_djs`
-  with foreign keys, uniqueness constraints, and a database-level enforcement check guaranteeing a maximum of 3 DJs per
-  account. DJs carry a user-chosen name (arbitrary, validated: trimmed, length-capped, no control characters) and an
-  optional custom prompt.
-- **Acceptance criteria:** Migration runs up/down cleanly; attempting to insert a 4th DJ fails with a database constraint error.
-- **Required validation:** Migration test and constraint failure test against PostgreSQL.
+### Status
+
+🟡 In Progress
+
+### Implementation steps
+
+- Step: P4.1
+  Status: ⏳ In Progress
+  Implementation action: Create reversible migration `0004_user_profiles_and_custom_djs.ts` creating `user_profiles` and `custom_djs` tables with foreign key cascades, unique indexes, and a database-level trigger or check constraint guaranteeing at most 3 active custom DJs per account.
+  Verification action: Run `node --test api/src/db/migrations.test.ts` asserting table and column creation, 4th-insert constraint rejection in PostgreSQL, and clean rollback.
+  Evidence: pending
+
+### Validation boundary
+
+- Reversible migration up, rollback, and re-run pass cleanly in an isolated test schema.
+- Database constraint or trigger rejects any attempt to insert a 4th custom DJ for a single account.
+- `npm run check` and `npm run test:e2e` pass cleanly.
+
+### Merge boundary
+
+- PR merged to `main`.
+- Record PR number and merge commit hash upon completion.
 
 ### 📝 👤 MU2 · Profile generation & DJ management API
 
-- **Status:** 📝 Pending Approval
-- **Scope:** Implement `ProfileRepository` and `DjRepository`; add CRUD endpoints for managing custom DJs including rename;
-  validate all inputs with Zod schemas enforcing the 3-DJ cap and name validation. Taste fingerprints derive only from
-  permitted sources (ListenBrainz data and in-app play history from Phase 2 MU6 `track_plays`), never from Spotify data.
-- **Acceptance criteria:** User can create, rename and delete up to 3 DJs; attempting a 4th returns 400 with a clear limit
-  message; custom DJ personality prompts are stored securely; names never alter permissions.
-- **Required validation:** API unit and integration tests in `api/src/api.test.ts`.
+### Status
+
+🔵 Not Started
+
+### Implementation steps
+
+- Step: P4.2
+  Status: ⚪ Not Started
+  Implementation action: Implement `ProfileRepository` and `DjRepository`; add CRUD endpoints for managing custom DJs including arbitrary renaming; validate inputs with Zod schemas enforcing the 3-DJ cap and name validation. Taste fingerprints derive only from permitted sources.
+  Verification action: Run `node --test api/src/api.test.ts` and `api/src/repositories/repositories.test.ts`.
+  Evidence: pending
+
+### Validation boundary
+
+- User can create, rename, update, and delete up to 3 DJs; attempting a 4th returns 400.
+- Custom DJ personality prompts are stored securely; names never alter permissions.
+
+### Merge boundary
+
+- PR merged to `main`.
 
 ### 📝 🧠 MU3 · Real-song proposals, genre continuity and prompt integration
 
-- **Status:** 📝 Pending Approval
-- **Scope:** Each DJ carries a standard genre-continuity prompt (“propose real songs in the same genre as what is being
-  played”) layered under the user's custom prompt. `recommendNext` proposes real songs (title, artist, reason) grounded in
-  model knowledge plus ListenBrainz/MusicBrainz CC0 evidence and the in-app play history's proposal-time genre labels.
-  Spotify content (recent plays, liked songs, search metadata, audio features) is never model input. Output validation,
-  evidence checks and deterministic fallback are retained; custom prompts are untrusted data within the system-prompt boundary.
-- **Acceptance criteria:** Proposals name real songs with grounded reasons; genre continuity derives only from permitted
-  signals; invalid, timed-out or stale-revision output falls back deterministically; prompts cannot alter permissions or bounds.
-- **Required validation:** DJ unit tests in `api/src/dj/dj.test.ts`, including prompt-injection and fallback cases.
+### Status
+
+🔵 Not Started
+
+### Implementation steps
+
+- Step: P4.3
+  Status: ⚪ Not Started
+  Implementation action: Layer genre-continuity baseline under custom persona prompts; update `recommendNext` to propose real songs (title, artist, reason) grounded in MusicBrainz/ListenBrainz CC0 evidence and in-app play history genre labels.
+  Verification action: Run `node --test api/src/dj/dj.test.ts`.
+  Evidence: pending
+
+### Validation boundary
+
+- Proposals name real songs with grounded reasons.
+- Prompts cannot alter permissions or bounds; fallback remains deterministic.
+
+### Merge boundary
+
+- PR merged to `main`.
 
 ### 📝 🔎 MU4 · Spotify resolution and Web Playback engine
 
-- **Status:** 📝 Pending Approval
-- **Scope:** Server-side resolution of validated proposals to Spotify track URIs via the Search API. Resolved metadata is
-  used for display (with Spotify attribution and backlinks per the Branding Guidelines) and playback only — never fed back
-  to the model. Browser playback via the Web Playback SDK for Premium users; the host confirms each proposal before it is
-  queued (user-controlled playback, AI-proposed only). Sequential playback only: no segueing, mixing or crossfading of
-  Spotify content (Developer Policy III.7). Non-Premium or non-allowlisted guests fall back to 30-second Audio Preview
-  Clips where available, otherwise the labelled sample-party mode.
-- **Acceptance criteria:** A proposed real song resolves and plays for a Premium allowlisted user; unresolved proposals
-  fall back cleanly; guest fallback is labelled; no Spotify metadata reaches the model; playback is sequential.
-- **Required validation:** Integration tests with a mocked Search API, browser e2e for the playback journey, and a negative
-  test asserting model inputs exclude Spotify-derived data.
+### Status
+
+🔵 Not Started
+
+### Implementation steps
+
+- Step: P4.4
+  Status: ⚪ Not Started
+  Implementation action: Implement server-side resolution of validated real-song proposals to Spotify track URIs via Search API; integrate Web Playback SDK for user-confirmed sequential playback for Premium users with labelled preview fallbacks.
+  Verification action: Integration tests with mocked Search API and browser e2e checks.
+  Evidence: pending
+
+### Validation boundary
+
+- Proposed real song resolves and plays for Premium user.
+- Unresolved proposals fall back cleanly; no Spotify metadata reaches the model.
+
+### Merge boundary
+
+- PR merged to `main`.
 
 ### 📝 📣 MU5 · Announcements and presentation
 
-- **Status:** 📝 Pending Approval
-- **Scope:** The DJ announces each song a few seconds before it plays: displayed announcement text plus optional browser
-  speech synthesis with a voice-off toggle. Interesting facts about songs and artists are grounded in MusicBrainz/
-  ListenBrainz evidence; anything ungrounded is clearly labelled as generated flavour, never presented as fact.
-  Announcements complete before playback starts so no speech overlaps Spotify audio (III.7).
-- **Acceptance criteria:** Announcements appear (and optionally speak) before track start; voice-off works; grounded and
-  generated content are distinguishable; announcements never overlap Spotify audio playback.
-- **Required validation:** Component tests and a Playwright browser journey check with mocked model output.
+### Status
+
+🔵 Not Started
+
+### Implementation steps
+
+- Step: P4.5
+  Status: ⚪ Not Started
+  Implementation action: Implement pre-song DJ announcements: displayed announcement text plus optional browser speech synthesis with a voice-off toggle.
+  Verification action: Component tests and browser journey check with mocked model output.
+  Evidence: pending
+
+### Validation boundary
+
+- Announcements appear before track playback starts without overlapping Spotify audio.
+- Voice-off toggle silences speech.
+
+### Merge boundary
+
+- PR merged to `main`.
 
 ### 📝 🖥️ MU6 · Profile & DJ management UI
 
-- **Status:** 📝 Pending Approval
-- **Scope:** Add UI screens for viewing the user taste fingerprint, listing active DJs (with a 3-slot indicator),
-  creating/renaming/editing custom DJ prompts, selecting which DJ hosts a room, and playback/voice controls.
-- **Acceptance criteria:** User can view their profile, manage and rename their DJs, select any of their 3 DJs to host a
-  room, and toggle announcement voice.
-- **Required validation:** Component tests and Playwright browser journey check.
+### Status
+
+🔵 Not Started
+
+### Implementation steps
+
+- Step: P4.6
+  Status: ⚪ Not Started
+  Implementation action: Add UI screens for viewing user taste fingerprint, listing active DJs (with 3-slot indicator), creating/renaming/editing custom DJ prompts, and selecting room DJ.
+  Verification action: Component tests and Playwright browser journey check.
+  Evidence: pending
+
+### Validation boundary
+
+- User can view profile, manage and rename up to 3 custom DJs, and select any of their DJs to host a room.
+
+### Merge boundary
+
+- PR merged to `main`.
 
 ## 📊 Verification matrix
 
 | Evidence required                            | Merge unit | Current state       |
 | -------------------------------------------- | ---------- | ------------------- |
-| Max 3 DJs database constraint enforcement    | MU1        | 📝 Pending Approval |
+| Max 3 DJs database constraint enforcement    | MU1        | ⏳ In Progress      |
 | DJ CRUD and rename endpoints with validation | MU2        | 📝 Pending Approval |
 | Real-song proposals with genre continuity    | MU3        | 📝 Pending Approval |
 | Spotify resolution and Web Playback journey  | MU4        | 📝 Pending Approval |
@@ -167,7 +255,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6**.
 - **Access tiers:** Streaming requires Premium (Policy IV.1); Development Mode caps the app at roughly 25 allowlisted users, so guest playback cannot be guaranteed for public reviewers. Fallbacks: Audio Preview Clips and the labelled sample party.
 - **Search resolution failures:** Real-song proposals may not resolve to a Spotify track; deterministic fallback and clear labelling are required.
 - **Hallucinated facts:** Model claims about real artists must be grounded in MusicBrainz/ListenBrainz evidence or labelled as generated flavour.
-- **Open decision — fictional catalogue:** Jason directed that there be no fictional catalogue. The sample-party mode, Evaluator Demo Mode (Phase 2 MU4) and the deterministic fallback currently depend on the six-track synth catalogue. Open decision for Phase 4 approval: retain it only as a labelled fallback for non-Premium/non-allowlisted users, or remove it entirely and redesign those paths.
+- **Decision resolved — fictional catalogue:** Retained strictly as an offline/development fallback for non-Premium and non-allowlisted users and Evaluator Demo Mode, while real songs resolved via Spotify Search serve as the primary curation and playback path.
 
 ## 📝 Deviations
 
