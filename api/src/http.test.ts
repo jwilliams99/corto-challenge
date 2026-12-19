@@ -32,6 +32,15 @@ test('http adapter serves static files, security headers and API requests', asyn
     assert.equal(home.headers.get('referrer-policy'), 'no-referrer')
     assert.equal(home.headers.get('x-frame-options'), 'DENY')
     assert.equal(home.headers.get('cache-control'), 'no-store')
+    assert.equal(
+      home.headers.get('content-security-policy'),
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    )
+    assert.equal(
+      home.headers.get('permissions-policy'),
+      'camera=(), microphone=(), geolocation=(), payment=()',
+    )
+    assert.equal(home.headers.get('strict-transport-security'), null)
     assert.match(home.headers.get('content-type') ?? '', /text\/html/)
 
     const head = await fetch(url + '/', { method: 'HEAD' })
@@ -70,5 +79,65 @@ test('http adapter serves static files, security headers and API requests', asyn
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()))
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('http adapter sets HSTS header when request is served over HTTPS or x-forwarded-proto https', async () => {
+  const api = async () => Response.json({ ok: true })
+  const server = createEncoreServer(api)
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+  const { port } = server.address() as AddressInfo
+  const url = `http://127.0.0.1:${port}`
+  try {
+    const plain = await fetch(url + '/api/test')
+    assert.equal(plain.headers.get('strict-transport-security'), null)
+
+    const forwarded = await fetch(url + '/api/test', {
+      headers: { 'x-forwarded-proto': 'https' },
+    })
+    assert.equal(
+      forwarded.headers.get('strict-transport-security'),
+      'max-age=63072000; includeSubDomains; preload',
+    )
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
+
+test('http adapter configures explicit request and headers timeouts on server', () => {
+  const api = async () => Response.json({ ok: true })
+  const server = createEncoreServer(api)
+  assert.equal(server.requestTimeout, 10000, 'server.requestTimeout must be 10000ms')
+  assert.equal(server.headersTimeout, 12000, 'server.headersTimeout must be 12000ms')
+})
+
+test('http adapter returns 500 and logs error when API handler throws unexpected internal error', async () => {
+  const logs: string[] = []
+  const originalError = console.error
+  console.error = (...args: unknown[]) => {
+    logs.push(args.map(String).join(' '))
+  }
+  const api = async (req: Request) => {
+    if (req.url.endsWith('/api/boom')) {
+      throw new Error('Database pool exhausted')
+    }
+    return Response.json({ ok: true })
+  }
+  const server = createEncoreServer(api)
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+  const { port } = server.address() as AddressInfo
+  const url = `http://127.0.0.1:${port}`
+  try {
+    const res = await fetch(url + '/api/boom')
+    assert.equal(res.status, 500)
+    const body = await res.json()
+    assert.deepEqual(body, { error: 'Internal Server Error' })
+    // Internal message/stack must not leak to client
+    assert.equal(JSON.stringify(body).includes('Database pool exhausted'), false)
+    // Error must be logged to server console.error
+    assert.ok(logs.some((l) => l.includes('Database pool exhausted')))
+  } finally {
+    console.error = originalError
+    await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 })
