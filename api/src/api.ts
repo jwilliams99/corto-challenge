@@ -36,6 +36,10 @@ import {
   hashRoomKey,
   InMemoryRoomRepository,
 } from './repositories/room-repository.ts'
+import {
+  type InvitationRepository,
+  InMemoryInvitationRepository,
+} from './repositories/invitation-repository.ts'
 import type { Auth } from './auth.ts'
 
 type ListeningConnection = { username: string; shareForAi: boolean }
@@ -47,6 +51,7 @@ export type ApiOptions = {
   listeningItemRepo?: ListeningItemRepository
   trackPlayRepo?: TrackPlayRepository
   roomRepo?: RoomRepository
+  invitationRepo?: InvitationRepository
 }
 
 const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
@@ -84,6 +89,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const listeningItemRepo = options.listeningItemRepo ?? new InMemoryListeningItemRepository()
   const trackPlayRepo = options.trackPlayRepo ?? new InMemoryTrackPlayRepository()
   const roomRepo = options.roomRepo ?? new InMemoryRoomRepository()
+  const invitationRepo = options.invitationRepo ?? new InMemoryInvitationRepository()
   const requestsMap = new Map<string, string[]>()
   const listening = new Map<string, ListeningConnection>()
   const initializedDemoAccounts = new Set<string>()
@@ -274,6 +280,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           },
           { maxPerOwner: 2, maxTotal: 100, now },
         )
+        await invitationRepo.recordMembership(created.id, account.id, 'host')
+        await invitationRepo.createInvitation(created.id, guest, now + ttl)
         requestsMap.set(created.id, [])
         return Response.json({ guest, host }, { status: 201 })
       } catch (err: unknown) {
@@ -283,7 +291,15 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         throw err
       }
     }
-    let room: RoomRecord | null = capability ? await roomRepo.findByGuestKey(capability, now) : null
+    let room: RoomRecord | null = null
+    if (capability) {
+      const validInvitation = await invitationRepo.findValidInvitation(capability, now)
+      if (validInvitation) {
+        room = await roomRepo.findById(validInvitation.roomId, now)
+      } else {
+        room = await roomRepo.findByGuestKey(capability, now)
+      }
+    }
     if (!room && !capability) {
       // Host Authority Recovery: recover active room owned by authenticated account (most recent)
       const ownerRooms = await roomRepo.findActiveByOwner(account.id, now)
@@ -292,10 +308,39 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       }
     }
     if (!room) return missing()
+    if (capability) {
+      await invitationRepo.recordMembership(
+        room.id,
+        account.id,
+        account.id === room.ownerId ? 'host' : 'guest',
+      )
+    }
     const hostKeyHeader = req.headers.get('x-host-key')
     const isHost =
       account.id === room.ownerId &&
       (hostKeyHeader ? matchesSecret(hashRoomKey(hostKeyHeader), room.hostKey) : true)
+    if (path === '/api/party/invitations' && req.method === 'POST') {
+      if (!isHost) return error(403, 'Host access required')
+      await invitationRepo.revokeByRoom(room.id)
+      const newInvite = token()
+      await invitationRepo.createInvitation(room.id, newInvite, now + ttl)
+      return Response.json({ token: newInvite, expiresAt: now + ttl }, { status: 201 })
+    }
+    if (path === '/api/party/invitations' && req.method === 'DELETE') {
+      if (!isHost) return error(403, 'Host access required')
+      await invitationRepo.revokeByRoom(room.id)
+      return Response.json({ revoked: true })
+    }
+    if (path === '/api/party/members' && req.method === 'GET') {
+      const members = await invitationRepo.findMembershipsByRoom(room.id)
+      return Response.json({
+        members: members.map((m) => ({
+          accountId: m.accountId,
+          role: m.role,
+          joinedAt: m.joinedAt,
+        })),
+      })
+    }
     if (path === '/api/party' && req.method === 'GET') {
       const requests = requestsMap.get(room.id) ?? []
       return Response.json({
