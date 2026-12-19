@@ -1208,6 +1208,133 @@ test('recommendation integrates custom DJ prompt, genre continuity, and real-son
   assert.match(userPayload.genreContinuity, /genre and musical continuity/i)
 })
 
+test('recommendation resolves real-song proposal to Spotify URI or falls back on resolution failure', async () => {
+  let searchCalled = false
+  const stack = setup({
+    openRouter: { apiKey: 'test-key', model: 'test/model' },
+    handler: async (url, init) => {
+      if (url.startsWith('https://api.listenbrainz.org/')) {
+        return json({
+          payload: {
+            listens: [
+              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+            ],
+          },
+        })
+      }
+      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
+        return json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  title: 'Since U Been Gone',
+                  artist: 'Kelly Clarkson',
+                  evidenceIds: ['lb-1'],
+                  reason: 'Shares upbeat pop-rock energy.',
+                }),
+              },
+            },
+          ],
+        })
+      }
+      if (url.startsWith('https://api.spotify.com/v1/search')) {
+        searchCalled = true
+        return json({
+          tracks: {
+            items: [
+              {
+                id: 'sp-kelly-1',
+                uri: 'spotify:track:sp-kelly-1',
+                name: 'Since U Been Gone',
+                artists: [{ name: 'Kelly Clarkson' }],
+                preview_url: 'https://p.scdn.co/mp3-preview/kelly',
+                duration_ms: 188960,
+              },
+            ],
+          },
+        })
+      }
+      throw new Error('unexpected api fetch ' + url)
+    },
+  })
+  const owner = await signIn(stack, 'spotify-resolve-owner')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  await connectListenBrainz(stack, owner.sessionCookie, true)
+
+  const res = await stack.api(
+    makeRequest('/api/party/recommendation', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+      body: {},
+    }),
+  )
+  assert.equal(res.status, 200)
+  const data = await res.json()
+  assert.equal(data.source, 'model')
+  assert.equal(data.title, 'Since U Been Gone')
+  assert.equal(data.artist, 'Kelly Clarkson')
+  assert.equal(data.spotifyUri, 'spotify:track:sp-kelly-1')
+  assert.equal(data.previewUrl, 'https://p.scdn.co/mp3-preview/kelly')
+  assert.equal(searchCalled, true)
+})
+
+test('recommendation falls back cleanly when Spotify Search fails to resolve real song proposal', async () => {
+  const stack = setup({
+    openRouter: { apiKey: 'test-key', model: 'test/model' },
+    handler: async (url, init) => {
+      if (url.startsWith('https://api.listenbrainz.org/')) {
+        return json({
+          payload: {
+            listens: [
+              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+            ],
+          },
+        })
+      }
+      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
+        return json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  title: 'Unresolvable Phantom Track',
+                  artist: 'Ghost Artist',
+                  evidenceIds: ['lb-1'],
+                  reason: 'Grounded in listens.',
+                }),
+              },
+            },
+          ],
+        })
+      }
+      if (url.startsWith('https://api.spotify.com/v1/search')) {
+        return json({ tracks: { items: [] } })
+      }
+      throw new Error('unexpected api fetch ' + url)
+    },
+  })
+  const owner = await signIn(stack, 'spotify-fail-owner')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  await connectListenBrainz(stack, owner.sessionCookie, true)
+
+  const res = await stack.api(
+    makeRequest('/api/party/recommendation', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+      body: {},
+    }),
+  )
+  assert.equal(res.status, 200)
+  const data = await res.json()
+  assert.equal(data.source, 'fallback')
+  assert.match(data.reason, /fair rotation/i)
+})
+
 test('scope leak: model inputs exclude imported Spotify listening_items', async () => {
   let modelRequest: { url: string; init?: RequestInit } | undefined
   const spotifyTrackTitle = 'Exclusive Spotify Secret'
