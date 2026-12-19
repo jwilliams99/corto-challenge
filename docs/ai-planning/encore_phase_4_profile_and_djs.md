@@ -18,9 +18,9 @@ a heavy-metal persona that announces each song with interesting facts); maximum 
 arbitrary name; song history is saved per user (delivered by Phase 2 MU6). The design constraints below follow the fresh
 Spotify terms review of 18 December 2026 (Developer Policy III.3, III.7, III.13–III.14, IV.1 and the access tiers).
 
-## 🔎 Phase status
+## 🟡 Phase status
 
-🔎 Under Review
+🟡 In Progress
 
 Phase 4 was approved by Jason Williams on 19 December 2026 Australia/Sydney.
 Phase 4 follows the merged completion of Phase 3 ([`complete/encore_phase_3_room_queue_persistence.md`](complete/encore_phase_3_room_queue_persistence.md)).
@@ -266,8 +266,8 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 | Evidence required                            | Merge unit | Current state   |
 | -------------------------------------------- | ---------- | --------------- |
-| Max 3 DJs database constraint enforcement    | MU1        | 🔎 Under Review |
-| DJ CRUD and rename endpoints with validation | MU2        | 🔵 Not Started  |
+| Max 3 DJs database constraint enforcement    | MU1        | ✅ Complete     |
+| DJ CRUD and rename endpoints with validation | MU2        | 🔎 Under Review |
 | Real-song proposals with genre continuity    | MU3        | 🔵 Not Started  |
 | Spotify resolution and Web Playback journey  | MU4        | 🔵 Not Started  |
 | Announcements with voice-off and labelling   | MU5        | 🔵 Not Started  |

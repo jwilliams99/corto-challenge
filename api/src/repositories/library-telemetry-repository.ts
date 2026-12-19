@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import type { Knex } from 'knex'
-import type { LikedSong, DjTrackEvent, MutedTrack } from '@encore/contracts'
 
 export type LikedSongRecord = {
   id: string

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+export const MAX_CUSTOM_DJS_PER_ACCOUNT = 3
 export const MAX_DJ_REASON_LENGTH = 500
 export const MAX_HTTP_BODY_BYTES = 4096
 export const PARTY_TTL_MS = 4 * 60 * 60 * 1000
@@ -96,6 +97,45 @@ export const recommendationSchema = z.object({
   revision: z.number().int().nonnegative(),
 })
 export type Recommendation = z.infer<typeof recommendationSchema>
+
+export const customDjSchema = z.object({
+  id: z.string().min(1).max(64),
+  accountId: z.string().min(1).max(64),
+  name: z.string().trim().min(1).max(64),
+  prompt: z.string().trim().max(1000).nullable(),
+  style: z.string().trim().min(1).max(64),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+})
+export type CustomDj = z.infer<typeof customDjSchema>
+
+export const createDjInputSchema = z
+  .object({
+    name: z.string().trim().min(1).max(64),
+    prompt: z.string().trim().max(1000).optional(),
+    style: z.string().trim().min(1).max(64).optional(),
+  })
+  .strict()
+export type CreateDjInput = z.infer<typeof createDjInputSchema>
+
+export const updateDjInputSchema = z
+  .object({
+    name: z.string().trim().min(1).max(64).optional(),
+    prompt: z.string().trim().max(1000).optional(),
+    style: z.string().trim().min(1).max(64).optional(),
+  })
+  .strict()
+export type UpdateDjInput = z.infer<typeof updateDjInputSchema>
+
+export const userProfileSchema = z.object({
+  accountId: z.string().min(1).max(64),
+  topGenres: z.array(z.string()),
+  tempoPreference: z.string().nullable().optional(),
+  energyPreference: z.string().nullable().optional(),
+  discoveryPosture: z.enum(['adventurous', 'balanced', 'familiar']),
+  updatedAt: z.string(),
+})
+export type UserProfile = z.infer<typeof userProfileSchema>
 
 export const likedSongSchema = z.object({
   id: z.string().min(1).max(128),

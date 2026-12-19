@@ -14,6 +14,8 @@ import { KnexTrackPlayRepository } from './track-play-repository.ts'
 import { KnexRoomRepository, hashRoomKey } from './room-repository.ts'
 import { KnexInvitationRepository, hashInvitationToken } from './invitation-repository.ts'
 import { KnexQueueRepository } from './queue-repository.ts'
+import { KnexDjRepository } from './dj-repository.ts'
+import { KnexProfileRepository } from './profile-repository.ts'
 import { createAuth } from '../auth.ts'
 import { json } from '../test-utils.ts'
 
@@ -714,6 +716,151 @@ test('QueueRepository and RoomRepository concurrency: concurrent duplicate adds 
     const acc = await db('accounts').where({ spotify_id: 'sp-conc-user' }).first()
     if (acc) {
       await db('rooms').where({ owner_id: acc.id }).delete()
+      await db('accounts').where({ id: acc.id }).delete()
+    }
+    await closeDb()
+  }
+})
+
+test('DjRepository creates up to 3 custom DJs, allows renaming, and rejects 4th DJ with limit error in PostgreSQL', async () => {
+  const db = getDb()
+  const accountRepo = new KnexAccountRepository(db)
+  const djRepo = new KnexDjRepository(db)
+
+  try {
+    const account = await repoCreateAccount(accountRepo, 'sp-dj-repo-user', 'DJ Repo User')
+
+    // Create 3 DJs
+    const dj1 = await djRepo.create(account.id, {
+      name: 'Heavy Metal Luna',
+      prompt: 'Announce heavy metal facts with high energy',
+      style: 'Metal',
+    })
+    assert.ok(dj1.id)
+    assert.equal(dj1.name, 'Heavy Metal Luna')
+    assert.equal(dj1.accountId, account.id)
+
+    const dj2 = await djRepo.create(account.id, {
+      name: 'Ambient Frankie',
+      prompt: 'Speak softly and focus on ambient soundscapes',
+      style: 'Ambient',
+    })
+    const dj3 = await djRepo.create(account.id, {
+      name: 'Disco Roxy',
+      prompt: 'Bring upbeat disco commentary',
+      style: 'Disco',
+    })
+
+    const list = await djRepo.listByAccount(account.id)
+    assert.equal(list.length, 3)
+
+    // Rename DJ
+    const renamed = await djRepo.update(dj1.id, account.id, { name: 'Thrash Metal Luna' })
+    assert.ok(renamed)
+    assert.equal(renamed.name, 'Thrash Metal Luna')
+
+    // Attempting a 4th DJ must reject with limit error
+    await assert.rejects(
+      async () => {
+        await djRepo.create(account.id, {
+          name: 'Excess DJ 4',
+          prompt: 'Should fail',
+          style: 'Techno',
+        })
+      },
+      /Maximum of 3 custom DJs/,
+      'Must reject 4th custom DJ',
+    )
+
+    // Delete a DJ opens a slot
+    const deleted = await djRepo.delete(dj2.id, account.id)
+    assert.equal(deleted, true)
+
+    const listAfterDelete = await djRepo.listByAccount(account.id)
+    assert.equal(listAfterDelete.length, 2)
+
+    // Duplicate name on create must reject with statusCode 409 (#108)
+    await assert.rejects(
+      async () => {
+        await djRepo.create(account.id, {
+          name: 'Thrash Metal Luna',
+          prompt: 'Duplicate create',
+          style: 'Metal',
+        })
+      },
+      (err: unknown) => (err as Error & { statusCode?: number })?.statusCode === 409,
+      'Duplicate DJ name on create must reject with 409',
+    )
+
+    // Duplicate name on update/rename must reject with statusCode 409 (#108)
+    await assert.rejects(
+      async () => {
+        await djRepo.update(dj3.id, account.id, {
+          name: 'Thrash Metal Luna',
+        })
+      },
+      (err: unknown) => (err as Error & { statusCode?: number })?.statusCode === 409,
+      'Duplicate DJ name on rename must reject with 409',
+    )
+
+    // Now 3rd slot can be filled again
+    const djNew = await djRepo.create(account.id, {
+      name: 'Synth Roxy',
+      prompt: 'Fresh synth persona',
+      style: 'Synthwave',
+    })
+    assert.ok(djNew.id)
+    assert.equal((await djRepo.listByAccount(account.id)).length, 3)
+
+    // Scope-leak check at repository level (#107): other account sees zero DJs
+    const otherAccount = await repoCreateAccount(
+      accountRepo,
+      'sp-other-repo-user',
+      'Other Repo User',
+    )
+    const otherList = await djRepo.listByAccount(otherAccount.id)
+    assert.equal(otherList.length, 0)
+  } finally {
+    for (const sp of ['sp-dj-repo-user', 'sp-other-repo-user']) {
+      const acc = await db('accounts').where({ spotify_id: sp }).first()
+      if (acc) {
+        await db('custom_djs').where({ account_id: acc.id }).delete()
+        await db('accounts').where({ id: acc.id }).delete()
+      }
+    }
+    await closeDb()
+  }
+})
+
+test('ProfileRepository synthesises musical taste profile from in-app plays and persists in PostgreSQL', async () => {
+  const db = getDb()
+  const accountRepo = new KnexAccountRepository(db)
+  const playRepo = new KnexTrackPlayRepository(db)
+  const profileRepo = new KnexProfileRepository(db, playRepo)
+
+  try {
+    const account = await repoCreateAccount(accountRepo, 'sp-prof-user', 'Profile User')
+
+    // Record some plays
+    await playRepo.recordPlay(account.id, 'lights', 'catalogue', 'Indie dance')
+    await playRepo.recordPlay(account.id, 'midnight', 'request', 'House')
+    await playRepo.recordPlay(account.id, 'pulse', 'request', 'House')
+
+    const profile = await profileRepo.synthesiseAndSave(account.id)
+    assert.ok(profile)
+    assert.equal(profile.accountId, account.id)
+    assert.ok(Array.isArray(profile.topGenres))
+    assert.ok(profile.topGenres.includes('House'))
+
+    const fetched = await profileRepo.findByAccount(account.id)
+    assert.ok(fetched)
+    assert.equal(fetched.accountId, account.id)
+    assert.deepEqual(fetched.topGenres, profile.topGenres)
+  } finally {
+    const acc = await db('accounts').where({ spotify_id: 'sp-prof-user' }).first()
+    if (acc) {
+      await db('user_profiles').where({ account_id: acc.id }).delete()
+      await db('track_plays').where({ account_id: acc.id }).delete()
       await db('accounts').where({ id: acc.id }).delete()
     }
     await closeDb()
