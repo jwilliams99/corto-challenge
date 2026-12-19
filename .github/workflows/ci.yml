@@ -17,7 +17,10 @@ concurrency:
 jobs:
   verify:
     name: Format, typecheck, tests, build and e2e
-    runs-on: ubuntu-latest
+    # Pinned rather than ubuntu-latest: the pinned Playwright (1.56.1) has no
+    # chromium build or dependency set for ubuntu26.04, which ubuntu-latest now
+    # resolves to. Revisit when Playwright is upgraded.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     services:
