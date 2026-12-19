@@ -95,21 +95,21 @@ constraint of maximum 3 DJs per account:
 
 ## 🧩 Merge units
 
-Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6**.
+Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
-### 🔎 🗄️ MU1 · Profile and custom DJ schema migration (max 3 DJs)
+### ✅ 🗄️ MU1 · Profile and custom DJ schema migration (max 3 DJs)
 
 ### Status
 
-🔎 Under Review
+✅ Complete
 
 ### Implementation steps
 
 - Step: P4.1
-  Status: 🔎 Under Review
+  Status: ✅ Complete
   Implementation action: Create reversible migration `0004_user_profiles_and_custom_djs.ts` creating `user_profiles` and `custom_djs` tables with foreign key cascades, unique indexes, and a database-level trigger or check constraint guaranteeing at most 3 active custom DJs per account.
   Verification action: Run `node --test api/src/db/migrations.test.ts` asserting table and column creation, 4th-insert constraint rejection in PostgreSQL, and clean rollback.
-  Evidence: Migration `0004_user_profiles_and_custom_djs.ts`, database trigger `check_max_djs_per_account` with parent-row locking rejecting 4th insert and concurrent race bypass in `api/src/db/migrations.test.ts`, 93 tests passing cleanly, Playwright e2e green.
+  Evidence: PR #97, merge commit `c8a6c38`; migration `0004_user_profiles_and_custom_djs.ts`, database trigger `check_max_djs_per_account` with parent-row locking rejecting 4th insert and concurrent race bypass in `api/src/db/migrations.test.ts`, 93 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
@@ -119,22 +119,21 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6**.
 
 ### Merge boundary
 
-- PR merged to `main`.
-- Record PR number and merge commit hash upon completion.
+- PR #97 merged to `main` (commit `c8a6c38`).
 
-### 🔵 👤 MU2 · Profile generation & DJ management API
+### 🔎 👤 MU2 · Profile generation & DJ management API
 
 ### Status
 
-🔵 Not Started
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P4.2
-  Status: ⚪ Not Started
+  Status: 🔎 Under Review
   Implementation action: Implement `ProfileRepository` and `DjRepository`; add CRUD endpoints for managing custom DJs including arbitrary renaming; validate inputs with Zod schemas enforcing the 3-DJ cap and name validation. Taste fingerprints derive only from permitted sources.
   Verification action: Run `node --test api/src/api.test.ts` and `api/src/repositories/repositories.test.ts`.
-  Evidence: pending
+  Evidence: PR #104 (in review); `KnexProfileRepository` and `KnexDjRepository` implemented with in-memory parity, endpoints `GET /api/profile`, `GET /api/djs`, `POST /api/djs`, `PUT /api/djs/:id`, `DELETE /api/djs/:id` wired into `api.ts` and `server.ts`, arbitrary renaming and 3-DJ limit validation verified, 98 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
@@ -143,7 +142,34 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6**.
 
 ### Merge boundary
 
+- PR #104 merged to `main`.
+
+### 🟡 🎵 MU2b · Liked songs sync, DJ telemetry & track muting
+
+### Status
+
+🟡 In Progress
+
+### Implementation steps
+
+- Step: P4.2b
+  Status: ⏳ In Progress
+  Implementation action: Create migration `0005_liked_songs_telemetry_and_muted_tracks.ts`; update Spotify OAuth scopes to include `user-library-read`; add repositories and endpoints for syncing Spotify liked songs, capturing DJ curation telemetry (recommend, accept, skip), and muting/unmuting tracks; integrate mute filtering into DJ candidate selection (`recommendNext` and `fairRotation`).
+  Verification action: Run `node --test api/src/db/migrations.test.ts`, `api/src/api.test.ts`, `api/src/repositories/repositories.test.ts`, and `api/src/dj/dj.test.ts`.
+  Evidence: pending
+
+### Validation boundary
+
+- Reversible migration up, rollback, and re-run pass cleanly in an isolated test schema.
+- User can sync liked songs without sending Spotify content to models (display/seed only).
+- Curation telemetry (`recommended`, `accepted`, `skipped`) records properly.
+- Muted tracks are excluded from both DJ model recommendations and fair rotation.
+- `npm run check` passes cleanly with all unit, integration, and migration tests green.
+
+### Merge boundary
+
 - PR merged to `main`.
+- Record PR number and merge commit hash upon completion.
 
 ### 🔵 🧠 MU3 · Real-song proposals, genre continuity and prompt integration
 
@@ -258,6 +284,17 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6**.
 - **Decision resolved — fictional catalogue:** Retained strictly as an offline/development fallback for non-Premium and non-allowlisted users and Evaluator Demo Mode, while real songs resolved via Spotify Search serve as the primary curation and playback path.
 
 ## 📝 Deviations
+
+### Spotify liked songs, DJ curation telemetry and track muting (Phase 4 Extension)
+
+- Date: 2026-12-19 20:55 Australia/Sydney
+- Recorded by: Oz agent (Warp)
+- Deviation: Jason Williams directed an immediate Phase 4 extension to capture user liked songs from Spotify, capture DJ curation interactions (recommended, accepted, skipped), and add a feature to "Mute the track" (exclude specific tracks permanently or temporarily from DJ suggestions and fair rotation). Added as MU2b with migration `0005_liked_songs_telemetry_and_muted_tracks.ts`.
+- Reason: User product direction on 19 December 2026.
+- Impact: Requires `user-library-read` OAuth scope on Spotify sign-in; adds `liked_songs`, `dj_track_events`, and `muted_tracks` tables; candidate filtering in `recommendNext` and `fairRotation` must exclude active muted tracks.
+- Requires approval: yes
+- Approved by: Jason Williams
+- Approved date: 2026-12-19 20:55 Australia/Sydney
 
 ### Re-scope to real-song proposals and Spotify playback
 
