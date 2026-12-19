@@ -29,3 +29,10 @@ variable "allowed_user_emails" {
   default     = []
   description = "List of evaluator/reviewer emails allowed through Cloudflare Access"
 }
+
+variable "origin_secret_header" {
+  type        = string
+  default     = ""
+  sensitive   = true
+  description = "Shared secret header value sent by Cloudflare to ALB to authenticate origin requests (X-Encore-Origin-Secret)"
+}

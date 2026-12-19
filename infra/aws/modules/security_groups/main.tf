@@ -1,23 +1,23 @@
-# ALB Security Group: Inbound HTTP (80) & HTTPS (443) from anywhere, outbound to ECS app
+# ALB Security Group: Inbound HTTP (80) & HTTPS (443) strictly from Cloudflare Edge CIDRs
 resource "aws_security_group" "alb" {
   name        = "${var.project_name}-${var.environment}-alb-sg"
-  description = "Security group for Application Load Balancer"
+  description = "Security group for Application Load Balancer restricted to Cloudflare edge"
   vpc_id      = var.vpc_id
 
   ingress {
-    description = "Inbound HTTP"
+    description = "Inbound HTTP from Cloudflare edge"
     from_port   = 80
     to_port     = 80
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+    cidr_blocks = var.alb_ingress_cidr_blocks
   }
 
   ingress {
-    description = "Inbound HTTPS"
+    description = "Inbound HTTPS from Cloudflare edge"
     from_port   = 443
     to_port     = 443
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+    cidr_blocks = var.alb_ingress_cidr_blocks
   }
 
   egress {

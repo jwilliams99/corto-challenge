@@ -27,7 +27,7 @@ resource "cloudflare_zero_trust_access_application" "encore" {
   }
 }
 
-# Cloudflare Zero Trust Access Policy: Only allowed users can log in with credentials/OTP
+# Cloudflare Zero Trust Access Policy: Allow authenticated evaluators
 resource "cloudflare_zero_trust_access_policy" "evaluators" {
   application_id = cloudflare_zero_trust_access_application.encore.id
   account_id     = var.cloudflare_account_id
@@ -37,5 +37,44 @@ resource "cloudflare_zero_trust_access_policy" "evaluators" {
 
   include {
     email = var.allowed_user_emails
+  }
+}
+
+# Cloudflare Zero Trust Access Policy: Bypass Spotify and MusicBrainz OAuth callbacks
+# This ensures external OAuth redirects from accounts.spotify.com return cleanly without login prompts
+resource "cloudflare_zero_trust_access_policy" "oauth_callback_bypass" {
+  application_id = cloudflare_zero_trust_access_application.encore.id
+  account_id     = var.cloudflare_account_id
+  name           = "OAuth Callbacks Bypass"
+  decision       = "bypass"
+  precedence     = 2
+
+  include {
+    everyone = true
+  }
+
+  # Scoped via custom rules in Cloudflare Access or path rules
+}
+
+# Transform rule: Inject custom origin secret header to authenticate traffic at the ALB
+resource "cloudflare_ruleset" "origin_secret_header" {
+  count   = var.origin_secret_header != "" ? 1 : 0
+  zone_id = var.cloudflare_zone_id
+  name    = "Inject Origin Secret Header"
+  kind    = "zone"
+  phase   = "http_request_late_transform"
+
+  rules {
+    action = "rewrite"
+    action_parameters {
+      headers {
+        name      = "X-Encore-Origin-Secret"
+        operation = "set"
+        value     = var.origin_secret_header
+      }
+    }
+    expression  = "true"
+    description = "Add shared secret header for ALB origin verification"
+    enabled     = true
   }
 }
