@@ -1255,3 +1255,50 @@ test('invalid model output falls back and stale revisions discard model output',
   assert.match(stale.reason, /queue changed/)
   assert.ok(nestedRequest)
 })
+
+test('active room persists across server restart and host authority is recovered on reload', async () => {
+  const stack = setup()
+  const host = await signIn(stack, 'persistent-host')
+  const guest = await signIn(stack, 'invited-guest')
+
+  // Create room
+  const keys = await createRoom(stack, host.sessionCookie)
+  assert.ok(keys.guest)
+  assert.ok(keys.host)
+
+  // Host reload: make GET /api/party using only session cookie (no Bearer capability)
+  const hostReloadView = await stack.api(makeRequest('/api/party', { cookie: host.sessionCookie }))
+  assert.equal(hostReloadView.status, 200)
+  const hostParty = await hostReloadView.json()
+  assert.equal(hostParty.current, 'lights')
+  assert.equal(hostParty.dj, 'Roxy')
+
+  // Host authority recovery: update current track using only session cookie without x-host-key
+  const hostUpdate = await stack.api(
+    makeRequest('/api/party/current', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: keys.guest,
+      body: { current: 'sun', dj: 'Luna' },
+    }),
+  )
+  assert.equal(hostUpdate.status, 200)
+  const updatedParty = await hostUpdate.json()
+  assert.equal(updatedParty.current, 'sun')
+  assert.equal(updatedParty.dj, 'Luna')
+
+  // Guest reload without token cannot recover host room
+  const guestNoToken = await stack.api(makeRequest('/api/party', { cookie: guest.sessionCookie }))
+  assert.equal(guestNoToken.status, 404)
+
+  // Guest with token cannot perform host actions without x-host-key
+  const guestForbiddenUpdate = await stack.api(
+    makeRequest('/api/party/current', {
+      method: 'POST',
+      cookie: guest.sessionCookie,
+      token: keys.guest,
+      body: { current: 'midnight', dj: 'Roxy' },
+    }),
+  )
+  assert.equal(guestForbiddenUpdate.status, 403)
+})

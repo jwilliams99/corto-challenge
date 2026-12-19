@@ -51,6 +51,36 @@ Post findings as a PR comment, since an author cannot approve its own PR. Classi
 
 Merge only when the owner has authorised it, the suite is green against the PR code, no critical or high finding remains open, and the merge is performed by an entity other than the author agent (or upon explicit, single-PR operator override). State the merge decision explicitly either way, and coordinate merge order with any other in-flight branch touching the same files.
 
+### Review procedure (mandatory)
+
+1. Inspect PR metadata before checkout: head SHA, base, mergeable state, changed files, commit chain, body claims, and existing comments. If the head moves mid-review, re-run the suites against the new head or state explicitly which SHA the results belong to.
+2. Review from a detached worktree pinned to the exact head SHA (`git worktree add --detach <path> <sha>`), copy the local `.env` into it, and run `npm ci`. Remove the worktree (`git worktree remove --force`) after the review is posted. Never push from a review worktree and never modify the author's code, commits, or PR body; remediation guidance belongs in the review comment.
+3. Read the full diff raw (dump large diffs to a file rather than trusting truncated output) and read the surrounding code for every behavioural claim — guards, fallback paths, response contracts — not just the changed lines.
+4. Demonstrate red: run the PR's new tests at the red commit and confirm they fail for the right reason. Where behaviour or security tests were not red-first, run them retroactively against the pre-implementation tree and report the outcome; missing red-first remains a governance finding even when the retroactive demonstration passes.
+5. Run `npm run check` yourself at the head, plus `npm run test:e2e` when browser behaviour changed or the plan's validation boundary requires it. Suite claims in the PR body or plan evidence never substitute for an observed run.
+6. Investigate and root-cause transient failures before any rerun, and record them against the relevant open issue. A green rerun never silently replaces a red run.
+7. Post the complete review as a PR comment — always, and before summarising the outcome anywhere else — with severity-classified findings, referenced issue numbers, sub-issue items under an explicit "Observation" heading, and the explicit merge decision.
+
+### Shared development database
+
+- The compose Postgres instance and its `knex_migrations` catalog are shared by every local worktree. When a tree's migration files diverge from the shared catalog, run suites against a scratch database (`POSTGRES_DB=<scratch-name>` override, created and dropped via `docker compose ... exec -T postgres psql`) and record the divergence on its tracking issue. Compose commands require `ENCORE_TOKEN_KEY` to be set for interpolation.
+- Cross-run interference symptoms (ordering flakes, leftover fixtures) must be root-caused in the code before being attributed to the environment. When a prior attribution proves wrong, post an explicit public correction on the affected issue or PR.
+
+### Issue register discipline
+
+- Before filing a minor finding as a new issue, search the open issues for one that already covers the class; extend it by comment instead. If a duplicate was filed in error, close it with a pointer to the canonical issue.
+- Every finding issue states its source (PR number and head commit), severity, and exact `file:line` evidence.
+- Forward-obligation issues — decisions or tests a later merge unit must satisfy — escalate to blocking on the PR whose arrival makes them due if the obligation is unmet.
+- When a merged PR's `Closes #N` trailer overclaims, record the residual scope on the issue and reopen it immediately.
+- When a PR satisfies an open issue's acceptance criteria without carrying a closing trailer, close the issue after the merge with cited evidence.
+
+### Plan-governance checks at review time
+
+- Verify the approver and approval date were recorded before the first implementation commit, every step carries its required fields, statuses follow the deterministic phase and step logic, and `✅ Complete` evidence matches reality — check PR numbers, merge commits, and test counts against the actual repository state, never against the plan's prose.
+- Security-relevant diffs must reconcile with the plan's threat model; stale mitigation text is a blocking finding.
+- Out-of-scope file changes must be documented in the PR body or recorded as plan deviations; an undocumented scope leak is a governance finding even when the change itself is beneficial.
+- Check file overlap against every other in-flight branch before stating a merge decision, and re-check when those branches advance during the review.
+
 ## Verification and handover
 
 After the foundation phase is approved and recovered, run `npm ci`, `npm run typecheck`, `npm test` and `npm run build` from the root. Run browser checks for UI or room changes. Do not report a command as passing unless it actually ran. Update the README with verified setup and limitations. When a phase completes and its close-out merges, move its completed phase plan from `docs/ai-planning/` into `docs/ai-planning/complete/` so only active and pending phase plans remain in the root planning directory. Report the working path, changed files, checks, failures and next decision.

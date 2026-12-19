@@ -116,6 +116,7 @@ export class InMemoryListeningItemRepository implements ListeningItemRepository 
     provider: 'spotify' | 'listenbrainz',
     items: UpsertListeningItemInput[],
   ): Promise<number> {
+    const importedAt = new Date().toISOString()
     for (const item of items) {
       const key = `${accountId}:${provider}:${item.id}`
       const existing = this.items.get(key)
@@ -127,7 +128,7 @@ export class InMemoryListeningItemRepository implements ListeningItemRepository 
         title: item.title,
         artist: item.artist,
         playedAt: item.playedAt ?? null,
-        importedAt: new Date().toISOString(),
+        importedAt,
       }
       this.items.set(key, record)
     }
