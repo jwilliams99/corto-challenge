@@ -1,6 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import type { Knex } from 'knex'
-import type { CustomDj, CreateDjInput, UpdateDjInput } from '@encore/contracts'
+import {
+  MAX_CUSTOM_DJS_PER_ACCOUNT,
+  type CustomDj,
+  type CreateDjInput,
+  type UpdateDjInput,
+} from '@encore/contracts'
 
 export type DjRecord = CustomDj
 
@@ -11,6 +16,12 @@ export interface DjRepository {
   update(id: string, accountId: string, input: UpdateDjInput): Promise<DjRecord | null>
   delete(id: string, accountId: string): Promise<boolean>
   countByAccount(accountId: string): Promise<number>
+}
+
+function createDuplicateDjNameError(): Error & { statusCode: number } {
+  const err = new Error('A custom DJ with this name already exists')
+  ;(err as Error & { statusCode: number }).statusCode = 409
+  return err as Error & { statusCode: number }
 }
 
 function mapDjRow(row: Record<string, unknown>): DjRecord {
@@ -48,22 +59,32 @@ export class KnexDjRepository implements DjRepository {
 
   async create(accountId: string, input: CreateDjInput): Promise<DjRecord> {
     const count = await this.countByAccount(accountId)
-    if (count >= 3) {
+    if (count >= MAX_CUSTOM_DJS_PER_ACCOUNT) {
       const err = new Error('Maximum of 3 custom DJs per account exceeded')
       ;(err as Error & { statusCode: number }).statusCode = 400
       throw err
     }
     const id = randomBytes(16).toString('base64url')
-    const [row] = await this.db('custom_djs')
-      .insert({
-        id,
-        account_id: accountId,
-        name: input.name.trim(),
-        prompt: input.prompt?.trim() || null,
-        style: input.style?.trim() || 'General',
-      })
-      .returning('*')
-    return mapDjRow(row)
+    try {
+      const [row] = await this.db('custom_djs')
+        .insert({
+          id,
+          account_id: accountId,
+          name: input.name.trim(),
+          prompt: input.prompt?.trim() || null,
+          style: input.style?.trim() || 'General',
+        })
+        .returning('*')
+      return mapDjRow(row)
+    } catch (err: unknown) {
+      if (
+        (err as Error & { code?: string })?.code === '23505' ||
+        (err as Error)?.message?.includes('unique constraint')
+      ) {
+        throw createDuplicateDjNameError()
+      }
+      throw err
+    }
   }
 
   async update(id: string, accountId: string, input: UpdateDjInput): Promise<DjRecord | null> {
@@ -74,11 +95,21 @@ export class KnexDjRepository implements DjRepository {
     if (input.prompt !== undefined) updates.prompt = input.prompt.trim() || null
     if (input.style !== undefined) updates.style = input.style.trim() || 'General'
 
-    const [row] = await this.db('custom_djs')
-      .where({ id, account_id: accountId })
-      .update(updates)
-      .returning('*')
-    return row ? mapDjRow(row) : null
+    try {
+      const [row] = await this.db('custom_djs')
+        .where({ id, account_id: accountId })
+        .update(updates)
+        .returning('*')
+      return row ? mapDjRow(row) : null
+    } catch (err: unknown) {
+      if (
+        (err as Error & { code?: string })?.code === '23505' ||
+        (err as Error)?.message?.includes('unique constraint')
+      ) {
+        throw createDuplicateDjNameError()
+      }
+      throw err
+    }
   }
 
   async delete(id: string, accountId: string): Promise<boolean> {
@@ -111,10 +142,16 @@ export class InMemoryDjRepository implements DjRepository {
 
   async create(accountId: string, input: CreateDjInput): Promise<DjRecord> {
     const count = await this.countByAccount(accountId)
-    if (count >= 3) {
+    if (count >= MAX_CUSTOM_DJS_PER_ACCOUNT) {
       const err = new Error('Maximum of 3 custom DJs per account exceeded')
       ;(err as Error & { statusCode: number }).statusCode = 400
       throw err
+    }
+    const trimmedName = input.name.trim().toLowerCase()
+    for (const dj of this.djs.values()) {
+      if (dj.accountId === accountId && dj.name.toLowerCase() === trimmedName) {
+        throw createDuplicateDjNameError()
+      }
     }
     const id = randomBytes(16).toString('base64url')
     const nowIso = new Date().toISOString()
@@ -134,7 +171,19 @@ export class InMemoryDjRepository implements DjRepository {
   async update(id: string, accountId: string, input: UpdateDjInput): Promise<DjRecord | null> {
     const dj = this.djs.get(id)
     if (!dj || dj.accountId !== accountId) return null
-    if (input.name !== undefined) dj.name = input.name.trim()
+    if (input.name !== undefined) {
+      const trimmedName = input.name.trim().toLowerCase()
+      for (const existing of this.djs.values()) {
+        if (
+          existing.id !== id &&
+          existing.accountId === accountId &&
+          existing.name.toLowerCase() === trimmedName
+        ) {
+          throw createDuplicateDjNameError()
+        }
+      }
+      dj.name = input.name.trim()
+    }
     if (input.prompt !== undefined) dj.prompt = input.prompt.trim() || null
     if (input.style !== undefined) dj.style = input.style.trim() || 'General'
     dj.updatedAt = new Date().toISOString()

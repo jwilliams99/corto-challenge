@@ -779,22 +779,13 @@ test('DjRepository creates up to 3 custom DJs, allows renaming, and rejects 4th 
     const listAfterDelete = await djRepo.listByAccount(account.id)
     assert.equal(listAfterDelete.length, 2)
 
-    // Now 3rd slot can be filled again
-    const djNew = await djRepo.create(account.id, {
-      name: 'Synth Roxy',
-      prompt: 'Fresh synth persona',
-      style: 'Synthwave',
-    })
-    assert.ok(djNew.id)
-    assert.equal((await djRepo.listByAccount(account.id)).length, 3)
-
     // Duplicate name on create must reject with statusCode 409 (#108)
     await assert.rejects(
       async () => {
         await djRepo.create(account.id, {
-          name: 'Synth Roxy',
+          name: 'Thrash Metal Luna',
           prompt: 'Duplicate create',
-          style: 'Synthwave',
+          style: 'Metal',
         })
       },
       (err: unknown) => (err as Error & { statusCode?: number })?.statusCode === 409,
@@ -805,15 +796,28 @@ test('DjRepository creates up to 3 custom DJs, allows renaming, and rejects 4th 
     await assert.rejects(
       async () => {
         await djRepo.update(dj3.id, account.id, {
-          name: 'Synth Roxy',
+          name: 'Thrash Metal Luna',
         })
       },
       (err: unknown) => (err as Error & { statusCode?: number })?.statusCode === 409,
       'Duplicate DJ name on rename must reject with 409',
     )
 
+    // Now 3rd slot can be filled again
+    const djNew = await djRepo.create(account.id, {
+      name: 'Synth Roxy',
+      prompt: 'Fresh synth persona',
+      style: 'Synthwave',
+    })
+    assert.ok(djNew.id)
+    assert.equal((await djRepo.listByAccount(account.id)).length, 3)
+
     // Scope-leak check at repository level (#107): other account sees zero DJs
-    const otherAccount = await repoCreateAccount(accountRepo, 'sp-other-repo-user', 'Other Repo User')
+    const otherAccount = await repoCreateAccount(
+      accountRepo,
+      'sp-other-repo-user',
+      'Other Repo User',
+    )
     const otherList = await djRepo.listByAccount(otherAccount.id)
     assert.equal(otherList.length, 0)
   } finally {

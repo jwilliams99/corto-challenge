@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
 import {
+  MAX_CUSTOM_DJS_PER_ACCOUNT,
   changeSchema,
   changeSchemaWithRevision,
   connectionStatusSchema,
@@ -290,7 +291,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       const id = djMatch[1]
       if (!id && req.method === 'GET') {
         const djs = await djRepo.listByAccount(account.id)
-        return Response.json({ djs, total: djs.length, maxAllowed: 3 })
+        return Response.json({ djs, total: djs.length, maxAllowed: MAX_CUSTOM_DJS_PER_ACCOUNT })
       }
       if (!id && req.method === 'POST') {
         if (!isJson(req)) return error(415, 'Send JSON')
@@ -300,6 +301,12 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           const dj = await djRepo.create(account.id, parsed.data)
           return Response.json(dj, { status: 201 })
         } catch (err: unknown) {
+          if (
+            (err as Error & { statusCode?: number }).statusCode === 409 ||
+            (err as Error).message?.includes('already exists')
+          ) {
+            return error(409, 'A custom DJ with this name already exists')
+          }
           if (
             (err as Error & { statusCode?: number }).statusCode === 400 ||
             (err as Error).message?.includes('Maximum of 3 custom DJs')
@@ -313,9 +320,19 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         if (!isJson(req)) return error(415, 'Send JSON')
         const parsed = updateDjInputSchema.safeParse(await readJson(req))
         if (!parsed.success) return error(400, 'Invalid DJ update')
-        const updated = await djRepo.update(id, account.id, parsed.data)
-        if (!updated) return missing()
-        return Response.json(updated)
+        try {
+          const updated = await djRepo.update(id, account.id, parsed.data)
+          if (!updated) return missing()
+          return Response.json(updated)
+        } catch (err: unknown) {
+          if (
+            (err as Error & { statusCode?: number }).statusCode === 409 ||
+            (err as Error).message?.includes('already exists')
+          ) {
+            return error(409, 'A custom DJ with this name already exists')
+          }
+          throw err
+        }
       }
       if (id && req.method === 'DELETE') {
         const deleted = await djRepo.delete(id, account.id)

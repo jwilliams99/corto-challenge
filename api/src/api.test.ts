@@ -1624,6 +1624,7 @@ test('custom DJ endpoints allow CRUD, arbitrary renaming, and enforce 3-DJ limit
     }),
   )
   assert.equal(create3.status, 201)
+  const dj3 = (await create3.json()) as { id: string; name: string }
 
   // List should now have 3 DJs
   const list3 = await stack.api(makeRequest('/api/djs', { cookie: user.sessionCookie }))

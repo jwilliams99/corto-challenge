@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+export const MAX_CUSTOM_DJS_PER_ACCOUNT = 3
+
 export const features = ['concerts', 'merch'] as const
 export type Feature = (typeof features)[number]
 export const previewSchema = z.object({
