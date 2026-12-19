@@ -36,6 +36,23 @@ export interface ListeningItemRepository {
   ): Promise<number>
 }
 
+function parseValidDate(value: string | null | undefined): Date | null {
+  if (!value) return null
+  const parsed = Date.parse(value)
+  if (Number.isNaN(parsed)) return null
+  return new Date(parsed)
+}
+
+function formatValidIso(value: unknown): string | null {
+  if (!value) return null
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString()
+  }
+  const parsed = Date.parse(String(value))
+  if (Number.isNaN(parsed)) return null
+  return new Date(parsed).toISOString()
+}
+
 export class KnexListeningItemRepository implements ListeningItemRepository {
   private readonly db: Knex
 
@@ -55,6 +72,7 @@ export class KnexListeningItemRepository implements ListeningItemRepository {
       const title = item.title.trim().slice(0, 200)
       const artist = item.artist.trim().slice(0, 200)
       const itemKey = item.id.trim().slice(0, 128)
+      const playedAt = parseValidDate(item.playedAt)
       await this.db('listening_items')
         .insert({
           id,
@@ -63,13 +81,13 @@ export class KnexListeningItemRepository implements ListeningItemRepository {
           item_key: itemKey,
           title,
           artist,
-          played_at: item.playedAt ? new Date(item.playedAt) : null,
+          played_at: playedAt,
         })
         .onConflict(['account_id', 'provider', 'item_key'])
         .merge({
           title,
           artist,
-          played_at: item.playedAt ? new Date(item.playedAt) : null,
+          played_at: playedAt,
           imported_at: this.db.fn.now(),
         })
       count++
@@ -95,8 +113,8 @@ export class KnexListeningItemRepository implements ListeningItemRepository {
       itemKey: String(row.item_key),
       title: String(row.title),
       artist: String(row.artist),
-      playedAt: row.played_at ? new Date(row.played_at).toISOString() : null,
-      importedAt: new Date(row.imported_at).toISOString(),
+      playedAt: formatValidIso(row.played_at),
+      importedAt: formatValidIso(row.imported_at) ?? new Date().toISOString(),
     }))
   }
 
@@ -120,6 +138,7 @@ export class InMemoryListeningItemRepository implements ListeningItemRepository 
     for (const item of items) {
       const key = `${accountId}:${provider}:${item.id}`
       const existing = this.items.get(key)
+      const validDate = parseValidDate(item.playedAt)
       const record: ListeningItemRecord = {
         id: existing?.id ?? randomBytes(16).toString('base64url'),
         accountId,
@@ -127,7 +146,7 @@ export class InMemoryListeningItemRepository implements ListeningItemRepository 
         itemKey: item.id,
         title: item.title,
         artist: item.artist,
-        playedAt: item.playedAt ?? null,
+        playedAt: validDate ? validDate.toISOString() : null,
         importedAt,
       }
       this.items.set(key, record)

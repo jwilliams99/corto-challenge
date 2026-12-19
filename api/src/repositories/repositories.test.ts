@@ -372,6 +372,65 @@ test('ListeningItemRepository upserts imported tracks idempotently, reads by acc
   }
 })
 
+test('ListeningItemRepository safely handles malformed or invalid playedAt dates without throwing or crashing', async () => {
+  const db = getDb()
+  const accountRepo = new KnexAccountRepository(db)
+  const itemRepo = new KnexListeningItemRepository(db)
+
+  try {
+    const account = await repoCreateAccount(
+      accountRepo,
+      'sp-invalid-date-user',
+      'Invalid Date User',
+    )
+    const items = [
+      {
+        id: 'sp-bad-date-1',
+        title: 'Malformed Date Song',
+        artist: 'Bad Date Artist',
+        playedAt: 'not-a-valid-iso-date',
+      },
+      {
+        id: 'sp-bad-date-2',
+        title: 'Numeric Garbage Date',
+        artist: 'Bad Date Artist',
+        playedAt: '2026-99-99T99:99:99Z',
+      },
+      {
+        id: 'sp-valid-date-1',
+        title: 'Valid Date Song',
+        artist: 'Good Date Artist',
+        playedAt: '2026-12-19T10:00:00.000Z',
+      },
+    ]
+
+    const inserted = await itemRepo.upsertMany(account.id, 'spotify', items)
+    assert.equal(inserted, 3)
+
+    const found = await itemRepo.findByAccountAndProvider(account.id, 'spotify')
+    assert.equal(found.length, 3)
+
+    const badItem1 = found.find((i) => i.itemKey === 'sp-bad-date-1')
+    assert.ok(badItem1)
+    assert.equal(badItem1.playedAt, null)
+
+    const badItem2 = found.find((i) => i.itemKey === 'sp-bad-date-2')
+    assert.ok(badItem2)
+    assert.equal(badItem2.playedAt, null)
+
+    const validItem = found.find((i) => i.itemKey === 'sp-valid-date-1')
+    assert.ok(validItem)
+    assert.equal(validItem.playedAt, '2026-12-19T10:00:00.000Z')
+  } finally {
+    const account = await db('accounts').where({ spotify_id: 'sp-invalid-date-user' }).first()
+    if (account) {
+      await db('listening_items').where({ account_id: account.id }).delete()
+      await db('accounts').where({ id: account.id }).delete()
+    }
+    await closeDb()
+  }
+})
+
 test('TrackPlayRepository records in-app track plays and aggregates genre history', async () => {
   const db = getDb()
   const accountRepo = new KnexAccountRepository(db)
