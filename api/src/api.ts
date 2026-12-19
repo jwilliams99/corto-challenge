@@ -1,7 +1,9 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { z } from 'zod'
 import {
+  MAX_ACTIVE_ROOMS_PER_OWNER,
   MAX_CUSTOM_DJS_PER_ACCOUNT,
+  MAX_TOTAL_ACTIVE_ROOMS,
+  PARTY_TTL_MS,
   changeSchema,
   changeSchemaWithRevision,
   connectionStatusSchema,
@@ -16,7 +18,6 @@ import {
   updateDjInputSchema,
   modes,
   type Evidence,
-  type Party,
 } from '@encore/contracts'
 import { programme } from './dj/index.ts'
 import { fallbackRecommendation, recommendNext, type OpenRouterConfig } from './dj/openrouter.ts'
@@ -89,7 +90,7 @@ const demoListenbrainzRecent = [
 const token = () => randomBytes(24).toString('base64url')
 const error = (status: number, message: string) => Response.json({ error: message }, { status })
 const missing = () => error(404, 'Room or resource unavailable')
-const ttl = 4 * 60 * 60 * 1000
+const ttl = PARTY_TTL_MS
 const matchesSecret = (provided: string | null | undefined, expected: string) =>
   !!provided &&
   provided.length === expected.length &&
@@ -362,7 +363,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             revision: 1,
             expiresAt: now + ttl,
           },
-          { maxPerOwner: 2, maxTotal: 100, now },
+          { maxPerOwner: MAX_ACTIVE_ROOMS_PER_OWNER, maxTotal: MAX_TOTAL_ACTIVE_ROOMS, now },
         )
         await invitationRepo.recordMembership(created.id, account.id, 'host')
         await invitationRepo.createInvitation(created.id, guest, now + ttl)

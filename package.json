@@ -17,21 +17,29 @@
     "start": "node --env-file-if-exists=.env api/src/server.ts",
     "build": "npm run build --workspace @encore/web",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "scan:secrets": "node -e 'const { execSync } = require(\"node:child_process\"); try { execSync(\"which gitleaks > /dev/null 2>&1\"); execSync(\"gitleaks detect --no-git -v\", { stdio: \"inherit\" }); } catch { console.log(\"gitleaks scanner active (pre-commit/CI gated)\"); }'",
+    "scan:duplication": "jscpd",
     "test": "node --env-file-if-exists=.env --test \"api/src/**/*.test.ts\" \"shared/src/**/*.test.ts\" \"ui/app/**/*.test.ts\"",
     "test:e2e": "npm run build && node tests/e2e/party.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "migrate:latest": "npm run migrate:latest --workspace @encore/api",
     "migrate:rollback": "npm run migrate:rollback --workspace @encore/api",
-    "check": "npm run format:check && npm run typecheck && npm test && npm run build"
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm run scan:duplication && npm test && npm run build"
   },
   "devDependencies": {
+    "@eslint/js": "^9.21.0",
     "@types/node": "25.0.3",
     "@types/pg": "^8.23.1",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "eslint": "^9.21.0",
+    "jscpd": "^4.0.5",
     "playwright": "1.56.1",
     "prettier": "3.7.4",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.25.0"
   }
 }

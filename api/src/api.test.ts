@@ -364,7 +364,7 @@ test('Spotify account named Evaluator Demo does not receive demo data without de
 
 test('listening history persists imported items and in-app play history with deletion controls', async () => {
   const stack = setup()
-  const { sessionCookie, account } = await signIn(stack, 'history-user')
+  const { sessionCookie, account: _account } = await signIn(stack, 'history-user')
 
   stack.setHandler(async (url) => {
     if (url.startsWith('https://api.spotify.com/v1/me/player/recently-played')) {

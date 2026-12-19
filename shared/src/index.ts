@@ -1,6 +1,15 @@
 import { z } from 'zod'
 
 export const MAX_CUSTOM_DJS_PER_ACCOUNT = 3
+export const MAX_DJ_REASON_LENGTH = 500
+export const MAX_HTTP_BODY_BYTES = 4096
+export const PARTY_TTL_MS = 4 * 60 * 60 * 1000
+export const MAX_PENDING_OAUTH_STATES = 1000
+export const MAX_ACTIVE_ROOMS_PER_OWNER = 2
+export const MAX_TOTAL_ACTIVE_ROOMS = 100
+export const MAX_PROVIDER_RECENT_ITEMS = 20
+export const PROVIDER_TIMEOUT_MS = 10000
+export const OPENROUTER_TIMEOUT_MS = 15000
 
 export const features = ['concerts', 'merch'] as const
 export type Feature = (typeof features)[number]
@@ -82,7 +91,7 @@ export type ConnectionStatus = z.infer<typeof connectionStatusSchema>
 export const recommendationSchema = z.object({
   trackId: z.string().min(1).max(40),
   dj: z.enum(modes),
-  reason: z.string().min(1).max(500),
+  reason: z.string().min(1).max(MAX_DJ_REASON_LENGTH),
   evidenceIds: z.array(z.string()).max(10),
   source: z.enum(['model', 'fallback']),
   revision: z.number().int().nonnegative(),

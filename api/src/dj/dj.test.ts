@@ -132,7 +132,7 @@ test('recommendNext falls back on invalid model output and provider failures', a
     JSON.stringify({ trackId: 'sun', evidenceIds: ['lb-1', 'lb-1'], reason: 'bad' }),
     JSON.stringify({ trackId: 'sun', evidenceIds: [], reason: 'bad' }),
     JSON.stringify({ trackId: 'sun', evidenceIds: ['lb-1'], reason: '' }),
-    JSON.stringify({ trackId: 'sun', evidenceIds: ['lb-1'], reason: 'x'.repeat(401) }),
+    JSON.stringify({ trackId: 'sun', evidenceIds: ['lb-1'], reason: 'x'.repeat(501) }),
     JSON.stringify({ trackId: 'sun', evidenceIds: ['lb-1'], reason: 'extra', other: true }),
   ]
   for (const content of invalidOutputs) {

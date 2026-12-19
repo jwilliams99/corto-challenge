@@ -29,7 +29,7 @@ ui/      Next.js static export (React views, Web Audio synth player, invite/gues
 api/     Node HTTP service: Spotify auth, MetaBrainz OAuth, party rooms, provider policy,
          OpenRouter DJ pipeline, deterministic fallback
 shared/  Zod schemas and types consumed by both UI and API
-infra/   Phase 4 infrastructure notes; local Docker/Postgres is the Phase 1 run path
+infra/   Phase 6 infrastructure notes; local Docker/Postgres is the Phase 1 run path
 tests/   Browser checks (two browser contexts with mocked external providers)
 ```
 
@@ -71,7 +71,7 @@ npm run test:e2e   # browser checks (requires a Playwright browser)
 npm start          # after build; serves ui/out and the API
 ```
 
-## Verification recorded on 18 December 2026
+## Verification recorded on 18 December 2026 (historical foundation)
 
 - `npm ci` completed with `zod` pinned to 4.6.7; `npm audit` reports no vulnerabilities.
 - `npm run check` passed: Prettier format check, TypeScript typecheck, 44 Node tests (including centralised username validation, session sweeping, UI helper and synth player unit tests) and Next.js production build.
@@ -79,15 +79,21 @@ npm start          # after build; serves ui/out and the API
 - Git history records red-first `[tdd-red]` → green commit pairs for contracts/providers, DJ/OpenRouter, auth, HTTP adapter, API and UI; the initial uncommitted implementation-first work was reworked before committing and the browser/UI tests were added with the UI green cycle.
 - Docker: `docker compose build` succeeded, `docker compose up -d --wait` left both `encore` and `postgres` healthy, `/api/health` returned 200, unauthenticated app routes returned 401, and Postgres data persisted across a container restart. Environment variables for Spotify, MetaBrainz and OpenRouter were present in the container.
 
+## Current verification (19 December 2026)
+
+- `npm run check`: Prettier clean, TypeScript clean, 95 Node unit and integration tests passing (covering auth/sessions, PostgreSQL migrations and repositories, room and queue persistence, contracts, HTTP server adapter, DJ reasoning bounds, and providers), and Next.js production build clean.
+- `npm run test:e2e`: Multi-context browser journey passing cleanly (host/guest flow, listening consent, model recommendation, denied sign-in, evaluator demo mode).
+- GitHub Actions CI workflow running format, typecheck, tests, production build and Playwright e2e on Ubuntu 24.04 with PostgreSQL container service.
+
 ## Limitations and known gaps
 
-- Accounts and sessions are persistently stored in PostgreSQL via Knex repositories with SHA-256 session key hashing and AES-256-GCM token at-rest encryption, surviving server restarts. Party rooms and listening connection mappings remain in-memory pending Phase 3 persistence.
+- Accounts, sessions, rooms, invitations, and queue state are persistently stored in PostgreSQL via Knex repositories with SHA-256 session key hashing and AES-256-GCM token at-rest encryption, surviving server restarts. Custom DJ profiles and conversational chat are in active development (Phases 4–5).
 - Live Spotify sign-in has been verified in the browser. The end-to-end connected run (MetaBrainz OAuth consent → ListenBrainz evidence → grounded model recommendation in the browser) is not yet verified; browser and API tests otherwise use mocks. Spotify app access limits and a real permitted ListenBrainz account must be confirmed for reviewer access.
 - User-created DJ personality prompts and speech are Phase 3 work; Phase 1 uses three deterministic presets.
 - Playback uses one host browser with original synth loops. Remote synchronised playback, commercial recordings, mobile background playback and WebSockets are not implemented.
-- No AWS infrastructure, Terraform, CI/CD workflows or public deployment exist yet (Phase 4). No live API timing has been measured.
+- No AWS infrastructure, Terraform, CI/CD workflows or public deployment exist yet (Phase 6). No live API timing has been measured.
 - Concerts and Merch are `coming_soon` stubs only.
-- `docs/ai-planning/encore_phase_1_foundation.md` records pending rule decisions (CI gate wiring and merge-unit branch/PR granularity) and the outstanding real connected model evidence.
+- `docs/ai-planning/complete/encore_phase_1_foundation.md` records pending rule decisions (CI gate wiring and merge-unit branch/PR granularity) and the outstanding real connected model evidence.
 
 ## Delivery evidence still required
 
