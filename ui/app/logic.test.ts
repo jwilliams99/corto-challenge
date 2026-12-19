@@ -6,6 +6,10 @@ import {
   connectedMessage,
   inviteToken,
   isListeningView,
+  isProfileView,
+  djSlotLabel,
+  canCreateDj,
+  formatDiscoveryPosture,
   listenbrainzMessage,
   nextTrack,
   recommendationEvidenceLabel,
@@ -99,4 +103,24 @@ test('nextTrack prefers a requested track then wraps in programme order', () => 
   assert.equal(nextTrack(tracks, tracks[2], [])?.id, 'lights')
   assert.equal(nextTrack(tracks, tracks[0], ['lights', 'unknown'])?.id, 'sun')
   assert.equal(nextTrack([], undefined, []), undefined)
+})
+
+test('profile and DJ slot helpers enforce boundaries and labels', () => {
+  assert.equal(isProfileView('?view=profile'), true)
+  assert.equal(isProfileView('?view=listening'), false)
+  assert.equal(isProfileView(''), false)
+
+  assert.equal(canCreateDj(0), true)
+  assert.equal(canCreateDj(2), true)
+  assert.equal(canCreateDj(3), false)
+  assert.equal(canCreateDj(4), false)
+
+  assert.equal(djSlotLabel(0, 3), '0 / 3 DJ slots used')
+  assert.equal(djSlotLabel(1, 3), '1 / 3 DJ slots used')
+  assert.equal(djSlotLabel(3, 3), '3 / 3 DJ slots used (maximum reached)')
+
+  assert.equal(formatDiscoveryPosture('adventurous'), 'Adventurous')
+  assert.equal(formatDiscoveryPosture('balanced'), 'Balanced')
+  assert.equal(formatDiscoveryPosture('familiar'), 'Familiar')
+  assert.equal(formatDiscoveryPosture(''), 'Balanced')
 })
