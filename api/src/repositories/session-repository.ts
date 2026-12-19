@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import type { Knex } from 'knex'
 import type { Account } from './account-repository.ts'
+import { hashSecret } from './crypto.ts'
 
 export type SessionData = {
   account: Account
@@ -26,9 +27,7 @@ export interface SessionRepository {
   sweepExpired(now: number): Promise<void>
 }
 
-export function hashSessionKey(key: string): string {
-  return createHash('sha256').update(key).digest('hex')
-}
+export const hashSessionKey = hashSecret
 
 export const DEV_FALLBACK_SECRET = 'encore-dev-token-encryption-secret-32b'
 

@@ -12,6 +12,7 @@ import {
 import { KnexListeningItemRepository } from './listening-item-repository.ts'
 import { KnexTrackPlayRepository } from './track-play-repository.ts'
 import { KnexRoomRepository, hashRoomKey } from './room-repository.ts'
+import { KnexInvitationRepository, hashInvitationToken } from './invitation-repository.ts'
 import { createAuth } from '../auth.ts'
 import { json } from '../test-utils.ts'
 
@@ -499,6 +500,79 @@ test('RoomRepository creates with hashed keys at rest, reads by guestKey and own
     if (account) {
       await db('rooms').where({ owner_id: account.id }).delete()
       await db('accounts').where({ id: account.id }).delete()
+    }
+    await closeDb()
+  }
+})
+
+test('InvitationRepository creates invitations with hashed tokens, records memberships, and revokes by room', async () => {
+  const db = getDb()
+  const accountRepo = new KnexAccountRepository(db)
+  const roomRepo = new KnexRoomRepository(db)
+  const inviteRepo = new KnexInvitationRepository(db)
+
+  try {
+    const hostAccount = await repoCreateAccount(accountRepo, 'sp-inv-host', 'Invite Host')
+    const guestAccount = await repoCreateAccount(accountRepo, 'sp-inv-guest', 'Invite Guest')
+    const now = 500000
+    const expiresAt = now + 4 * 60 * 60 * 1000
+
+    const room = await roomRepo.create({
+      id: 'room-inv-' + Date.now(),
+      ownerId: hostAccount.id,
+      hostKey: 'hk-inv-test',
+      guestKey: 'gk-inv-test',
+      dj: 'Roxy',
+      currentTrack: 'lights',
+      revision: 1,
+      expiresAt,
+    })
+
+    // Create invitation
+    const rawToken = 'secret-invite-token-abc'
+    const invitation = await inviteRepo.createInvitation(room.id, rawToken, expiresAt)
+    assert.equal(invitation.roomId, room.id)
+    assert.equal(invitation.revoked, false)
+
+    // Verify raw token is hashed at rest in PostgreSQL
+    const rawRow = await db('invitations').where({ id: invitation.id }).first()
+    assert.ok(rawRow)
+    assert.notEqual(rawRow.token, rawToken)
+    assert.equal(rawRow.token, hashInvitationToken(rawToken))
+
+    // Valid invitation lookup by raw token
+    const valid = await inviteRepo.findValidInvitation(rawToken, now)
+    assert.ok(valid)
+    assert.equal(valid.id, invitation.id)
+    assert.equal(valid.roomId, room.id)
+
+    // Expired invitation returns null
+    assert.equal(await inviteRepo.findValidInvitation(rawToken, expiresAt + 1), null)
+
+    // Record memberships
+    await inviteRepo.recordMembership(room.id, hostAccount.id, 'host')
+    await inviteRepo.recordMembership(room.id, guestAccount.id, 'guest')
+    // Duplicate recording is idempotent
+    await inviteRepo.recordMembership(room.id, guestAccount.id, 'guest')
+
+    const members = await inviteRepo.findMembershipsByRoom(room.id)
+    assert.equal(members.length, 2)
+    assert.ok(members.some((m) => m.accountId === hostAccount.id && m.role === 'host'))
+    assert.ok(members.some((m) => m.accountId === guestAccount.id && m.role === 'guest'))
+
+    // Revoke invitations for room
+    const revokedCount = await inviteRepo.revokeByRoom(room.id)
+    assert.equal(revokedCount, 1)
+
+    // Revoked invitation lookup returns null
+    assert.equal(await inviteRepo.findValidInvitation(rawToken, now), null)
+  } finally {
+    for (const spId of ['sp-inv-host', 'sp-inv-guest']) {
+      const acc = await db('accounts').where({ spotify_id: spId }).first()
+      if (acc) {
+        await db('rooms').where({ owner_id: acc.id }).delete()
+        await db('accounts').where({ id: acc.id }).delete()
+      }
     }
     await closeDb()
   }

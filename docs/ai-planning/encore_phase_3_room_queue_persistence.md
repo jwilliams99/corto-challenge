@@ -69,8 +69,6 @@ Persistent party rooms, invitations, and race-safe queue mutations backed by Pos
   - Row-level locking (`forUpdate()`) and transactional quota/capacity checks prevent concurrent race conditions (TOCTOU).
   - Invitations expire with server-enforced TTLs and explicit revocation tracking.
   - Revision counters prevent concurrent write corruption and duplicate track injection.
-  - Invitations expire with server-enforced TTLs and explicit revocation tracking.
-  - Row-level locks and revision counters prevent concurrent write corruption and duplicate track injection.
 
 ## 🧩 Merge units
 
@@ -100,19 +98,19 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 
 - PR #73 merged to `main` (commit `e796c4b`).
 
-### 🔎 🏠 MU2 · Room repository & reload authority recovery
+### ✅ 🏠 MU2 · Room repository & reload authority recovery
 
 ### Status
 
-🔎 Under Review
+✅ Complete
 
 ### Implementation steps
 
 - Step: P3.2
-  Status: 🔎 Under Review
+  Status: ✅ Complete
   Implementation action: Implement `RoomRepository` with Knex parameterised queries; refactor `api/src/api.ts` room endpoints to persist rooms in PostgreSQL; enable host authority recovery upon page reload via session account ID.
   Verification action: Run `node --test api/src/api.test.ts` and `api/src/repositories/repositories.test.ts`.
-  Evidence: `KnexRoomRepository` and `InMemoryRoomRepository` implemented in `api/src/repositories/room-repository.ts`, wired into `api/src/api.ts` and `api/src/server.ts`, integration tests passing in `api/src/repositories/repositories.test.ts` and `api/src/api.test.ts`, 75 tests passing cleanly, Playwright e2e green.
+  Evidence: PR #76, merge commit `e74416b`; `KnexRoomRepository` and `InMemoryRoomRepository` implemented with SHA-256 token hashing at rest, atomic transactional quota eviction, host authority recovery on reload, 75 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
@@ -122,21 +120,21 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 
 ### Merge boundary
 
-- PR merged to `main`.
+- PR #76 merged to `main` (commit `e74416b`).
 
-### 📝 🎟️ MU3 · Invitation lifecycle & revocation
+### 🔎 🎟️ MU3 · Invitation lifecycle & revocation
 
 ### Status
 
-🔵 Not Started
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P3.3
-  Status: ⚪ Not Started
+  Status: 🔎 Under Review
   Implementation action: Implement invitation repository and API endpoints to issue, verify, expire, and revoke party invitations with membership tracking.
   Verification action: Run `node --test api/src/api.test.ts`.
-  Evidence: pending
+  Evidence: `KnexInvitationRepository` and `InMemoryInvitationRepository` in `api/src/repositories/invitation-repository.ts` with SHA-256 token hashing at rest, membership tracking in `memberships` table, endpoints `POST /api/party/invitations`, `DELETE /api/party/invitations`, `GET /api/party/members` wired in `api.ts`, strict revocation invalidation with `guest_key` rotation, negative authorisation and cross-room scope-leak tests passing, 82 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
@@ -175,8 +173,8 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 | Evidence required                            | Merge unit | Current state       |
 | -------------------------------------------- | ---------- | ------------------- |
 | Room and queue Knex migrations with rollback | MU1        | ✅ Complete         |
-| Host authority recovery across reload        | MU2        | 🔎 Under Review     |
-| Invitation revocation and expiry rejection   | MU3        | 📝 Pending Approval |
+| Host authority recovery across reload        | MU2        | ✅ Complete         |
+| Invitation revocation and expiry rejection   | MU3        | 🔎 Under Review     |
 | Concurrent duplicate request suppression     | MU4        | 📝 Pending Approval |
 
 ## ⚠️ Risks and unresolved decisions

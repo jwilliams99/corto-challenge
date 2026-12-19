@@ -1373,3 +1373,151 @@ test('active room persists across server restart and host authority is recovered
   )
   assert.equal(guestForbiddenUpdate.status, 403)
 })
+
+test('invitation lifecycle: issue, join records membership, expiry and revocation reject access', async () => {
+  const stack = setup()
+  const host = await signIn(stack, 'invite-host')
+  const guest = await signIn(stack, 'invite-guest')
+
+  // Host creates room
+  const roomKeys = await createRoom(stack, host.sessionCookie)
+
+  // Host issues a new invitation token
+  const issueRes = await stack.api(
+    makeRequest('/api/party/invitations', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: roomKeys.guest,
+      body: {},
+    }),
+  )
+  assert.equal(issueRes.status, 201)
+  const inviteData = (await issueRes.json()) as { token: string; expiresAt: number }
+  assert.ok(inviteData.token)
+
+  // Guest accesses room using the new invitation token
+  const guestAccess = await stack.api(
+    makeRequest('/api/party', {
+      cookie: guest.sessionCookie,
+      token: inviteData.token,
+    }),
+  )
+  assert.equal(guestAccess.status, 200)
+
+  // Host checks room members
+  const membersRes = await stack.api(
+    makeRequest('/api/party/members', {
+      cookie: host.sessionCookie,
+      token: inviteData.token,
+    }),
+  )
+  assert.equal(membersRes.status, 200)
+  const membersData = (await membersRes.json()) as {
+    members: Array<{ accountId: string; role: string }>
+  }
+  assert.ok(membersData.members.some((m) => m.accountId === host.account.id && m.role === 'host'))
+  assert.ok(membersData.members.some((m) => m.accountId === guest.account.id && m.role === 'guest'))
+
+  // Host revokes party invitations
+  const revokeRes = await stack.api(
+    makeRequest('/api/party/invitations', {
+      method: 'DELETE',
+      cookie: host.sessionCookie,
+      token: inviteData.token,
+    }),
+  )
+  assert.equal(revokeRes.status, 200)
+  assert.deepEqual(await revokeRes.json(), { revoked: true })
+
+  // Guest attempting to access with revoked invitation token is rejected
+  const revokedAccess = await stack.api(
+    makeRequest('/api/party', {
+      cookie: guest.sessionCookie,
+      token: inviteData.token,
+    }),
+  )
+  assert.equal(revokedAccess.status, 404)
+
+  // Regression for H1 (#86): original guest token is also invalidated on revocation
+  const originalTokenRevokedAccess = await stack.api(
+    makeRequest('/api/party', {
+      cookie: guest.sessionCookie,
+      token: roomKeys.guest,
+    }),
+  )
+  assert.equal(
+    originalTokenRevokedAccess.status,
+    404,
+    'Original guest token must be rejected after invitation revocation',
+  )
+})
+
+test('invitation negative authorisation: guests cannot issue or revoke invitations', async () => {
+  const stack = setup()
+  const host = await signIn(stack, 'neg-host')
+  const guest = await signIn(stack, 'neg-guest')
+  const roomKeys = await createRoom(stack, host.sessionCookie)
+
+  // Guest attempts to issue an invitation -> 403
+  const guestIssue = await stack.api(
+    makeRequest('/api/party/invitations', {
+      method: 'POST',
+      cookie: guest.sessionCookie,
+      token: roomKeys.guest,
+      body: {},
+    }),
+  )
+  assert.equal(guestIssue.status, 403, 'Guest must not be allowed to issue invitations')
+
+  // Guest attempts to revoke invitations -> 403
+  const guestRevoke = await stack.api(
+    makeRequest('/api/party/invitations', {
+      method: 'DELETE',
+      cookie: guest.sessionCookie,
+      token: roomKeys.guest,
+    }),
+  )
+  assert.equal(guestRevoke.status, 403, 'Guest must not be allowed to revoke invitations')
+})
+
+test('scope leak: party members endpoint isolates members across rooms', async () => {
+  const stack = setup()
+  const hostA = await signIn(stack, 'host-a')
+  const guestA = await signIn(stack, 'guest-a')
+  const hostB = await signIn(stack, 'host-b')
+  const guestB = await signIn(stack, 'guest-b')
+
+  const roomA = await createRoom(stack, hostA.sessionCookie)
+  const roomB = await createRoom(stack, hostB.sessionCookie)
+
+  // Guest A joins Room A
+  await stack.api(makeRequest('/api/party', { cookie: guestA.sessionCookie, token: roomA.guest }))
+  // Guest B joins Room B
+  await stack.api(makeRequest('/api/party', { cookie: guestB.sessionCookie, token: roomB.guest }))
+
+  // Query members of Room A
+  const membersARes = await stack.api(
+    makeRequest('/api/party/members', { cookie: hostA.sessionCookie, token: roomA.guest }),
+  )
+  assert.equal(membersARes.status, 200)
+  const membersA = ((await membersARes.json()) as { members: Array<{ accountId: string }> }).members
+  const memberAIds = membersA.map((m) => m.accountId)
+
+  assert.ok(memberAIds.includes(hostA.account.id), 'Room A must include Host A')
+  assert.ok(memberAIds.includes(guestA.account.id), 'Room A must include Guest A')
+  assert.equal(memberAIds.includes(hostB.account.id), false, 'Room A must not leak Host B')
+  assert.equal(memberAIds.includes(guestB.account.id), false, 'Room A must not leak Guest B')
+
+  // Query members of Room B
+  const membersBRes = await stack.api(
+    makeRequest('/api/party/members', { cookie: hostB.sessionCookie, token: roomB.guest }),
+  )
+  assert.equal(membersBRes.status, 200)
+  const membersB = ((await membersBRes.json()) as { members: Array<{ accountId: string }> }).members
+  const memberBIds = membersB.map((m) => m.accountId)
+
+  assert.ok(memberBIds.includes(hostB.account.id), 'Room B must include Host B')
+  assert.ok(memberBIds.includes(guestB.account.id), 'Room B must include Guest B')
+  assert.equal(memberBIds.includes(hostA.account.id), false, 'Room B must not leak Host A')
+  assert.equal(memberBIds.includes(guestA.account.id), false, 'Room B must not leak Guest A')
+})
