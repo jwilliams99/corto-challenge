@@ -630,19 +630,21 @@ test('room expiry and the hundred-room cap are enforced', async () => {
   )
   assert.equal(expired.status, 404)
   for (let index = 0; index < 100; index++) {
+    const user = await signIn(stack, `user-${index}`)
     const response = await stack.api(
       makeRequest('/api/party', {
         method: 'POST',
-        cookie: renewed.sessionCookie,
+        cookie: user.sessionCookie,
         body: { dj: 'Roxy', current: 'lights' },
       }),
     )
     assert.equal(response.status, 201)
   }
+  const extraUser = await signIn(stack, 'extra-user')
   const overLimit = await stack.api(
     makeRequest('/api/party', {
       method: 'POST',
-      cookie: renewed.sessionCookie,
+      cookie: extraUser.sessionCookie,
       body: { dj: 'Roxy', current: 'lights' },
     }),
   )
@@ -809,7 +811,11 @@ test('per-owner room quota prevents single account from exhausting global room c
       token: attackerRooms[0],
     }),
   )
-  assert.equal(oldestAttackerRoom.status, 404, 'Oldest attacker room should be evicted when quota exceeded')
+  assert.equal(
+    oldestAttackerRoom.status,
+    404,
+    'Oldest attacker room should be evicted when quota exceeded',
+  )
 
   // Most recent attacker room remains valid
   const newestAttackerRoom = await stack.api(
