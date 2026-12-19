@@ -65,6 +65,25 @@ const apiFetcher = async (input, init) => {
       return json({ error: 'unauthorised' }, 401)
     return json({ sub: 'listener' })
   }
+  if (url.startsWith('https://api.spotify.com/v1/search')) {
+    return json({
+      tracks: {
+        items: [
+          {
+            id: 'sp-sun-1',
+            uri: 'spotify:track:sp-sun-1',
+            name: 'Sun Room',
+            artists: [{ name: 'Mira Lane' }],
+            preview_url: 'https://p.scdn.co/mp3-preview/sun',
+            duration_ms: 180000,
+          },
+        ],
+      },
+    })
+  }
+  if (url.includes('/api.spotify.com/v1/me/player/play')) {
+    return json({ status: 'ok' })
+  }
   if (url === 'https://openrouter.ai/api/v1/chat/completions') {
     modelBody = String(init?.body)
     return json({
@@ -72,6 +91,8 @@ const apiFetcher = async (input, init) => {
         {
           message: {
             content: JSON.stringify({
+              title: 'Sun Room',
+              artist: 'Mira Lane',
               trackId: 'sun',
               evidenceIds: ['lb-1'],
               reason: 'Builds from your shared ListenBrainz evidence.',
@@ -215,6 +236,7 @@ try {
   await hostPage.getByText('Model insight · grounded evidence').waitFor()
   await hostPage.getByText('Builds from your shared ListenBrainz evidence.').waitFor()
   await hostPage.getByText('Evidence: lb-1').waitFor()
+  await hostPage.getByText('Resolved on Spotify').waitFor()
   assert.equal(
     modelBody.includes('Spotify Song'),
     false,
@@ -226,6 +248,7 @@ try {
     'ListenBrainz evidence should be sent to the model',
   )
   await hostPage.getByRole('button', { name: 'Queue Sun Room' }).click()
+  await hostPage.getByText('Playing via Spotify Web Playback (Premium)').waitFor()
   await hostPage.locator('.hero h1').getByText('Sun Room').waitFor()
 
   await hostPage.getByRole('button', { name: 'Play loop' }).click()

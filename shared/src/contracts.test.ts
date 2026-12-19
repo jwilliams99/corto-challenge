@@ -10,6 +10,9 @@ import {
   listeningResponseSchema,
   previewSchema,
   recommendationSchema,
+  resolvedSpotifyTrackSchema,
+  resolveTrackInputSchema,
+  playSpotifyInputSchema,
   roomSchema,
   updateCurrentSchema,
   usernameSchema,
@@ -117,6 +120,8 @@ test('connection status and recommendation schemas validate shapes', () => {
       trackId: 'since-u-been-gone',
       title: 'Since U Been Gone',
       artist: 'Kelly Clarkson',
+      spotifyUri: 'spotify:track:sp-123',
+      previewUrl: 'https://p.scdn.co/preview',
       dj: 'Custom Metalhead',
       reason: 'Shares upbeat tempo and power.',
       evidenceIds: ['lb-1'],
@@ -124,6 +129,44 @@ test('connection status and recommendation schemas validate shapes', () => {
       revision: 4,
     }).success,
     true,
+  )
+  assert.equal(
+    resolvedSpotifyTrackSchema.safeParse({
+      id: 'sp-123',
+      uri: 'spotify:track:sp-123',
+      title: 'Since U Been Gone',
+      artist: 'Kelly Clarkson',
+      previewUrl: 'https://p.scdn.co/preview',
+      durationMs: 188960,
+    }).success,
+    true,
+  )
+  assert.equal(
+    resolveTrackInputSchema.safeParse({
+      title: 'Since U Been Gone',
+      artist: 'Kelly Clarkson',
+    }).success,
+    true,
+  )
+  assert.equal(
+    resolveTrackInputSchema.safeParse({
+      title: '',
+      artist: 'Kelly Clarkson',
+    }).success,
+    false,
+  )
+  assert.equal(
+    playSpotifyInputSchema.safeParse({
+      uri: 'spotify:track:sp-123456789012345678',
+      deviceId: 'dev-1',
+    }).success,
+    true,
+  )
+  assert.equal(
+    playSpotifyInputSchema.safeParse({
+      uri: 'invalid-uri-scheme',
+    }).success,
+    false,
   )
   assert.equal(
     recommendationSchema.safeParse({

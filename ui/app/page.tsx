@@ -13,6 +13,7 @@ import {
   type Recommendation,
 } from '@encore/contracts'
 import { playLoop } from './player'
+import { initiateTrackPlayback } from './spotify-player'
 import {
   authMessage,
   connectedMessage,
@@ -125,6 +126,7 @@ export default function Home() {
   const [listenbrainzError, setListenbrainzError] = useState('')
   const [shareForAi, setShareForAi] = useState(false)
   const [listenMessage, setListenMessage] = useState('')
+  const [playbackStatus, setPlaybackStatus] = useState('')
   const guest = !!keys && !keys.host
   const show = shows[index]
   const current = show?.tracks.find((t) => t.id === trackId) ?? show?.tracks[0]
@@ -627,6 +629,11 @@ export default function Home() {
                       Next ↠
                     </button>
                     <small>{current.bpm} BPM</small>
+                    {playbackStatus && (
+                      <span className="playback-status" role="status">
+                        <small>{playbackStatus}</small>
+                      </span>
+                    )}
                   </>
                 )}
               </div>
@@ -671,8 +678,30 @@ export default function Home() {
                           recommendation.evidenceIds,
                         )}
                       </small>
+                      {recommendation.spotifyUri && (
+                        <p className="spotify-resolved-badge">
+                          <small>Resolved on Spotify</small>
+                        </p>
+                      )}
+                      {playbackStatus && (
+                        <p className="playback-status" role="status">
+                          <small>{playbackStatus}</small>
+                        </p>
+                      )}
                       {recommendedTrack && (
-                        <button className="play" onClick={() => change(recommendedTrack)}>
+                        <button
+                          className="play"
+                          onClick={async () => {
+                            if (recommendation.previewUrl || recommendation.spotifyUri) {
+                              const res = await initiateTrackPlayback({
+                                uri: recommendation.spotifyUri,
+                                previewUrl: recommendation.previewUrl,
+                              })
+                              setPlaybackStatus(res.label)
+                            }
+                            await change(recommendedTrack)
+                          }}
+                        >
                           Queue {recommendedTrack.title}
                         </button>
                       )}

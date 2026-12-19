@@ -122,6 +122,87 @@ export async function spotifyRecent(
   return items
 }
 
+export type ResolvedSpotifyTrack = {
+  id: string
+  uri: string
+  title: string
+  artist: string
+  previewUrl: string | null
+  durationMs: number
+}
+
+const spotifySearchSchema = z.object({
+  tracks: z.object({
+    items: z.array(
+      z.object({
+        id: z.string().min(1),
+        uri: z.string().min(1),
+        name: z.string().min(1),
+        artists: z.array(z.object({ name: z.string().min(1) })).min(1),
+        preview_url: z.string().nullable().optional(),
+        duration_ms: z.number().nonnegative(),
+      }),
+    ),
+  }),
+})
+
+export async function resolveSpotifyTrack(
+  accessToken: string,
+  title: string,
+  artist: string,
+  fetcher: typeof fetch = fetch,
+): Promise<ResolvedSpotifyTrack | null> {
+  const query = encodeURIComponent(`track:${title} artist:${artist}`)
+  try {
+    const response = await fetcher(
+      `https://api.spotify.com/v1/search?q=${query}&type=track&limit=5`,
+      {
+        headers: { authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(providerTimeoutMs),
+      },
+    )
+    if (!response.ok) return null
+    const data = spotifySearchSchema.parse(await response.json())
+    if (data.tracks.items.length === 0) return null
+    // Match verification: match track title or artist; do not return arbitrary first item if no match
+    const normTitle = title.trim().toLowerCase()
+    const normArtist = artist.trim().toLowerCase()
+    const item =
+      data.tracks.items.find((track) => {
+        const trackName = track.name.toLowerCase()
+        const artistMatch = track.artists.some((a) => {
+          const aName = a.name.toLowerCase()
+          return aName.includes(normArtist) || normArtist.includes(aName)
+        })
+        const titleMatch = trackName.includes(normTitle) || normTitle.includes(trackName)
+        return titleMatch && artistMatch
+      }) ??
+      data.tracks.items.find((track) => {
+        const trackName = track.name.toLowerCase()
+        return trackName.includes(normTitle) || normTitle.includes(trackName)
+      }) ??
+      data.tracks.items.find((track) => {
+        return track.artists.some((a) => {
+          const aName = a.name.toLowerCase()
+          return aName.includes(normArtist) || normArtist.includes(aName)
+        })
+      })
+
+    if (!item) return null
+
+    return {
+      id: item.id,
+      uri: item.uri,
+      title: item.name.trim().slice(0, 200),
+      artist: item.artists[0].name.trim().slice(0, 200),
+      previewUrl: item.preview_url ?? null,
+      durationMs: item.duration_ms,
+    }
+  } catch {
+    return null
+  }
+}
+
 const listenbrainzRecentSchema = z.object({
   payload: z.object({
     listens: z.array(

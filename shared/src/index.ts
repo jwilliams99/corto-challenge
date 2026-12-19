@@ -94,6 +94,8 @@ export const recommendationSchema = z.object({
   trackId: z.string().min(1).max(64),
   title: z.string().min(1).max(200).optional(),
   artist: z.string().min(1).max(200).optional(),
+  spotifyUri: z.string().min(1).max(128).optional(),
+  previewUrl: z.string().url().nullable().optional(),
   dj: z.string().min(1).max(64),
   reason: z.string().min(1).max(MAX_DJ_REASON_LENGTH),
   evidenceIds: z.array(z.string()).max(10),
@@ -101,6 +103,35 @@ export const recommendationSchema = z.object({
   revision: z.number().int().nonnegative(),
 })
 export type Recommendation = z.infer<typeof recommendationSchema>
+
+export const resolvedSpotifyTrackSchema = z.object({
+  id: z.string().min(1).max(64),
+  uri: z.string().min(1).max(128),
+  title: z.string().min(1).max(255),
+  artist: z.string().min(1).max(255),
+  previewUrl: z.string().url().nullable().optional(),
+  durationMs: z.number().int().nonnegative().optional(),
+})
+export type ResolvedSpotifyTrack = z.infer<typeof resolvedSpotifyTrackSchema>
+
+export const resolveTrackInputSchema = z
+  .object({
+    title: z.string().trim().min(1).max(255),
+    artist: z.string().trim().min(1).max(255),
+  })
+  .strict()
+export type ResolveTrackInput = z.infer<typeof resolveTrackInputSchema>
+
+export const playSpotifyInputSchema = z
+  .object({
+    uri: z
+      .string()
+      .trim()
+      .regex(/^spotify:track:[A-Za-z0-9_-]+$/, 'Must be a valid Spotify track URI'),
+    deviceId: z.string().trim().min(1).max(128).optional(),
+  })
+  .strict()
+export type PlaySpotifyInput = z.infer<typeof playSpotifyInputSchema>
 
 export const customDjSchema = z.object({
   id: z.string().min(1).max(64),

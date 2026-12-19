@@ -6,6 +6,7 @@ import {
   isPlayable,
   listenbrainzRecent,
   providerPolicy,
+  resolveSpotifyTrack,
   spotifyRecent,
 } from './index.ts'
 
@@ -102,4 +103,83 @@ test('listenbrainzRecent handles empty and failed responses', async () => {
     throw new DOMException('timed out', 'TimeoutError')
   }) as typeof fetch
   await assert.rejects(() => listenbrainzRecent('listener', timeout))
+})
+
+test('resolveSpotifyTrack resolves track and artist to Spotify URI and preview URL', async () => {
+  let requested = ''
+  let authorization = ''
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requested = String(input)
+    authorization = new Headers(init?.headers).get('authorization') ?? ''
+    return json({
+      tracks: {
+        items: [
+          {
+            id: 'sp-track-123',
+            uri: 'spotify:track:sp-track-123',
+            name: 'Since U Been Gone',
+            artists: [{ name: 'Kelly Clarkson' }],
+            preview_url: 'https://p.scdn.co/mp3-preview/test',
+            duration_ms: 188960,
+          },
+        ],
+      },
+    })
+  }) as typeof fetch
+
+  const resolved = await resolveSpotifyTrack(
+    'mock-token',
+    'Since U Been Gone',
+    'Kelly Clarkson',
+    fetcher,
+  )
+  assert.ok(resolved)
+  assert.equal(resolved.id, 'sp-track-123')
+  assert.equal(resolved.uri, 'spotify:track:sp-track-123')
+  assert.equal(resolved.title, 'Since U Been Gone')
+  assert.equal(resolved.artist, 'Kelly Clarkson')
+  assert.equal(resolved.previewUrl, 'https://p.scdn.co/mp3-preview/test')
+  assert.equal(resolved.durationMs, 188960)
+  assert.equal(authorization, 'Bearer mock-token')
+  assert.match(requested, /api\.spotify\.com\/v1\/search/)
+})
+
+test('resolveSpotifyTrack returns null when no tracks match or provider fails', async () => {
+  const empty = (async () => json({ tracks: { items: [] } })) as typeof fetch
+  const notFound = await resolveSpotifyTrack('token', 'Unknown Nonexistent Song', 'Nobody', empty)
+  assert.equal(notFound, null)
+
+  const failing = (async () => json({ error: 'failed' }, 500)) as typeof fetch
+  const failed = await resolveSpotifyTrack('token', 'Song', 'Artist', failing)
+  assert.equal(failed, null)
+})
+
+test('resolveSpotifyTrack rejects non-matching tracks and returns null instead of wrong track', async () => {
+  const fetcher = (async () =>
+    json({
+      tracks: {
+        items: [
+          {
+            id: 'wrong-track-1',
+            uri: 'spotify:track:wrong-track-1',
+            name: 'Completely Different Song',
+            artists: [{ name: 'Unrelated Artist' }],
+            preview_url: null,
+            duration_ms: 200000,
+          },
+        ],
+      },
+    })) as typeof fetch
+
+  const resolved = await resolveSpotifyTrack(
+    'mock-token',
+    'Since U Been Gone',
+    'Kelly Clarkson',
+    fetcher,
+  )
+  assert.equal(
+    resolved,
+    null,
+    'must not return unrelated track when neither title nor artist matches',
+  )
 })

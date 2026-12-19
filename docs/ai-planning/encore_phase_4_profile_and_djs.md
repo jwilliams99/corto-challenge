@@ -170,19 +170,19 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 - PR #110 merged to `main` (commit `de1ada9`).
 
-### 🔎 🧠 MU3 · Real-song proposals, genre continuity and prompt integration
+### ✅ 🧠 MU3 · Real-song proposals, genre continuity and prompt integration
 
 ### Status
 
-🔎 Under Review
+✅ Complete
 
 ### Implementation steps
 
 - Step: P4.3
-  Status: 🔎 Under Review
+  Status: ✅ Complete
   Implementation action: Layer genre-continuity baseline under custom persona prompts; update `recommendNext` to propose real songs (title, artist, reason) grounded in MusicBrainz/ListenBrainz CC0 evidence and in-app play history genre labels.
   Verification action: Run `node --test api/src/dj/dj.test.ts`.
-  Evidence: PR #112 (in review); `GENRE_CONTINUITY_PROMPT` exported in `shared/src/index.ts`, `recommendationSchema` extended with real-song `title` and `artist`; `recommendNext` in `api/src/dj/openrouter.ts` layers genre continuity under custom DJ persona prompts with strict untrusted data boundaries; `/api/party/recommendation` wires custom DJ prompts, genre history from `track_plays`, and current track metadata; unit and integration tests passing cleanly in `api/src/dj/dj.test.ts` and `api/src/api.test.ts`, 109 tests passing cleanly, Playwright e2e green.
+  Evidence: PR #112 merged to `main` (commit `c35f475`); `GENRE_CONTINUITY_PROMPT` exported in `shared/src/index.ts`, `recommendationSchema` extended with real-song `title` and `artist`; `recommendNext` in `api/src/dj/openrouter.ts` layers genre continuity under custom DJ persona prompts with strict untrusted data boundaries; `/api/party/recommendation` wires custom DJ prompts, genre history from `track_plays`, and current track metadata; unit and integration tests passing cleanly in `api/src/dj/dj.test.ts` and `api/src/api.test.ts`, 109 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
@@ -191,25 +191,25 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 ### Merge boundary
 
-- PR merged to `main`.
+- PR #112 merged to `main` (commit `c35f475`).
 
-### 🔵 🔎 MU4 · Spotify resolution and Web Playback engine
+### 🔎 👤 MU4 · Spotify resolution and Web Playback engine
 
 ### Status
 
-🔵 Not Started
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P4.4
-  Status: ⚪ Not Started
-  Implementation action: Implement server-side resolution of validated real-song proposals to Spotify track URIs via Search API; integrate Web Playback SDK for user-confirmed sequential playback for Premium users with labelled preview fallbacks.
+  Status: 🔎 Under Review
+  Implementation action: Implement server-side resolution of validated real-song proposals to Spotify track URIs via Search API; integrate user-confirmed playback triggering with labelled preview and synth fallbacks (browser Web Playback SDK Player device lifecycle deferred to MU6).
   Verification action: Integration tests with mocked Search API and browser e2e checks.
-  Evidence: pending
+  Evidence: PR #118 (in review); `resolveSpotifyTrack` implemented in `api/src/providers/index.ts` with title and artist match verification querying Spotify Search API; server-side resolution integrated in `/api/party/recommendation` with clean fallback to fair rotation on unresolved proposals; demo mode guards ensure evaluator demo mode recommendations retain model source without doomed external Spotify calls; endpoints `POST /api/spotify/resolve` and `POST /api/spotify/play` wired with `playSpotifyInputSchema` (URI pattern validation) and 404/403 error discrimination; Spotify OAuth scopes updated for streaming and player control; client-side `initiateTrackPlayback` controller and SDK loader added in `ui/app/spotify-player.ts` with real Audio preview playback and stop control; party UI in `ui/app/page.tsx` displays Spotify resolution badge and wires user-confirmed playback into queue button; unit and integration tests passing cleanly across 14 suites (120 tests passing cleanly), Playwright e2e green exercising resolution and playback.
 
 ### Validation boundary
 
-- Proposed real song resolves and plays for Premium user.
+- Proposed real song resolves on Spotify Search and triggers user-confirmed playback (Audio Preview Clip or Spotify playback API) with labelled fallbacks.
 - Unresolved proposals fall back cleanly; no Spotify metadata reaches the model.
 
 ### Merge boundary
@@ -268,8 +268,8 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 | Max 3 DJs database constraint enforcement     | MU1        | ✅ Complete     |
 | DJ CRUD and rename endpoints with validation  | MU2        | ✅ Complete     |
 | Liked songs sync, DJ telemetry & track muting | MU2b       | ✅ Complete     |
-| Real-song proposals with genre continuity     | MU3        | 🔎 Under Review |
-| Spotify resolution and Web Playback journey   | MU4        | 🔵 Not Started  |
+| Real-song proposals with genre continuity     | MU3        | ✅ Complete     |
+| Spotify resolution and Web Playback journey   | MU4        | 🔎 Under Review |
 | Announcements with voice-off and labelling    | MU5        | 🔵 Not Started  |
 | Profile and DJ management UI flow             | MU6        | 🔵 Not Started  |
 
@@ -284,6 +284,17 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 - **Decision resolved — fictional catalogue:** Retained strictly as an offline/development fallback for non-Premium and non-allowlisted users and Evaluator Demo Mode, while real songs resolved via Spotify Search serve as the primary curation and playback path.
 
 ## 📝 Deviations
+
+### Spotify Web Playback SDK device lifecycle deferral to MU6
+
+- Date: 2026-12-19 23:25 Australia/Sydney
+- Recorded by: Oz agent (Warp)
+- Deviation: In MU4, delivered server-side Spotify Search resolution, user-confirmed playback initiation (`POST /api/spotify/play`), and labelled HTML5 Audio preview clip fallbacks. Deferred in-browser Web Playback SDK `Player` device lifecycle instantiation and browser token exchange to MU6 (`Profile & DJ management UI`), where full DJ room UI controls are built, to maintain the architectural boundary prohibiting secrets in client code.
+- Reason: Preserving the AGENTS.md invariant that `ui` never holds provider secrets, avoiding premature browser token leaks before dedicated UI token exchange is built in MU6.
+- Impact: MU4 validates resolution and user-confirmed playback triggering; full SDK device management lands in MU6.
+- Requires approval: yes
+- Approved by: Jason Williams
+- Approved date: 2026-12-19 Australia/Sydney
 
 ### Spotify liked songs, DJ curation telemetry and track muting (Phase 4 Extension)
 
