@@ -2,22 +2,22 @@
 
 Created: 2026-12-18 16:05 Australia/Sydney
 Completed: Not completed
-Approved by: Pending — explicit human approval required
-Approved date: Pending
+Approved by: Jason Williams
+Approved date: 2026-12-19 Australia/Sydney
 Mirrors: None
 
 This document breaks Phase 6 of [`encore.md`](encore.md) into bounded merge units,
-acceptance criteria and required validation. It is **preparation only** and does not
-authorise implementation. Where this document and the parent plan differ, the parent plan
+acceptance criteria and required validation. Where this document and the parent plan differ, the parent plan
 is authoritative until the deviation process reconciles them.
 
-## 🔵 Phase status
+## 🟡 Phase status
 
-🔵 Not Started
+🟡 In Progress
 
-Phase 6 follows the merged completion of Phase 5 ([`encore_phase_5_conversational_dj.md`](encore_phase_5_conversational_dj.md)).
-It is prepared here for review and explicit human approval; no Phase 6 implementation may begin until this plan
-is approved with its pre-implementation gates confirmed.
+Phase 6 was approved by Jason Williams on 19 December 2026 Australia/Sydney.
+Region: `ap-southeast-2` (Sydney).
+State management: S3 bucket with server-side encryption (AES256) and versioning, with DynamoDB state locking.
+Execution begins with MU1 (VPC, networking & security groups).
 
 ## 🎯 Outcome
 
@@ -66,14 +66,14 @@ unified UI and API container in Amazon ECS Fargate:
 
 Execution order: **MU1 → MU2 → MU3 → MU4**.
 
-### 📝 🏗️ MU1 · VPC, networking & security groups
+### 🟡 🏗️ MU1 · VPC, networking & security groups
 
-- **Status:** 📝 Pending Approval
-- **Scope:** Terraform module defining VPC, 2 public subnets, 2 private subnets, Internet Gateway, NAT Gateway,
-  and least-privilege security groups for ALB, ECS Fargate, and EFS.
-- **Acceptance criteria:** `terraform validate` succeeds; security groups restrict inbound traffic to ALB on 443
+- **Status:** ⏳ In Progress
+- **Scope:** Terraform module defining VPC in `ap-southeast-2`, 2 public subnets, 2 private subnets across AZs `ap-southeast-2a` and `ap-southeast-2b`, Internet Gateway, single NAT Gateway,
+  route tables, and least-privilege security groups for ALB, ECS Fargate, and EFS.
+- **Acceptance criteria:** `terraform validate` succeeds; security groups restrict inbound traffic to ALB on 443/80
   and app/db on private subnet ports only.
-- **Required validation:** `terraform validate`, `tflint`.
+- **Required validation:** `terraform validate`, `tflint`, `terraform fmt -check`.
 
 ### 📝 💾 MU2 · EFS persistent storage & PostgreSQL task definition
 
