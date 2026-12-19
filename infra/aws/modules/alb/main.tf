@@ -37,37 +37,24 @@ resource "aws_lb_target_group" "app" {
   }
 }
 
-# HTTP Listener on port 80: Always redirects to HTTPS port 443
+# HTTP Listener on port 80: Handles traffic from Cloudflare Edge
+# Enforces origin secret header validation when configured (fail-closed 403 on mismatch)
 resource "aws_lb_listener" "http" {
   load_balancer_arn = aws_lb.main.arn
   port              = 80
   protocol          = "HTTP"
 
   default_action {
-    type = "redirect"
+    type             = var.origin_secret_header != "" ? "fixed-response" : "forward"
+    target_group_arn = var.origin_secret_header == "" ? aws_lb_target_group.app.arn : null
 
-    redirect {
-      port        = "443"
-      protocol    = "HTTPS"
-      status_code = "HTTP_301"
-    }
-  }
-}
-
-# Standard HTTP Listener fallback forwarding to app target group (when SSL is terminated at Cloudflare edge)
-resource "aws_lb_listener" "forward" {
-  load_balancer_arn = aws_lb.main.arn
-  port              = 8080
-  protocol          = "HTTP"
-
-  # Fail-closed default action: if origin secret header is missing/mismatched, return 403 Forbidden
-  default_action {
-    type = "fixed-response"
-
-    fixed_response {
-      content_type = "text/plain"
-      message_body = "403 Forbidden: Invalid Origin Secret"
-      status_code  = "403"
+    dynamic "fixed_response" {
+      for_each = var.origin_secret_header != "" ? [1] : []
+      content {
+        content_type = "text/plain"
+        message_body = "403 Forbidden: Invalid Origin Secret"
+        status_code  = "403"
+      }
     }
   }
 }
@@ -75,7 +62,7 @@ resource "aws_lb_listener" "forward" {
 # Listener rule allowing traffic only when valid X-Encore-Origin-Secret header is present
 resource "aws_lb_listener_rule" "allow_valid_origin" {
   count        = var.origin_secret_header != "" ? 1 : 0
-  listener_arn = aws_lb_listener.forward.arn
+  listener_arn = aws_lb_listener.http.arn
   priority     = 10
 
   action {
