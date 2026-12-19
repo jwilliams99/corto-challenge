@@ -85,3 +85,52 @@ test('startServer configures graceful shutdown and closes db on stop signal', as
     await rootDb.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
   }
 })
+
+test('shutdown handles stop rejection cleanly without unhandled rejection', async () => {
+  const rootDb = getDb()
+  const schemaName = 'server_shutdown_error_test_' + Date.now()
+  await rootDb.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+
+  let server: Server | undefined
+  const errors: unknown[] = []
+  const originalError = console.error
+  console.error = (...args: unknown[]) => {
+    errors.push(args)
+  }
+
+  try {
+    server = await startServer({
+      db: testDb,
+      port: 0,
+      host: '127.0.0.1',
+      onClose: async () => {
+        throw new Error('simulated cleanup rejection')
+      },
+    })
+
+    // Emit SIGTERM to trigger shutdown
+    process.emit('SIGTERM')
+
+    // Wait a brief tick for async shutdown promise chain to settle
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    assert.equal(process.exitCode, 1, 'process.exitCode must be set to 1 on shutdown error')
+    assert.ok(
+      errors.some((err) => String(err).includes('simulated cleanup rejection')),
+      'shutdown error must be caught and logged to console.error',
+    )
+  } finally {
+    console.error = originalError
+    process.exitCode = undefined
+    if (server?.listening) {
+      await new Promise<void>((resolve) => server!.close(() => resolve()))
+    }
+    await testDb.destroy().catch(() => {})
+    await rootDb.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+  }
+})
