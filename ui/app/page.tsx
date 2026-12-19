@@ -11,6 +11,8 @@ import {
   type ConnectionStatus,
   type ListeningResponse,
   type Recommendation,
+  type UserProfile,
+  type CustomDj,
 } from '@encore/contracts'
 import { playLoop } from './player'
 import { initiateTrackPlayback } from './spotify-player'
@@ -25,6 +27,10 @@ import {
   connectedMessage,
   inviteToken,
   isListeningView,
+  isProfileView,
+  canCreateDj,
+  djSlotLabel,
+  formatDiscoveryPosture,
   listenbrainzMessage,
   nextTrack,
   recommendationEvidenceLabel,
@@ -32,11 +38,12 @@ import {
 } from './logic'
 
 type Keys = { guest: string; host?: string }
-type Tab = 'room' | 'listening' | Feature
+type Tab = 'room' | 'listening' | 'profile' | Feature
 type SessionInfo = { authenticated: boolean; user: { id: string; name: string } | null }
 const titles = {
   room: 'Listening room',
   listening: 'Listening',
+  profile: 'Profile & DJs',
   concerts: 'Concerts',
   merch: 'Merch',
 }
@@ -137,6 +144,22 @@ export default function Home() {
   const [announcement, setAnnouncement] = useState<string | null>(null)
   const [isAnnouncing, setIsAnnouncing] = useState(false)
   const [isQueuing, setIsQueuing] = useState(false)
+  const [profile, setProfile] = useState<UserProfile | null>(null)
+  const [profileLoading, setProfileLoading] = useState(false)
+  const [profileError, setProfileError] = useState('')
+  const [customDjs, setCustomDjs] = useState<CustomDj[]>([])
+  const [djsLoading, setDjsLoading] = useState(false)
+  const [djsError, setDjsError] = useState('')
+  const [djMessage, setDjMessage] = useState('')
+  const [newDjName, setNewDjName] = useState('')
+  const [newDjStyle, setNewDjStyle] = useState('Alternative')
+  const [newDjPrompt, setNewDjPrompt] = useState('')
+  const [creatingDj, setCreatingDj] = useState(false)
+  const [editingDjId, setEditingDjId] = useState<string | null>(null)
+  const [editDjName, setEditDjName] = useState('')
+  const [editDjPrompt, setEditDjPrompt] = useState('')
+  const [editDjStyle, setEditDjStyle] = useState('')
+  const [updatingDj, setUpdatingDj] = useState(false)
   const trackPlaybackStop = useRef<(() => void) | null>(null)
   const queueGeneration = useRef(0)
   const guest = !!keys && !keys.host
@@ -149,6 +172,7 @@ export default function Home() {
     const token = inviteToken(location.hash)
     if (token) sessionStorage.setItem('encore-invite', token)
     if (isListeningView(location.search)) setTab('listening')
+    if (isProfileView(location.search)) setTab('profile')
     const error = authMessage(new URLSearchParams(location.search).get('auth'))
     if (error) tell(error)
     call<SessionInfo>('auth/session')
@@ -167,6 +191,9 @@ export default function Home() {
         call<Programme[]>('programmes')
           .then(setShows)
           .catch(() => tell('Could not load the room. Reload to retry.'))
+        call<{ djs: CustomDj[] }>('djs')
+          .then((res) => setCustomDjs(res.djs))
+          .catch(() => {})
       })
       .catch(() => {
         setSession('signed-out')
@@ -238,6 +265,40 @@ export default function Home() {
       .catch(() => {
         if (active) setListenbrainzError('Could not check the ListenBrainz connection.')
       })
+    return () => {
+      active = false
+    }
+  }, [session, tab])
+
+  useEffect(() => {
+    if (session !== 'signed-in' || tab !== 'profile') return
+    let active = true
+    setProfileLoading(true)
+    setDjsLoading(true)
+    setProfileError('')
+    setDjsError('')
+    call<{ profile: UserProfile }>('profile')
+      .then((res) => {
+        if (active) setProfile(res.profile)
+      })
+      .catch(() => {
+        if (active) setProfileError('Could not load your musical profile.')
+      })
+      .finally(() => {
+        if (active) setProfileLoading(false)
+      })
+
+    call<{ djs: CustomDj[] }>('djs')
+      .then((res) => {
+        if (active) setCustomDjs(res.djs)
+      })
+      .catch(() => {
+        if (active) setDjsError('Could not load your custom DJs.')
+      })
+      .finally(() => {
+        if (active) setDjsLoading(false)
+      })
+
     return () => {
       active = false
     }
@@ -396,6 +457,96 @@ export default function Home() {
     }
   }
 
+  async function createDj() {
+    if (!newDjName.trim()) {
+      setDjMessage('Please provide a DJ name.')
+      return
+    }
+    setCreatingDj(true)
+    setDjMessage('')
+    try {
+      const created = await call<CustomDj>(
+        'djs',
+        undefined,
+        {
+          name: newDjName.trim(),
+          style: newDjStyle.trim() || 'Alternative',
+          prompt: newDjPrompt.trim() || undefined,
+        },
+        'POST',
+      )
+      setCustomDjs((prev) => [...prev, created])
+      setNewDjName('')
+      setNewDjPrompt('')
+      setDjMessage(`Created DJ ${created.name}.`)
+    } catch (err: unknown) {
+      setDjMessage((err as Error).message || 'Could not create DJ.')
+    } finally {
+      setCreatingDj(false)
+    }
+  }
+
+  async function updateDj(id: string) {
+    if (!editDjName.trim()) {
+      setDjMessage('Please provide a DJ name.')
+      return
+    }
+    setUpdatingDj(true)
+    setDjMessage('')
+    try {
+      const updated = await call<CustomDj>(
+        'djs/' + id,
+        undefined,
+        {
+          name: editDjName.trim(),
+          style: editDjStyle.trim() || undefined,
+          prompt: editDjPrompt.trim() || undefined,
+        },
+        'PUT',
+      )
+      setCustomDjs((prev) => prev.map((d) => (d.id === id ? updated : d)))
+      setEditingDjId(null)
+      setDjMessage(`Updated DJ ${updated.name}.`)
+    } catch (err: unknown) {
+      setDjMessage((err as Error).message || 'Could not update DJ.')
+    } finally {
+      setUpdatingDj(false)
+    }
+  }
+
+  async function deleteDj(id: string) {
+    try {
+      await call('djs/' + id, undefined, undefined, 'DELETE')
+      setCustomDjs((prev) => prev.filter((d) => d.id !== id))
+      if (editingDjId === id) setEditingDjId(null)
+      setDjMessage('DJ deleted.')
+    } catch (err: unknown) {
+      setDjMessage((err as Error).message || 'Could not delete DJ.')
+    }
+  }
+
+  async function selectRoomDj(name: string) {
+    if (keys?.host && current) {
+      try {
+        update(await call<Party>('party/current', keys, { current: current.id, dj: name }))
+        tell(`Room DJ set to ${name}.`)
+      } catch {
+        tell('Could not update room DJ.')
+      }
+    } else if (current) {
+      try {
+        const room = await call<Keys>('party', undefined, { dj: name, current: current.id })
+        setKeys(room)
+        tell(`Room DJ set to ${name}.`)
+      } catch {
+        tell(`Room DJ set to ${name}.`)
+      }
+    } else {
+      tell(`Room DJ set to ${name}.`)
+    }
+    setTab('room')
+  }
+
   async function signOut() {
     queueGeneration.current += 1
     try {
@@ -418,6 +569,10 @@ export default function Home() {
       setConnection(undefined)
       setSpotifyRecent(null)
       setListenbrainzRecent(null)
+      setProfile(null)
+      setCustomDjs([])
+      setDjMessage('')
+      setEditingDjId(null)
       tell('Signed out of Encore.')
     } catch {
       tell('Could not sign out. Please try again.')
@@ -495,7 +650,7 @@ export default function Home() {
           <span aria-hidden="true">✳</span> encore
         </a>
         <nav aria-label="Main">
-          {(['room', 'listening', ...features] as const).map((key) => (
+          {(['room', 'listening', 'profile', ...features] as const).map((key) => (
             <button
               key={key}
               aria-current={tab === key ? 'page' : undefined}
@@ -533,7 +688,216 @@ export default function Home() {
           <button onClick={close}>End party</button>
         </div>
       )}
-      {tab === 'listening' ? (
+      {tab === 'profile' ? (
+        <section className="profile-page">
+          <div className="profile-head">
+            <span className="eyebrow">Taste & Personalities</span>
+            <h1>Profile & DJs</h1>
+            <p>
+              Your musical fingerprint derives strictly from permitted listening data and in-app
+              play history. Manage up to 3 custom AI DJs to host your room.
+            </p>
+          </div>
+          {djMessage && (
+            <p role="status" className="listen-message">
+              {djMessage}
+            </p>
+          )}
+          <div className="profile-grid">
+            <article className="listen-card profile-card">
+              <h3>Taste fingerprint</h3>
+              {profileLoading ? (
+                <p>Loading musical profile…</p>
+              ) : profileError ? (
+                <p role="status">{profileError}</p>
+              ) : profile ? (
+                <div className="fingerprint-details">
+                  <p>
+                    <strong>Discovery posture:</strong>{' '}
+                    <span className="badge">
+                      {formatDiscoveryPosture(profile.discoveryPosture)}
+                    </span>
+                  </p>
+                  {profile.tempoPreference && (
+                    <p>
+                      <strong>Tempo preference:</strong> {profile.tempoPreference}
+                    </p>
+                  )}
+                  {profile.energyPreference && (
+                    <p>
+                      <strong>Energy preference:</strong> {profile.energyPreference}
+                    </p>
+                  )}
+                  <div>
+                    <strong>Top genre affinities:</strong>
+                    {profile.topGenres && profile.topGenres.length > 0 ? (
+                      <div className="genre-tags">
+                        {profile.topGenres.map((genre) => (
+                          <span key={genre} className="genre-tag">
+                            {genre}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="subtle">
+                        No genre history yet. Play tracks or connect data to build your fingerprint.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <p>No profile available yet.</p>
+              )}
+            </article>
+
+            <article className="listen-card djs-card">
+              <div className="djs-header">
+                <h3>Custom DJs</h3>
+                <span className="slot-indicator">{djSlotLabel(customDjs.length, 3)}</span>
+              </div>
+              <small>
+                Maximum 3 active DJs per account. Personality prompts influence curation and
+                commentary while adhering to genre continuity.
+              </small>
+
+              {djsLoading ? (
+                <p>Loading custom DJs…</p>
+              ) : djsError ? (
+                <p role="status">{djsError}</p>
+              ) : (
+                <div className="dj-list">
+                  {customDjs.length === 0 ? (
+                    <p className="subtle">No custom DJs yet. Create one below!</p>
+                  ) : (
+                    customDjs.map((dj) => (
+                      <div key={dj.id} className="dj-item">
+                        {editingDjId === dj.id ? (
+                          <div className="dj-edit-form">
+                            <label>
+                              DJ Name
+                              <input
+                                aria-label="Edit DJ Name"
+                                value={editDjName}
+                                onChange={(e) => setEditDjName(e.target.value)}
+                                maxLength={64}
+                              />
+                            </label>
+                            <label>
+                              Style
+                              <input
+                                aria-label="Edit DJ Style"
+                                value={editDjStyle}
+                                onChange={(e) => setEditDjStyle(e.target.value)}
+                                maxLength={64}
+                              />
+                            </label>
+                            <label>
+                              Persona Instructions
+                              <textarea
+                                aria-label="Edit DJ Prompt"
+                                value={editDjPrompt}
+                                onChange={(e) => setEditDjPrompt(e.target.value)}
+                                maxLength={1000}
+                                rows={2}
+                              />
+                            </label>
+                            <div className="dj-item-actions">
+                              <button
+                                className="play"
+                                disabled={updatingDj}
+                                onClick={() => updateDj(dj.id)}
+                              >
+                                Save
+                              </button>
+                              <button className="pill" onClick={() => setEditingDjId(null)}>
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="dj-item-info">
+                              <h4>{dj.name}</h4>
+                              <span className="dj-style-tag">{dj.style}</span>
+                              {dj.prompt && <p className="dj-prompt-preview">“{dj.prompt}”</p>}
+                            </div>
+                            <div className="dj-item-actions">
+                              <button className="next" onClick={() => selectRoomDj(dj.name)}>
+                                Host room
+                              </button>
+                              <button
+                                className="pill"
+                                onClick={() => {
+                                  setEditingDjId(dj.id)
+                                  setEditDjName(dj.name)
+                                  setEditDjStyle(dj.style)
+                                  setEditDjPrompt(dj.prompt ?? '')
+                                }}
+                              >
+                                Rename / Edit
+                              </button>
+                              <button className="pill" onClick={() => deleteDj(dj.id)}>
+                                Delete
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {canCreateDj(customDjs.length, 3) ? (
+                <div className="dj-create-box">
+                  <h4>Create custom DJ</h4>
+                  <div className="dj-create-form">
+                    <label>
+                      DJ Name
+                      <input
+                        placeholder="e.g. Metalhead, DJ Nova"
+                        value={newDjName}
+                        onChange={(e) => setNewDjName(e.target.value)}
+                        maxLength={64}
+                      />
+                    </label>
+                    <label>
+                      Style
+                      <input
+                        placeholder="e.g. Heavy Metal, Synthwave"
+                        value={newDjStyle}
+                        onChange={(e) => setNewDjStyle(e.target.value)}
+                        maxLength={64}
+                      />
+                    </label>
+                    <label>
+                      Persona instructions / prompt
+                      <textarea
+                        placeholder="e.g. Announce each song with aggressive energy and interesting metal facts."
+                        value={newDjPrompt}
+                        onChange={(e) => setNewDjPrompt(e.target.value)}
+                        maxLength={1000}
+                        rows={2}
+                      />
+                    </label>
+                    <button
+                      className="play"
+                      disabled={creatingDj || !newDjName.trim()}
+                      onClick={createDj}
+                    >
+                      {creatingDj ? 'Creating…' : 'Create DJ'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="quota-reached">
+                  Maximum of 3 custom DJs reached. Delete a DJ to free up a slot.
+                </p>
+              )}
+            </article>
+          </div>
+        </section>
+      ) : tab === 'listening' ? (
         <section className="listening">
           <div className="listening-head">
             <span className="eyebrow">Connected data</span>
@@ -652,7 +1016,8 @@ export default function Home() {
             <div className="now">
               <span className="eyebrow">
                 <i className={playing ? 'live' : ''} />{' '}
-                {guest ? 'Host selection' : playing ? 'Playing now' : 'On deck'} · {show.dj}
+                {guest ? 'Host selection' : playing ? 'Playing now' : 'On deck'} ·{' '}
+                {party?.dj ?? show.dj}
               </span>
               <h1>{current.title}</h1>
               <h2>{current.artist}</h2>
@@ -704,17 +1069,26 @@ export default function Home() {
           <div className="columns">
             <section className="dj">
               <span className="eyebrow">DJ presets</span>
-              <h3>{show.dj}’s mix</h3>
+              <h3>{party?.dj ?? show.dj}’s mix</h3>
               <p>{show.reason}</p>
               {!guest && (
                 <div className="presets">
                   {shows.map((s, i) => (
                     <button
                       key={s.dj}
-                      aria-pressed={i === index}
+                      aria-pressed={(party?.dj ?? show.dj) === s.dj}
                       onClick={() => change(s.tracks[0], i)}
                     >
                       {s.dj}
+                    </button>
+                  ))}
+                  {customDjs.map((dj) => (
+                    <button
+                      key={dj.id}
+                      aria-pressed={(party?.dj ?? show.dj) === dj.name}
+                      onClick={() => selectRoomDj(dj.name)}
+                    >
+                      {dj.name}
                     </button>
                   ))}
                 </div>

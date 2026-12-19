@@ -248,10 +248,10 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 ### Implementation steps
 
 - Step: P4.6
-  Status: ⏳ In Progress
+  Status: 🧪 Testing
   Implementation action: Add UI screens for viewing user taste fingerprint, listing active DJs (with 3-slot indicator), creating/renaming/editing custom DJ prompts, and selecting room DJ.
   Verification action: Component tests and Playwright browser journey check.
-  Evidence: pending
+  Evidence: ui/app/page.tsx and ui/app/style.css adding dedicated Profile & DJs view displaying user musical taste fingerprint, discovery posture, and genre affinities; 3-slot custom DJ indicator and list with inline rename and delete; creation form enforcing 3-slot quota; host room DJ selector integrating custom DJs alongside presets; 132 tests passing cleanly, Playwright e2e green exercising profile, DJ creation, rename, room selection, and deletion.
 
 ### Validation boundary
 

@@ -33,6 +33,26 @@ export function isListeningView(search: string): boolean {
   return new URLSearchParams(search).get('view') === 'listening'
 }
 
+export function isProfileView(search: string): boolean {
+  return new URLSearchParams(search).get('view') === 'profile'
+}
+
+export function canCreateDj(count: number, maxAllowed = 3): boolean {
+  return count < maxAllowed
+}
+
+export function djSlotLabel(count: number, maxAllowed = 3): string {
+  if (count >= maxAllowed) {
+    return `${count} / ${maxAllowed} DJ slots used (maximum reached)`
+  }
+  return `${count} / ${maxAllowed} DJ slots used`
+}
+
+export function formatDiscoveryPosture(posture: string): string {
+  if (!posture) return 'Balanced'
+  return posture.charAt(0).toUpperCase() + posture.slice(1).toLowerCase()
+}
+
 export function inviteToken(hash: string): string | null {
   const token = new URLSearchParams(hash.replace(/^#/, '')).get('invite')
   return token && /^[\w-]{32}$/.test(token) ? token : null
