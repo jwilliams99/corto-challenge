@@ -193,19 +193,19 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 - PR #112 merged to `main` (commit `c35f475`).
 
-### 🔎 👤 MU4 · Spotify resolution and Web Playback engine
+### ✅ 👤 MU4 · Spotify resolution and Web Playback engine
 
 ### Status
 
-🔎 Under Review
+✅ Complete
 
 ### Implementation steps
 
 - Step: P4.4
-  Status: 🔎 Under Review
+  Status: ✅ Complete
   Implementation action: Implement server-side resolution of validated real-song proposals to Spotify track URIs via Search API; integrate user-confirmed playback triggering with labelled preview and synth fallbacks (browser Web Playback SDK Player device lifecycle deferred to MU6).
   Verification action: Integration tests with mocked Search API and browser e2e checks.
-  Evidence: PR #118 (in review); `resolveSpotifyTrack` implemented in `api/src/providers/index.ts` with title and artist match verification querying Spotify Search API; server-side resolution integrated in `/api/party/recommendation` with clean fallback to fair rotation on unresolved proposals; demo mode guards ensure evaluator demo mode recommendations retain model source without doomed external Spotify calls; endpoints `POST /api/spotify/resolve` and `POST /api/spotify/play` wired with `playSpotifyInputSchema` (URI pattern validation) and 404/403 error discrimination; Spotify OAuth scopes updated for streaming and player control; client-side `initiateTrackPlayback` controller and SDK loader added in `ui/app/spotify-player.ts` with real Audio preview playback and stop control; party UI in `ui/app/page.tsx` displays Spotify resolution badge and wires user-confirmed playback into queue button; unit and integration tests passing cleanly across 14 suites (120 tests passing cleanly), Playwright e2e green exercising resolution and playback.
+  Evidence: PR #118 merged to `main` (commit `6800226`); `resolveSpotifyTrack` implemented in `api/src/providers/index.ts` with title and artist match verification querying Spotify Search API; server-side resolution integrated in `/api/party/recommendation` with clean fallback to fair rotation on unresolved proposals; demo mode guards ensure evaluator demo mode recommendations retain model source without doomed external Spotify calls; endpoints `POST /api/spotify/resolve` and `POST /api/spotify/play` wired with `playSpotifyInputSchema` (URI pattern validation) and 404/403 error discrimination; Spotify OAuth scopes updated for streaming and player control; client-side `initiateTrackPlayback` controller and SDK loader added in `ui/app/spotify-player.ts` with real Audio preview playback and stop control; party UI in `ui/app/page.tsx` displays Spotify resolution badge and wires user-confirmed playback into queue button; unit and integration tests passing cleanly across 14 suites (121 tests passing cleanly), Playwright e2e green exercising resolution and playback.
 
 ### Validation boundary
 
@@ -214,18 +214,18 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 ### Merge boundary
 
-- PR merged to `main`.
+- PR #118 merged to `main` (commit `6800226`).
 
-### 🔵 📣 MU5 · Announcements and presentation
+### 🟡 📣 MU5 · Announcements and presentation
 
 ### Status
 
-🔵 Not Started
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P4.5
-  Status: ⚪ Not Started
+  Status: ⏳ In Progress
   Implementation action: Implement pre-song DJ announcements: displayed announcement text plus optional browser speech synthesis with a voice-off toggle.
   Verification action: Component tests and browser journey check with mocked model output.
   Evidence: pending
@@ -269,8 +269,8 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 | DJ CRUD and rename endpoints with validation  | MU2        | ✅ Complete     |
 | Liked songs sync, DJ telemetry & track muting | MU2b       | ✅ Complete     |
 | Real-song proposals with genre continuity     | MU3        | ✅ Complete     |
-| Spotify resolution and Web Playback journey   | MU4        | 🔎 Under Review |
-| Announcements with voice-off and labelling    | MU5        | 🔵 Not Started  |
+| Spotify resolution and Web Playback journey   | MU4        | ✅ Complete     |
+| Announcements with voice-off and labelling    | MU5        | 🟡 In Progress  |
 | Profile and DJ management UI flow             | MU6        | 🔵 Not Started  |
 
 ## ⚠️ Risks and unresolved decisions
