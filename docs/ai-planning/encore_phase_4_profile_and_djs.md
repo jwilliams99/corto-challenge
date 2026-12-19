@@ -170,16 +170,16 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 - PR #110 merged to `main` (commit `de1ada9`).
 
-### 🔵 🧠 MU3 · Real-song proposals, genre continuity and prompt integration
+### 🟡 🧠 MU3 · Real-song proposals, genre continuity and prompt integration
 
 ### Status
 
-🔵 Not Started
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P4.3
-  Status: ⚪ Not Started
+  Status: ⏳ In Progress
   Implementation action: Layer genre-continuity baseline under custom persona prompts; update `recommendNext` to propose real songs (title, artist, reason) grounded in MusicBrainz/ListenBrainz CC0 evidence and in-app play history genre labels.
   Verification action: Run `node --test api/src/dj/dj.test.ts`.
   Evidence: pending
@@ -268,7 +268,7 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 | Max 3 DJs database constraint enforcement     | MU1        | ✅ Complete    |
 | DJ CRUD and rename endpoints with validation  | MU2        | ✅ Complete    |
 | Liked songs sync, DJ telemetry & track muting | MU2b       | ✅ Complete    |
-| Real-song proposals with genre continuity     | MU3        | 🔵 Not Started |
+| Real-song proposals with genre continuity     | MU3        | 🟡 In Progress |
 | Spotify resolution and Web Playback journey   | MU4        | 🔵 Not Started |
 | Announcements with voice-off and labelling    | MU5        | 🔵 Not Started |
 | Profile and DJ management UI flow             | MU6        | 🔵 Not Started |
