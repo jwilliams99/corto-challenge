@@ -46,3 +46,41 @@ test('getDb returns a singleton and closeDb destroys connection cleanly', async 
   assert.equal(db1, db2)
   await closeDb()
 })
+
+test('createDbConfig ignores a blank DATABASE_URL and falls back to POSTGRES_* variables', () => {
+  const saved = {
+    DATABASE_URL: process.env.DATABASE_URL,
+    POSTGRES_HOST: process.env.POSTGRES_HOST,
+    POSTGRES_PORT: process.env.POSTGRES_PORT,
+    POSTGRES_USER: process.env.POSTGRES_USER,
+    POSTGRES_PASSWORD: process.env.POSTGRES_PASSWORD,
+    POSTGRES_DB: process.env.POSTGRES_DB,
+  }
+  try {
+    process.env.POSTGRES_HOST = 'postgres'
+    process.env.POSTGRES_PORT = '5432'
+    process.env.POSTGRES_USER = 'encore'
+    process.env.POSTGRES_PASSWORD = 'discrete-password'
+    process.env.POSTGRES_DB = 'encore'
+
+    for (const blank of ['', '   ']) {
+      process.env.DATABASE_URL = blank
+      assert.deepEqual(
+        createDbConfig().connection,
+        {
+          host: 'postgres',
+          port: 5432,
+          user: 'encore',
+          password: 'discrete-password',
+          database: 'encore',
+        },
+        `DATABASE_URL of ${JSON.stringify(blank)} must be treated as unset`,
+      )
+    }
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+})

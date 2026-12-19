@@ -12,10 +12,17 @@ export type DbOptions = {
 
 let instance: Knex | null = null
 
+// A .env file may declare DATABASE_URL with no value. Treat blank as unset so
+// the discrete POSTGRES_* variables still apply.
+const nonBlank = (value: string | undefined) => {
+  const trimmed = value?.trim()
+  return trimmed ? trimmed : undefined
+}
+
 export function createDbConfig(options: DbOptions = {}): Knex.Config {
   const connection =
-    options.connectionString ??
-    process.env.DATABASE_URL ??
+    nonBlank(options.connectionString) ??
+    nonBlank(process.env.DATABASE_URL) ??
     (options.host || options.port || options.user || options.password || options.database
       ? {
           host: options.host ?? process.env.POSTGRES_HOST ?? '127.0.0.1',
