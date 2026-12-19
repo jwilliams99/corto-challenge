@@ -14,6 +14,7 @@ import {
 } from '@encore/contracts'
 import { playLoop } from './player'
 import { initiateTrackPlayback } from './spotify-player'
+import { formatAnnouncement, playAnnouncement, cancelAnnouncement } from './announcements'
 import {
   authMessage,
   connectedMessage,
@@ -127,6 +128,9 @@ export default function Home() {
   const [shareForAi, setShareForAi] = useState(false)
   const [listenMessage, setListenMessage] = useState('')
   const [playbackStatus, setPlaybackStatus] = useState('')
+  const [voiceEnabled, setVoiceEnabled] = useState(true)
+  const [announcement, setAnnouncement] = useState<string | null>(null)
+  const [isAnnouncing, setIsAnnouncing] = useState(false)
   const guest = !!keys && !keys.host
   const show = shows[index]
   const current = show?.tracks.find((t) => t.id === trackId) ?? show?.tracks[0]
@@ -228,6 +232,8 @@ export default function Home() {
   }, [session, tab])
 
   function play(track?: Track) {
+    cancelAnnouncement()
+    setIsAnnouncing(false)
     stop.current?.()
     stop.current = null
     setPlaying(false)
@@ -369,6 +375,9 @@ export default function Home() {
       const response = await fetch('/api/auth/logout', { method: 'POST' })
       if (!response.ok) throw new Error('Sign-out failed')
       play()
+      cancelAnnouncement()
+      setAnnouncement(null)
+      setIsAnnouncing(false)
       setSession('signed-out')
       setUser(null)
       setKeys(undefined)
@@ -628,6 +637,21 @@ export default function Home() {
                     <button className="next" onClick={() => next && change(next)}>
                       Next ↠
                     </button>
+                    <button
+                      type="button"
+                      className="pill voice-toggle"
+                      aria-pressed={voiceEnabled}
+                      onClick={() => {
+                        const nextVoice = !voiceEnabled
+                        setVoiceEnabled(nextVoice)
+                        if (!nextVoice) {
+                          cancelAnnouncement()
+                          setIsAnnouncing(false)
+                        }
+                      }}
+                    >
+                      DJ voice: {voiceEnabled ? 'On' : 'Off'}
+                    </button>
                     <small>{current.bpm} BPM</small>
                     {playbackStatus && (
                       <span className="playback-status" role="status">
@@ -637,6 +661,14 @@ export default function Home() {
                   </>
                 )}
               </div>
+              {announcement && (
+                <div className="announcement-banner" role="status" aria-live="polite">
+                  <span className="eyebrow">
+                    {isAnnouncing ? 'DJ Announcing…' : 'DJ Announcement'}
+                  </span>
+                  <p className="announcement-text">{announcement}</p>
+                </div>
+              )}
             </div>
           </section>
           <div className="columns">
@@ -691,7 +723,25 @@ export default function Home() {
                       {recommendedTrack && (
                         <button
                           className="play"
+                          disabled={isAnnouncing}
                           onClick={async () => {
+                            const formatted = formatAnnouncement({
+                              dj: recommendation.dj,
+                              title: recommendedTrack.title,
+                              reason: recommendation.reason,
+                            })
+                            setAnnouncement(formatted)
+                            setIsAnnouncing(true)
+                            setPlaybackStatus(`Announcing next track with ${recommendation.dj}…`)
+
+                            // 1. Await announcement speech; speech completes before audio playback starts without overlapping
+                            await playAnnouncement({
+                              text: formatted,
+                              voiceEnabled,
+                            })
+                            setIsAnnouncing(false)
+
+                            // 2. Initiate audio playback only after announcement finishes
                             if (recommendation.previewUrl || recommendation.spotifyUri) {
                               const res = await initiateTrackPlayback({
                                 uri: recommendation.spotifyUri,
@@ -702,7 +752,7 @@ export default function Home() {
                             await change(recommendedTrack)
                           }}
                         >
-                          Queue {recommendedTrack.title}
+                          {isAnnouncing ? 'Announcing…' : `Queue ${recommendedTrack.title}`}
                         </button>
                       )}
                     </div>

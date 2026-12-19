@@ -225,10 +225,10 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 ### Implementation steps
 
 - Step: P4.5
-  Status: ⏳ In Progress
+  Status: 🧪 Testing
   Implementation action: Implement pre-song DJ announcements: displayed announcement text plus optional browser speech synthesis with a voice-off toggle.
   Verification action: Component tests and browser journey check with mocked model output.
-  Evidence: pending
+  Evidence: ui/app/announcements.ts and ui/app/announcements.test.ts implementing formatAnnouncement, playAnnouncement, and cancelAnnouncement with Web Speech API integration; pre-song announcement sequencing ensures speech finishes before track audio begins; voice-off toggle silences speech immediately; party UI in ui/app/page.tsx displays announcement banner and voice toggle; 127 tests passing cleanly across 15 suites, Playwright e2e green exercising announcement presentation and voice toggle.
 
 ### Validation boundary
 
@@ -263,15 +263,15 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 ## 📊 Verification matrix
 
-| Evidence required                             | Merge unit | Current state   |
-| --------------------------------------------- | ---------- | --------------- |
-| Max 3 DJs database constraint enforcement     | MU1        | ✅ Complete     |
-| DJ CRUD and rename endpoints with validation  | MU2        | ✅ Complete     |
-| Liked songs sync, DJ telemetry & track muting | MU2b       | ✅ Complete     |
-| Real-song proposals with genre continuity     | MU3        | ✅ Complete     |
-| Spotify resolution and Web Playback journey   | MU4        | ✅ Complete     |
-| Announcements with voice-off and labelling    | MU5        | 🟡 In Progress  |
-| Profile and DJ management UI flow             | MU6        | 🔵 Not Started  |
+| Evidence required                             | Merge unit | Current state  |
+| --------------------------------------------- | ---------- | -------------- |
+| Max 3 DJs database constraint enforcement     | MU1        | ✅ Complete    |
+| DJ CRUD and rename endpoints with validation  | MU2        | ✅ Complete    |
+| Liked songs sync, DJ telemetry & track muting | MU2b       | ✅ Complete    |
+| Real-song proposals with genre continuity     | MU3        | ✅ Complete    |
+| Spotify resolution and Web Playback journey   | MU4        | ✅ Complete    |
+| Announcements with voice-off and labelling    | MU5        | 🟡 In Progress |
+| Profile and DJ management UI flow             | MU6        | 🔵 Not Started |
 
 ## ⚠️ Risks and unresolved decisions
 
