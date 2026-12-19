@@ -289,6 +289,58 @@ test('accessToken refreshes expiring tokens and fails closed when refresh fails'
   assert.equal(await auth.accessToken(new Request(base + '/api/data')), null)
 })
 
+test('accessToken coalesces concurrent refresh calls into a single provider exchange', async () => {
+  let now = 0
+  let refreshCalls = 0
+  let resolveToken: ((value: Response) => void) | undefined
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === 'https://accounts.spotify.com/api/token') {
+      const body = new URLSearchParams(String(init?.body))
+      if (body.get('grant_type') === 'authorization_code') {
+        return json({ access_token: 'init-access', refresh_token: 'init-refresh', expires_in: 30 })
+      }
+      refreshCalls++
+      return new Promise<Response>((resolve) => {
+        resolveToken = resolve
+      })
+    }
+    return json({ id: 'sp-conc-1', display_name: 'Concurrent User' })
+  }) as typeof fetch
+
+  const auth = createAuth({
+    clientId: 'client-1',
+    redirectUri: base + '/api/auth/spotify/callback',
+    fetcher,
+    clock: () => now,
+  })
+
+  const { state, stateCookie } = await start(auth)
+  const callback = await handle(auth, callbackRequest(state, stateCookie))
+  const sessionCookie = cookies(callback, 'encore_session')!
+  const req1 = new Request(base + '/api/test1', { headers: { cookie: sessionCookie } })
+  const req2 = new Request(base + '/api/test2', { headers: { cookie: sessionCookie } })
+  const req3 = new Request(base + '/api/test3', { headers: { cookie: sessionCookie } })
+
+  // Trigger 3 simultaneous token requests on the expired token
+  const p1 = auth.accessToken(req1)
+  const p2 = auth.accessToken(req2)
+  const p3 = auth.accessToken(req3)
+
+  // Give microtasks time to execute; only 1 fetcher call should have been initiated
+  await new Promise((r) => setImmediate(r))
+  assert.equal(refreshCalls, 1, 'Only one refresh network request should be dispatched')
+  assert.ok(resolveToken, 'resolveToken callback must be captured')
+
+  // Resolve the single in-flight refresh
+  resolveToken!(json({ access_token: 'coalesced-access', expires_in: 3600 }))
+
+  const [t1, t2, t3] = await Promise.all([p1, p2, p3])
+  assert.equal(t1, 'coalesced-access')
+  assert.equal(t2, 'coalesced-access')
+  assert.equal(t3, 'coalesced-access')
+  assert.equal(refreshCalls, 1, 'Total refresh network requests must remain 1')
+})
+
 test('start and callback sweep expired sessions from memory', async () => {
   let now = 1000
   const fetcher = (async (input: RequestInfo | URL) => {
