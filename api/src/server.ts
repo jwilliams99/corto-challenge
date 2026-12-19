@@ -105,7 +105,12 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
 
   const shutdown = async (signal: string) => {
     console.log(`Encore: received ${signal}, closing server gracefully...`)
-    await server.stop()
+    try {
+      await server.stop()
+    } catch (err) {
+      console.error(`Encore: error during ${signal} graceful shutdown:`, err)
+      process.exitCode = 1
+    }
   }
 
   const sigtermHandler = () => void shutdown('SIGTERM')
