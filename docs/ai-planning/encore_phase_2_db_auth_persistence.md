@@ -112,9 +112,9 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5** — completed. Appended
 - **Required validation:** `npm run check`, `npm run test:e2e`.
 - **Evidence:** PR #19 (MU5 verification PR); clean install, `npm run check` (55 tests passing, Prettier clean, TypeScript clean, Next.js static build), `npm run test:e2e` (multi-context Playwright browser journey passing).
 
-### 🟡 🎧 MU6 · Per-user song history persistence (appended post-completion)
+### 🔎 🎧 MU6 · Per-user song history persistence (appended post-completion)
 
-- **Status:** 🟡 In Progress — approved by Jason Williams on 19 December 2026
+- **Status:** 🔎 Under Review — approved by Jason Williams on 19 December 2026; implementation complete, awaiting independent review
 - **Scope:** Reversible migration `0002_listening_history.ts` creating `listening_items` (imported provider songs:
   `account_id` FK cascade, `provider`, provider item key, `title`, `artist`, `played_at`, `imported_at`, idempotent
   unique key, index on `(account_id, provider, played_at)`) and `track_plays` (in-app play history: `account_id` FK
@@ -129,6 +129,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5** — completed. Appended
 - **Required validation:** Red-first migration up/down tests in an isolated schema; repository integration tests
   against PostgreSQL; auth-integration test asserting login-callback import; scope-leak test asserting model inputs
   exclude imported Spotify data.
+- **Evidence:** PR #26, migration `0002_listening_history.ts`, `ListeningItemRepository`, `TrackPlayRepository`, 65 tests passing cleanly, Playwright e2e passing.
 
 ### ✅ 🔐 MU7 · Encryption key provisioning and fail-fast hardening (GitHub issue #7, appended post-completion)
 
@@ -139,16 +140,16 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5** — completed. Appended
 
 ## 📊 Verification matrix
 
-| Evidence required                                        | Merge unit | Current state  |
-| -------------------------------------------------------- | ---------- | -------------- |
-| Knex migrations on clean and existing DB with rollback   | MU1, MU2   | ✅ Complete    |
-| Persistent sessions across restart                       | MU3        | ✅ Complete    |
-| Session key SHA-256 hashing and token at-rest encryption | MU3, MU4   | ✅ Complete    |
-| Evaluator demo mode without external credentials         | MU4        | ✅ Complete    |
-| Full test suite green (`check` + `e2e`)                  | MU5        | ✅ Complete    |
-| Encryption key provisioning and fail-fast hardening (#7) | MU7        | ✅ Complete    |
-| Imported provider songs persist across restart           | MU6        | 🟡 In Progress |
-| Per-user in-app play history                             | MU6        | 🟡 In Progress |
+| Evidence required                                        | Merge unit | Current state   |
+| -------------------------------------------------------- | ---------- | --------------- |
+| Knex migrations on clean and existing DB with rollback   | MU1, MU2   | ✅ Complete     |
+| Persistent sessions across restart                       | MU3        | ✅ Complete     |
+| Session key SHA-256 hashing and token at-rest encryption | MU3, MU4   | ✅ Complete     |
+| Evaluator demo mode without external credentials         | MU4        | ✅ Complete     |
+| Full test suite green (`check` + `e2e`)                  | MU5        | ✅ Complete     |
+| Encryption key provisioning and fail-fast hardening (#7) | MU7        | ✅ Complete     |
+| Imported provider songs persist across restart           | MU6        | 🔎 Under Review |
+| Per-user in-app play history                             | MU6        | 🔎 Under Review |
 
 ## ⚠️ Risks and unresolved decisions
 

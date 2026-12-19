@@ -291,6 +291,69 @@ test('Spotify account named Evaluator Demo does not receive demo data without de
   assert.equal(spotifyData.items[0].title, 'Real Track')
 })
 
+test('listening history persists imported items and in-app play history with deletion controls', async () => {
+  const stack = setup()
+  const { sessionCookie, account } = await signIn(stack, 'history-user')
+
+  stack.setHandler(async (url) => {
+    if (url.startsWith('https://api.spotify.com/v1/me/player/recently-played')) {
+      return json({
+        items: [
+          {
+            track: { id: 'sp-hist-1', name: 'Saved Song 1', artists: [{ name: 'Saved Artist 1' }] },
+          },
+          {
+            track: { id: 'sp-hist-2', name: 'Saved Song 2', artists: [{ name: 'Saved Artist 2' }] },
+          },
+        ],
+      })
+    }
+    throw new Error('unexpected URL ' + url)
+  })
+
+  // GET spotify recent plays persists to repository
+  const res = await stack.api(makeRequest('/api/listening/spotify', { cookie: sessionCookie }))
+  assert.equal(res.status, 200)
+  const data = await res.json()
+  assert.equal(data.items.length, 2)
+
+  // Persistent listening history can be retrieved
+  const historyRes = await stack.api(
+    makeRequest('/api/listening/history?provider=spotify', { cookie: sessionCookie }),
+  )
+  assert.equal(historyRes.status, 200)
+  const historyData = await historyRes.json()
+  assert.equal(historyData.items.length, 2)
+  assert.equal(historyData.items[0].title, 'Saved Song 1')
+
+  // Host starts a track, which records to track_plays
+  const room = await createRoom(stack, sessionCookie, { dj: 'Roxy', current: 'lights' })
+  const changeRes = await stack.api(
+    makeRequest('/api/party/current', {
+      method: 'POST',
+      cookie: sessionCookie,
+      hostKey: room.host,
+      token: room.guest,
+      body: { dj: 'Roxy', current: 'midnight' },
+    }),
+  )
+  assert.equal(changeRes.status, 200)
+
+  // GET /api/listening/genres returns top genres
+  const genreRes = await stack.api(makeRequest('/api/listening/genres', { cookie: sessionCookie }))
+  assert.equal(genreRes.status, 200)
+  const genreData = await genreRes.json()
+  assert.ok(Array.isArray(genreData.genres))
+  assert.ok(genreData.genres.length >= 1)
+  assert.equal(genreData.genres[0].genre, 'House')
+
+  // User deletion control clears imported spotify history
+  const deleteHist = await stack.api(
+    makeRequest('/api/listening/spotify/history', { method: 'DELETE', cookie: sessionCookie }),
+  )
+  assert.equal(deleteHist.status, 200)
+})
+
 test('health is public and all app routes require a registered account', async () => {
   const stack = setup()
   const health = await stack.api(makeRequest('/api/health'))

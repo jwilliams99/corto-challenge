@@ -22,6 +22,14 @@ import {
   providerPolicy,
   spotifyRecent,
 } from './providers/index.ts'
+import {
+  type ListeningItemRepository,
+  InMemoryListeningItemRepository,
+} from './repositories/listening-item-repository.ts'
+import {
+  type TrackPlayRepository,
+  InMemoryTrackPlayRepository,
+} from './repositories/track-play-repository.ts'
 import type { Auth } from './auth.ts'
 
 type Room = { host: string; ownerId: string; state: Party; expires: number }
@@ -31,6 +39,8 @@ export type ApiOptions = {
   fetcher?: typeof fetch
   openRouter?: OpenRouterConfig
   metaBrainz?: MetaBrainzOptions
+  listeningItemRepo?: ListeningItemRepository
+  trackPlayRepo?: TrackPlayRepository
 }
 
 const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
@@ -65,6 +75,8 @@ const readJson = (request: Request) => request.json().catch(() => null)
 // Hosts receive a second secret. Neither token belongs in a URL sent to the server.
 export function createApi(auth: Auth, options: ApiOptions = {}) {
   const { clock = Date.now, fetcher = fetch, openRouter = { apiKey: '', model: '' } } = options
+  const listeningItemRepo = options.listeningItemRepo ?? new InMemoryListeningItemRepository()
+  const trackPlayRepo = options.trackPlayRepo ?? new InMemoryTrackPlayRepository()
   const rooms = new Map<string, Room>()
   const listening = new Map<string, ListeningConnection>()
   const initializedDemoAccounts = new Set<string>()
@@ -143,6 +155,32 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         listening.delete(account.id)
         return Response.json(connectionStatus(account.id))
       }
+      if (path === '/api/listening/genres' && req.method === 'GET') {
+        const genres = await trackPlayRepo.getTopGenresByAccount(account.id)
+        return Response.json({ genres })
+      }
+      if (path === '/api/listening/history' && req.method === 'GET') {
+        const provider = url.searchParams.get('provider')
+        if (provider !== 'spotify' && provider !== 'listenbrainz') {
+          return error(400, 'Invalid provider')
+        }
+        const items = await listeningItemRepo.findByAccountAndProvider(account.id, provider)
+        return Response.json({
+          provider,
+          items: items.map((c) => ({ id: c.itemKey, title: c.title, artist: c.artist })),
+        })
+      }
+      if (path === '/api/listening/spotify/history' && req.method === 'DELETE') {
+        const deleted = await listeningItemRepo.deleteByAccountAndProvider(account.id, 'spotify')
+        return Response.json({ deleted })
+      }
+      if (path === '/api/listening/listenbrainz/history' && req.method === 'DELETE') {
+        const deleted = await listeningItemRepo.deleteByAccountAndProvider(
+          account.id,
+          'listenbrainz',
+        )
+        return Response.json({ deleted })
+      }
       if (path === '/api/listening/spotify' && req.method === 'GET') {
         if (isDemoAccount(account)) {
           return Response.json(
@@ -157,6 +195,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         if (!accessToken) return error(502, 'Spotify listening data unavailable')
         try {
           const items = await spotifyRecent(accessToken, fetcher)
+          await listeningItemRepo.upsertMany(account.id, 'spotify', items)
           return Response.json(
             listeningResponseSchema.parse({
               provider: 'spotify',
@@ -182,6 +221,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         }
         try {
           const items = await listenbrainzRecent(connection.username, fetcher)
+          await listeningItemRepo.upsertMany(account.id, 'listenbrainz', items)
           return Response.json(
             listeningResponseSchema.parse({
               provider: 'listenbrainz',
@@ -233,6 +273,10 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         ...parsed.data,
         requests: room.state.requests.filter((id) => id !== parsed.data.current),
         revision: room.state.revision + 1,
+      }
+      const playedTrack = catalogue.find((t) => t.id === parsed.data.current)
+      if (playedTrack) {
+        await trackPlayRepo.recordPlay(account.id, playedTrack.id, 'catalogue', playedTrack.style)
       }
       return Response.json(room.state)
     }
