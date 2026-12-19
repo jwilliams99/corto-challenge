@@ -3,6 +3,7 @@ import { useEffect, useState, useRef } from 'react'
 import {
   features,
   previewSchema,
+  MAX_CUSTOM_DJS_PER_ACCOUNT,
   type Feature,
   type Preview,
   type Programme,
@@ -31,6 +32,9 @@ import {
   canCreateDj,
   djSlotLabel,
   formatDiscoveryPosture,
+  resolveRoomDjIndex,
+  resolveActiveDjReason,
+  resolveNextRoomDj,
   listenbrainzMessage,
   nextTrack,
   recommendationEvidenceLabel,
@@ -125,6 +129,10 @@ export default function Home() {
   const [trackId, setTrack] = useState('')
   const [keys, setKeys] = useState<Keys>()
   const [party, update] = useState<Party>()
+  const keysRef = useRef<Keys | undefined>(undefined)
+  keysRef.current = keys
+  const partyRef = useRef<Party | undefined>(undefined)
+  partyRef.current = party
   const [playing, setPlaying] = useState(false)
   const stop = useRef<(() => void) | null>(null)
   const [message, tell] = useState('')
@@ -216,7 +224,7 @@ export default function Home() {
         update(room)
         if (!keys!.host) {
           setTrack(room.current)
-          select(shows.findIndex((s) => s.dj === room.dj))
+          select((prev) => resolveRoomDjIndex(shows, room.dj, prev))
         }
       } catch {
         if (active) tell('Party unavailable. The invitation may have expired.')
@@ -322,20 +330,28 @@ export default function Home() {
     }
   }
 
-  async function change(track: Track, n = index) {
+  async function change(track: Track, n = index, options?: { newDj?: string }) {
     queueGeneration.current += 1
     cancelAnnouncement()
     setIsAnnouncing(false)
     setIsQueuing(false)
     trackPlaybackStop.current?.()
     trackPlaybackStop.current = null
+    setPlaybackStatus('')
     setRecommendation(undefined)
     setTrack(track.id)
     select(n)
     if (playing) play(track)
-    if (keys?.host) {
+    const activeKeys = keysRef.current
+    if (activeKeys?.host) {
       try {
-        update(await call<Party>('party/current', keys, { current: track.id, dj: shows[n].dj }))
+        const targetDj = resolveNextRoomDj(partyRef.current?.dj, options?.newDj)
+        const updated = await call<Party>('party/current', activeKeys, {
+          current: track.id,
+          dj: targetDj,
+        })
+        update(updated)
+        partyRef.current = updated
       } catch {
         tell('Could not update this party.')
       }
@@ -526,23 +542,32 @@ export default function Home() {
   }
 
   async function selectRoomDj(name: string) {
-    if (keys?.host && current) {
+    let activeKeys = keysRef.current
+    if (!activeKeys && current && show) {
       try {
-        update(await call<Party>('party/current', keys, { current: current.id, dj: name }))
+        activeKeys = await call<Keys>('party', undefined, { dj: show.dj, current: current.id })
+        setKeys(activeKeys)
+        keysRef.current = activeKeys
+      } catch {
+        tell(`Could not create party with ${name}.`)
+        setTab('room')
+        return
+      }
+    }
+    if (activeKeys?.host && current) {
+      try {
+        const updated = await call<Party>('party/current', activeKeys, {
+          current: current.id,
+          dj: name,
+        })
+        update(updated)
+        partyRef.current = updated
         tell(`Room DJ set to ${name}.`)
       } catch {
         tell('Could not update room DJ.')
       }
-    } else if (current) {
-      try {
-        const room = await call<Keys>('party', undefined, { dj: name, current: current.id })
-        setKeys(room)
-        tell(`Room DJ set to ${name}.`)
-      } catch {
-        tell(`Room DJ set to ${name}.`)
-      }
     } else {
-      tell(`Room DJ set to ${name}.`)
+      tell('No track available to set room DJ.')
     }
     setTab('room')
   }
@@ -753,11 +778,11 @@ export default function Home() {
             <article className="listen-card djs-card">
               <div className="djs-header">
                 <h3>Custom DJs</h3>
-                <span className="slot-indicator">{djSlotLabel(customDjs.length, 3)}</span>
+                <span className="slot-indicator">{djSlotLabel(customDjs.length)}</span>
               </div>
               <small>
-                Maximum 3 active DJs per account. Personality prompts influence curation and
-                commentary while adhering to genre continuity.
+                Maximum {MAX_CUSTOM_DJS_PER_ACCOUNT} active DJs per account. Personality prompts
+                influence curation and commentary while adhering to genre continuity.
               </small>
 
               {djsLoading ? (
@@ -848,7 +873,7 @@ export default function Home() {
                 </div>
               )}
 
-              {canCreateDj(customDjs.length, 3) ? (
+              {canCreateDj(customDjs.length) ? (
                 <div className="dj-create-box">
                   <h4>Create custom DJ</h4>
                   <div className="dj-create-form">
@@ -1070,14 +1095,14 @@ export default function Home() {
             <section className="dj">
               <span className="eyebrow">DJ presets</span>
               <h3>{party?.dj ?? show.dj}’s mix</h3>
-              <p>{show.reason}</p>
+              <p>{resolveActiveDjReason(customDjs, shows, party?.dj ?? show.dj, index)}</p>
               {!guest && (
                 <div className="presets">
                   {shows.map((s, i) => (
                     <button
                       key={s.dj}
                       aria-pressed={(party?.dj ?? show.dj) === s.dj}
-                      onClick={() => change(s.tracks[0], i)}
+                      onClick={() => change(s.tracks[0], i, { newDj: s.dj })}
                     >
                       {s.dj}
                     </button>
@@ -1116,7 +1141,16 @@ export default function Home() {
                       </small>
                       {recommendation.spotifyUri && (
                         <p className="spotify-resolved-badge">
-                          <small>Resolved on Spotify</small>
+                          <a
+                            href={
+                              'https://open.spotify.com/track/' +
+                              recommendation.spotifyUri.replace(/^spotify:track:/, '')
+                            }
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            Resolved on Spotify ↗
+                          </a>
                         </p>
                       )}
                       {playbackStatus && (
@@ -1156,14 +1190,23 @@ export default function Home() {
                                 changeTrack: async () => {
                                   setRecommendation(undefined)
                                   setTrack(recommendedTrack.id)
-                                  if (keys?.host) {
+                                  const activeKeys = keysRef.current
+                                  if (activeKeys?.host) {
                                     try {
-                                      update(
-                                        await call<Party>('party/current', keys, {
-                                          current: recommendedTrack.id,
-                                          dj: shows[index].dj,
-                                        }),
+                                      const targetDj = resolveNextRoomDj(
+                                        partyRef.current?.dj,
+                                        undefined,
                                       )
+                                      const updated = await call<Party>(
+                                        'party/current',
+                                        activeKeys,
+                                        {
+                                          current: recommendedTrack.id,
+                                          dj: targetDj,
+                                        },
+                                      )
+                                      update(updated)
+                                      partyRef.current = updated
                                     } catch {
                                       tell('Could not update this party.')
                                     }

@@ -256,6 +256,10 @@ try {
   await hostPage.getByRole('button', { name: 'Host room' }).click()
   await hostPage.getByText('Room DJ set to Steel DJ.').waitFor()
   await hostPage.getByRole('button', { name: 'Steel DJ', exact: true }).waitFor()
+  await hostPage.getByText('Steel DJ’s mix').waitFor()
+
+  await hostPage.getByRole('button', { name: 'Next ↠' }).click()
+  await hostPage.getByText('Steel DJ’s mix').waitFor()
 
   await hostPage.locator('nav').getByRole('button', { name: 'Profile & DJs', exact: true }).click()
   await hostPage.getByRole('button', { name: 'Delete' }).click()
@@ -263,6 +267,7 @@ try {
   await hostPage.getByText(/0 \/ 3 DJ slots used/).waitFor()
 
   await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
+  await hostPage.getByRole('button', { name: 'Roxy', exact: true }).click()
   await hostPage.getByRole('button', { name: 'Ask DJ for next' }).click()
   await hostPage.getByText('Model insight · grounded evidence').waitFor()
   await hostPage.getByText('Builds from your shared ListenBrainz evidence.').waitFor()
@@ -339,7 +344,7 @@ try {
   await demoPage.getByRole('button', { name: 'Disable AI sharing' }).waitFor()
 
   console.log(
-    'Browser checks passed: host/guest flow, listening consent, model recommendation, denied sign-in, evaluator demo mode',
+    'Browser checks passed: host/guest flow, listening consent, model recommendation, announcements, profile & custom DJs, denied sign-in, evaluator demo mode',
   )
   await Promise.all([
     hostContext.close(),
