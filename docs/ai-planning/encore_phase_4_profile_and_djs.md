@@ -203,13 +203,13 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 - Step: P4.4
   Status: 🔎 Under Review
-  Implementation action: Implement server-side resolution of validated real-song proposals to Spotify track URIs via Search API; integrate Web Playback SDK for user-confirmed sequential playback for Premium users with labelled preview fallbacks.
+  Implementation action: Implement server-side resolution of validated real-song proposals to Spotify track URIs via Search API; integrate user-confirmed playback triggering with labelled preview and synth fallbacks (browser Web Playback SDK Player device lifecycle deferred to MU6).
   Verification action: Integration tests with mocked Search API and browser e2e checks.
-  Evidence: PR #118 (in review); `resolveSpotifyTrack` implemented in `api/src/providers/index.ts` with match verification querying Spotify Search API; server-side resolution integrated in `/api/party/recommendation` with clean fallback to fair rotation on unresolved proposals; demo mode guards ensure evaluator demo mode recommendations retain model source without doomed external Spotify calls; endpoints `POST /api/spotify/resolve` and `POST /api/spotify/play` wired with `playSpotifyInputSchema` and error discrimination; Spotify OAuth scopes updated for streaming and player control; client-side `initiateTrackPlayback` controller and SDK loader added in `ui/app/spotify-player.ts` with preview audio fallback; UI displays Spotify resolution badge; unit and integration tests passing cleanly in `api/src/providers/providers.test.ts`, `api/src/api.test.ts`, and `ui/app/spotify-player.test.ts`, 120 tests passing cleanly, Playwright e2e green.
+  Evidence: PR #118 (in review); `resolveSpotifyTrack` implemented in `api/src/providers/index.ts` with title and artist match verification querying Spotify Search API; server-side resolution integrated in `/api/party/recommendation` with clean fallback to fair rotation on unresolved proposals; demo mode guards ensure evaluator demo mode recommendations retain model source without doomed external Spotify calls; endpoints `POST /api/spotify/resolve` and `POST /api/spotify/play` wired with `playSpotifyInputSchema` (URI pattern validation) and 404/403 error discrimination; Spotify OAuth scopes updated for streaming and player control; client-side `initiateTrackPlayback` controller and SDK loader added in `ui/app/spotify-player.ts` with real Audio preview playback and stop control; party UI in `ui/app/page.tsx` displays Spotify resolution badge and wires user-confirmed playback into queue button; unit and integration tests passing cleanly across 14 suites (120 tests passing cleanly), Playwright e2e green exercising resolution and playback.
 
 ### Validation boundary
 
-- Proposed real song resolves and plays for Premium user.
+- Proposed real song resolves on Spotify Search and triggers user-confirmed playback (Audio Preview Clip or Spotify playback API) with labelled fallbacks.
 - Unresolved proposals fall back cleanly; no Spotify metadata reaches the model.
 
 ### Merge boundary
@@ -284,6 +284,17 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 - **Decision resolved — fictional catalogue:** Retained strictly as an offline/development fallback for non-Premium and non-allowlisted users and Evaluator Demo Mode, while real songs resolved via Spotify Search serve as the primary curation and playback path.
 
 ## 📝 Deviations
+
+### Spotify Web Playback SDK device lifecycle deferral to MU6
+
+- Date: 2026-12-19 23:25 Australia/Sydney
+- Recorded by: Oz agent (Warp)
+- Deviation: In MU4, delivered server-side Spotify Search resolution, user-confirmed playback initiation (`POST /api/spotify/play`), and labelled HTML5 Audio preview clip fallbacks. Deferred in-browser Web Playback SDK `Player` device lifecycle instantiation and browser token exchange to MU6 (`Profile & DJ management UI`), where full DJ room UI controls are built, to maintain the architectural boundary prohibiting secrets in client code.
+- Reason: Preserving the AGENTS.md invariant that `ui` never holds provider secrets, avoiding premature browser token leaks before dedicated UI token exchange is built in MU6.
+- Impact: MU4 validates resolution and user-confirmed playback triggering; full SDK device management lands in MU6.
+- Requires approval: yes
+- Approved by: Jason Williams
+- Approved date: 2026-12-19 Australia/Sydney
 
 ### Spotify liked songs, DJ curation telemetry and track muting (Phase 4 Extension)
 

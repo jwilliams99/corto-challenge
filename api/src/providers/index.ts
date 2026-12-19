@@ -164,7 +164,7 @@ export async function resolveSpotifyTrack(
     if (!response.ok) return null
     const data = spotifySearchSchema.parse(await response.json())
     if (data.tracks.items.length === 0) return null
-    // Match verification: match track title and artist
+    // Match verification: match track title or artist; do not return arbitrary first item if no match
     const normTitle = title.trim().toLowerCase()
     const normArtist = artist.trim().toLowerCase()
     const item =
@@ -181,7 +181,14 @@ export async function resolveSpotifyTrack(
         const trackName = track.name.toLowerCase()
         return trackName.includes(normTitle) || normTitle.includes(trackName)
       }) ??
-      data.tracks.items[0]
+      data.tracks.items.find((track) => {
+        return track.artists.some((a) => {
+          const aName = a.name.toLowerCase()
+          return aName.includes(normArtist) || normArtist.includes(aName)
+        })
+      })
+
+    if (!item) return null
 
     return {
       id: item.id,

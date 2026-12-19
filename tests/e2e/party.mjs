@@ -81,6 +81,9 @@ const apiFetcher = async (input, init) => {
       },
     })
   }
+  if (url.includes('/api.spotify.com/v1/me/player/play')) {
+    return json({ status: 'ok' })
+  }
   if (url === 'https://openrouter.ai/api/v1/chat/completions') {
     modelBody = String(init?.body)
     return json({
@@ -245,6 +248,7 @@ try {
     'ListenBrainz evidence should be sent to the model',
   )
   await hostPage.getByRole('button', { name: 'Queue Sun Room' }).click()
+  await hostPage.getByText('Playing via Spotify Web Playback (Premium)').waitFor()
   await hostPage.locator('.hero h1').getByText('Sun Room').waitFor()
 
   await hostPage.getByRole('button', { name: 'Play loop' }).click()

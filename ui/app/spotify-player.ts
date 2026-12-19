@@ -44,10 +44,13 @@ export async function initiateTrackPlayback(options: PlaybackOptions): Promise<P
         body: JSON.stringify({ uri: options.uri }),
       })
       if (response.ok) {
+        const data = (await response.json().catch(() => ({}))) as { demo?: boolean }
         return {
           mode: 'spotify-sdk',
           playing: true,
-          label: 'Playing via Spotify Web Playback (Premium)',
+          label: data.demo
+            ? 'Playing in Evaluator Demo Mode (Simulated Spotify Playback)'
+            : 'Playing via Spotify Web Playback (Premium)',
         }
       }
     } catch {

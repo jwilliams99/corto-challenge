@@ -124,7 +124,10 @@ export type ResolveTrackInput = z.infer<typeof resolveTrackInputSchema>
 
 export const playSpotifyInputSchema = z
   .object({
-    uri: z.string().trim().min(1).max(128),
+    uri: z
+      .string()
+      .trim()
+      .regex(/^spotify:track:[A-Za-z0-9_-]+$/, 'Must be a valid Spotify track URI'),
     deviceId: z.string().trim().min(1).max(128).optional(),
   })
   .strict()
