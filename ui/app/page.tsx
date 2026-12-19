@@ -15,6 +15,12 @@ import {
 import { playLoop } from './player'
 import { initiateTrackPlayback } from './spotify-player'
 import {
+  formatAnnouncement,
+  playAnnouncement,
+  cancelAnnouncement,
+  executeQueueTransition,
+} from './announcements'
+import {
   authMessage,
   connectedMessage,
   inviteToken,
@@ -127,6 +133,12 @@ export default function Home() {
   const [shareForAi, setShareForAi] = useState(false)
   const [listenMessage, setListenMessage] = useState('')
   const [playbackStatus, setPlaybackStatus] = useState('')
+  const [voiceEnabled, setVoiceEnabled] = useState(true)
+  const [announcement, setAnnouncement] = useState<string | null>(null)
+  const [isAnnouncing, setIsAnnouncing] = useState(false)
+  const [isQueuing, setIsQueuing] = useState(false)
+  const trackPlaybackStop = useRef<(() => void) | null>(null)
+  const queueGeneration = useRef(0)
   const guest = !!keys && !keys.host
   const show = shows[index]
   const current = show?.tracks.find((t) => t.id === trackId) ?? show?.tracks[0]
@@ -160,7 +172,11 @@ export default function Home() {
         setSession('signed-out')
         tell('Could not check your sign-in. Reload to retry.')
       })
-    return () => stop.current?.()
+    return () => {
+      stop.current?.()
+      trackPlaybackStop.current?.()
+      cancelAnnouncement()
+    }
   }, [])
 
   useEffect(() => {
@@ -228,8 +244,12 @@ export default function Home() {
   }, [session, tab])
 
   function play(track?: Track) {
+    cancelAnnouncement()
+    setIsAnnouncing(false)
     stop.current?.()
     stop.current = null
+    trackPlaybackStop.current?.()
+    trackPlaybackStop.current = null
     setPlaying(false)
     if (track) {
       try {
@@ -242,6 +262,12 @@ export default function Home() {
   }
 
   async function change(track: Track, n = index) {
+    queueGeneration.current += 1
+    cancelAnnouncement()
+    setIsAnnouncing(false)
+    setIsQueuing(false)
+    trackPlaybackStop.current?.()
+    trackPlaybackStop.current = null
     setRecommendation(undefined)
     setTrack(track.id)
     select(n)
@@ -278,6 +304,12 @@ export default function Home() {
   }
 
   async function close() {
+    queueGeneration.current += 1
+    cancelAnnouncement()
+    setIsAnnouncing(false)
+    setIsQueuing(false)
+    trackPlaybackStop.current?.()
+    trackPlaybackStop.current = null
     try {
       await call('party', keys, undefined, 'DELETE')
       setKeys(undefined)
@@ -365,10 +397,17 @@ export default function Home() {
   }
 
   async function signOut() {
+    queueGeneration.current += 1
     try {
       const response = await fetch('/api/auth/logout', { method: 'POST' })
       if (!response.ok) throw new Error('Sign-out failed')
       play()
+      cancelAnnouncement()
+      setAnnouncement(null)
+      setIsAnnouncing(false)
+      setIsQueuing(false)
+      trackPlaybackStop.current?.()
+      trackPlaybackStop.current = null
       setSession('signed-out')
       setUser(null)
       setKeys(undefined)
@@ -628,6 +667,21 @@ export default function Home() {
                     <button className="next" onClick={() => next && change(next)}>
                       Next ↠
                     </button>
+                    <button
+                      type="button"
+                      className="pill voice-toggle"
+                      aria-pressed={voiceEnabled}
+                      onClick={() => {
+                        const nextVoice = !voiceEnabled
+                        setVoiceEnabled(nextVoice)
+                        if (!nextVoice) {
+                          cancelAnnouncement()
+                          setIsAnnouncing(false)
+                        }
+                      }}
+                    >
+                      DJ voice: {voiceEnabled ? 'On' : 'Off'}
+                    </button>
                     <small>{current.bpm} BPM</small>
                     {playbackStatus && (
                       <span className="playback-status" role="status">
@@ -637,6 +691,14 @@ export default function Home() {
                   </>
                 )}
               </div>
+              {announcement && (
+                <div className="announcement-banner" role="status" aria-live="polite">
+                  <span className="eyebrow">
+                    {isAnnouncing ? 'DJ Announcing…' : 'DJ Announcement'}
+                  </span>
+                  <p className="announcement-text">{announcement}</p>
+                </div>
+              )}
             </div>
           </section>
           <div className="columns">
@@ -691,18 +753,71 @@ export default function Home() {
                       {recommendedTrack && (
                         <button
                           className="play"
+                          disabled={isQueuing || isAnnouncing}
                           onClick={async () => {
-                            if (recommendation.previewUrl || recommendation.spotifyUri) {
-                              const res = await initiateTrackPlayback({
-                                uri: recommendation.spotifyUri,
-                                previewUrl: recommendation.previewUrl,
+                            const gen = ++queueGeneration.current
+                            setIsQueuing(true)
+                            const formatted = formatAnnouncement({
+                              dj: recommendation.dj,
+                              title: recommendedTrack.title,
+                              reason: recommendation.reason,
+                            })
+                            setAnnouncement(formatted)
+                            setIsAnnouncing(true)
+                            setPlaybackStatus(`Announcing next track with ${recommendation.dj}…`)
+
+                            try {
+                              const result = await executeQueueTransition({
+                                announcementText: formatted,
+                                voiceEnabled,
+                                stopPriorAudio: () => {
+                                  stop.current?.()
+                                  stop.current = null
+                                  trackPlaybackStop.current?.()
+                                  trackPlaybackStop.current = null
+                                  setPlaying(false)
+                                },
+                                playAnnouncement: (opts) => playAnnouncement(opts),
+                                isStale: () => queueGeneration.current !== gen,
+                                changeTrack: async () => {
+                                  setRecommendation(undefined)
+                                  setTrack(recommendedTrack.id)
+                                  if (keys?.host) {
+                                    try {
+                                      update(
+                                        await call<Party>('party/current', keys, {
+                                          current: recommendedTrack.id,
+                                          dj: shows[index].dj,
+                                        }),
+                                      )
+                                    } catch {
+                                      tell('Could not update this party.')
+                                    }
+                                  }
+                                },
+                                initiatePlayback: async () => {
+                                  if (recommendation.previewUrl || recommendation.spotifyUri) {
+                                    return initiateTrackPlayback({
+                                      uri: recommendation.spotifyUri,
+                                      previewUrl: recommendation.previewUrl,
+                                    })
+                                  }
+                                  play(recommendedTrack)
+                                  return { label: 'Playing Encore Synth Loop Fallback' }
+                                },
+                                onStatus: (status) => setPlaybackStatus(status),
                               })
-                              setPlaybackStatus(res.label)
+
+                              if (result.success && result.stopHandle) {
+                                trackPlaybackStop.current = result.stopHandle
+                              }
+                            } finally {
+                              setIsAnnouncing(false)
+                              setIsQueuing(false)
                             }
-                            await change(recommendedTrack)
                           }}
                         >
-                          Queue {recommendedTrack.title}
+                          {isAnnouncing ? 'Announcing…' : `Queue ${recommendedTrack.title}`}
                         </button>
                       )}
                     </div>

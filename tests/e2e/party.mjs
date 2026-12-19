@@ -248,8 +248,16 @@ try {
     'ListenBrainz evidence should be sent to the model',
   )
   await hostPage.getByRole('button', { name: 'Queue Sun Room' }).click()
+  await hostPage
+    .getByText('Roxy announcing Sun Room: Builds from your shared ListenBrainz evidence.')
+    .waitFor()
   await hostPage.getByText('Playing via Spotify Web Playback (Premium)').waitFor()
   await hostPage.locator('.hero h1').getByText('Sun Room').waitFor()
+
+  await hostPage.getByRole('button', { name: 'DJ voice: On' }).click()
+  await hostPage.getByRole('button', { name: 'DJ voice: Off' }).waitFor()
+  await hostPage.getByRole('button', { name: 'DJ voice: Off' }).click()
+  await hostPage.getByRole('button', { name: 'DJ voice: On' }).waitFor()
 
   await hostPage.getByRole('button', { name: 'Play loop' }).click()
   await hostPage.getByRole('button', { name: /Stop/ }).waitFor()

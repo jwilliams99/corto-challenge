@@ -663,6 +663,35 @@ small {
 .recommendation .eyebrow {
   font-size: 10px;
 }
+.announcement-banner {
+  background: #2a252c;
+  color: #f8f5ef;
+  padding: 12px 18px;
+  border-radius: 12px;
+  border-left: 4px solid var(--accent);
+  margin: 14px 0 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.announcement-banner .eyebrow {
+  color: #ffb599;
+  font-size: 11px;
+}
+.announcement-banner p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.voice-toggle {
+  font-size: 12px;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+.voice-toggle[aria-pressed='false'] {
+  opacity: 0.65;
+  background: #dcd8cc;
+}
 @media (max-width: 820px) {
   .listen-grid {
     grid-template-columns: 1fr;
