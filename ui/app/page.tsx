@@ -420,9 +420,11 @@ export default function Home() {
                 <a className="signin" href="/api/auth/spotify/start">
                   Continue with Spotify <span aria-hidden="true">↗</span>
                 </a>
-                <a className="signin-demo" href="/api/auth/demo" role="button">
-                  Evaluator demo mode <span aria-hidden="true">→</span>
-                </a>
+                <form action="/api/auth/demo" method="POST">
+                  <button type="submit" className="signin-demo">
+                    Evaluator demo mode <span aria-hidden="true">→</span>
+                  </button>
+                </form>
               </div>
             )}
             <small>

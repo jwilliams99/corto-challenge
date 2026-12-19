@@ -111,7 +111,7 @@ export function createAuth(options: {
         user: session ? { id: session.account.id, name: session.account.name } : null,
       })
     }
-    if (path === '/api/auth/demo' && (request.method === 'POST' || request.method === 'GET')) {
+    if (path === '/api/auth/demo' && request.method === 'POST') {
       const now = clock()
       await sessionRepo.sweepExpired(now)
       const account = await accountRepo.upsertBySpotifyId('demo-evaluator', 'Evaluator Demo')
