@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { ConnectionStatus, Track } from '@encore/contracts'
+import type { ConnectionStatus, Track, Programme, CustomDj } from '@encore/contracts'
+import { MAX_CUSTOM_DJS_PER_ACCOUNT } from '@encore/contracts'
 import {
   authMessage,
   connectedMessage,
@@ -10,6 +11,9 @@ import {
   djSlotLabel,
   canCreateDj,
   formatDiscoveryPosture,
+  resolveRoomDjIndex,
+  resolveActiveDjReason,
+  resolveNextRoomDj,
   listenbrainzMessage,
   nextTrack,
   recommendationEvidenceLabel,
@@ -112,15 +116,57 @@ test('profile and DJ slot helpers enforce boundaries and labels', () => {
 
   assert.equal(canCreateDj(0), true)
   assert.equal(canCreateDj(2), true)
-  assert.equal(canCreateDj(3), false)
+  assert.equal(canCreateDj(MAX_CUSTOM_DJS_PER_ACCOUNT), false)
   assert.equal(canCreateDj(4), false)
 
-  assert.equal(djSlotLabel(0, 3), '0 / 3 DJ slots used')
-  assert.equal(djSlotLabel(1, 3), '1 / 3 DJ slots used')
-  assert.equal(djSlotLabel(3, 3), '3 / 3 DJ slots used (maximum reached)')
+  assert.equal(djSlotLabel(0), '0 / 3 DJ slots used')
+  assert.equal(djSlotLabel(1), '1 / 3 DJ slots used')
+  assert.equal(djSlotLabel(MAX_CUSTOM_DJS_PER_ACCOUNT), '3 / 3 DJ slots used (maximum reached)')
 
   assert.equal(formatDiscoveryPosture('adventurous'), 'Adventurous')
   assert.equal(formatDiscoveryPosture('balanced'), 'Balanced')
   assert.equal(formatDiscoveryPosture('familiar'), 'Familiar')
   assert.equal(formatDiscoveryPosture(''), 'Balanced')
+})
+
+test('custom DJ room resolution preserves valid programme index and harmonises copy', () => {
+  const mockShows: Programme[] = [
+    { dj: 'Roxy', tracks, reason: 'High-energy indie and electronic.' },
+    { dj: 'Luna', tracks, reason: 'Deep cuts and mellow grooves.' },
+    { dj: 'Frankie', tracks, reason: 'Upbeat funk and soulful house.' },
+  ]
+  const mockCustomDjs: CustomDj[] = [
+    {
+      id: 'custom-1',
+      accountId: 'acc-1',
+      name: 'Steel DJ',
+      prompt: 'Announce with aggressive metal trivia.',
+      style: 'Heavy Metal',
+      createdAt: '2026-12-19T10:00:00.000Z',
+      updatedAt: '2026-12-19T10:00:00.000Z',
+    },
+  ]
+
+  // 1. Preset room DJ matches findIndex
+  assert.equal(resolveRoomDjIndex(mockShows, 'Luna', 0), 1)
+
+  // 2. Custom room DJ preserves current non-negative index, preventing guest -1 room crash
+  assert.equal(resolveRoomDjIndex(mockShows, 'Steel DJ', 0), 0)
+  assert.equal(resolveRoomDjIndex(mockShows, 'Steel DJ', 2), 2)
+  assert.equal(resolveRoomDjIndex(mockShows, 'Steel DJ', -1), 0)
+
+  // 3. Harmonised DJ brief/reason
+  assert.equal(
+    resolveActiveDjReason(mockCustomDjs, mockShows, 'Roxy', 0),
+    'High-energy indie and electronic.',
+  )
+  assert.equal(
+    resolveActiveDjReason(mockCustomDjs, mockShows, 'Steel DJ', 0),
+    'Announce with aggressive metal trivia. (Style: Heavy Metal)',
+  )
+
+  // 4. Room DJ persistence across track changes vs explicit preset change
+  assert.equal(resolveNextRoomDj('Steel DJ', undefined), 'Steel DJ')
+  assert.equal(resolveNextRoomDj('Steel DJ', 'Frankie'), 'Frankie')
+  assert.equal(resolveNextRoomDj(undefined, undefined), 'Roxy')
 })
