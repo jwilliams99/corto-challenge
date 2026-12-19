@@ -352,3 +352,34 @@ test('demo mode creates authenticated session and redirects to root', async () =
   assert.equal(getInfo.authenticated, true)
   assert.equal(getInfo.user.name, 'Evaluator Demo')
 })
+
+test('session response exposes only id and name, never spotifyId', async () => {
+  const fetcher = (async (input: RequestInfo | URL) => {
+    if (String(input) === 'https://accounts.spotify.com/api/token') {
+      return json({ access_token: 'access-1', refresh_token: 'refresh-1', expires_in: 3600 })
+    }
+    return json({ id: 'spotify-user-1', display_name: 'Alex' })
+  }) as typeof fetch
+  const auth = createAuth({
+    clientId: 'client-1',
+    redirectUri: base + '/api/auth/spotify/callback',
+    fetcher,
+    clock: () => 1000,
+  })
+  const { state, stateCookie } = await start(auth)
+  const callback = await handle(auth, callbackRequest(state, stateCookie))
+  const sessionCookie = cookies(callback, 'encore_session')!
+  assert.ok(sessionCookie)
+
+  const session = await handle(
+    auth,
+    new Request(base + '/api/auth/session', { headers: { cookie: sessionCookie } }),
+  )
+  const info = await session.json()
+  assert.equal(info.authenticated, true)
+  assert.equal(info.user.name, 'Alex')
+  assert.equal(typeof info.user.id, 'string')
+  // Data minimisation: the client-facing payload must not leak the provider identifier
+  assert.equal('spotifyId' in info.user, false)
+  assert.deepEqual(Object.keys(info.user).sort(), ['id', 'name'])
+})
