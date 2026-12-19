@@ -182,7 +182,7 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
   Status: 🔎 Under Review
   Implementation action: Layer genre-continuity baseline under custom persona prompts; update `recommendNext` to propose real songs (title, artist, reason) grounded in MusicBrainz/ListenBrainz CC0 evidence and in-app play history genre labels.
   Verification action: Run `node --test api/src/dj/dj.test.ts`.
-  Evidence: `GENRE_CONTINUITY_PROMPT` exported in `shared/src/index.ts`, `recommendationSchema` extended with real-song `title` and `artist`; `recommendNext` in `api/src/dj/openrouter.ts` layers genre continuity under custom DJ persona prompts with strict untrusted data boundaries; `/api/party/recommendation` wires custom DJ prompts, genre history from `track_plays`, and current track metadata; unit and integration tests passing cleanly in `api/src/dj/dj.test.ts` and `api/src/api.test.ts`, 109 tests passing cleanly, Playwright e2e green.
+  Evidence: PR #112 (in review); `GENRE_CONTINUITY_PROMPT` exported in `shared/src/index.ts`, `recommendationSchema` extended with real-song `title` and `artist`; `recommendNext` in `api/src/dj/openrouter.ts` layers genre continuity under custom DJ persona prompts with strict untrusted data boundaries; `/api/party/recommendation` wires custom DJ prompts, genre history from `track_plays`, and current track metadata; unit and integration tests passing cleanly in `api/src/dj/dj.test.ts` and `api/src/api.test.ts`, 109 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
