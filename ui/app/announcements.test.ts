@@ -31,13 +31,19 @@ class FakeSpeechSynthesis implements MockSpeechSynthesis {
   }
 }
 
-test('formatAnnouncement formats DJ attribution and announcement text', () => {
-  const result = formatAnnouncement({
+test('formatAnnouncement formats DJ attribution and announcement text including title when present', () => {
+  const withTitle = formatAnnouncement({
     dj: 'Roxy',
     title: 'Sun Room',
     reason: 'Builds from your shared ListenBrainz evidence.',
   })
-  assert.equal(result, 'Roxy: Builds from your shared ListenBrainz evidence.')
+  assert.equal(withTitle, 'Roxy announcing Sun Room: Builds from your shared ListenBrainz evidence.')
+
+  const withoutTitle = formatAnnouncement({
+    dj: 'Luna',
+    reason: 'Genre continuity selection.',
+  })
+  assert.equal(withoutTitle, 'Luna: Genre continuity selection.')
 })
 
 test('playAnnouncement synthesises speech and resolves after onend when voice is enabled', async () => {
@@ -104,4 +110,21 @@ test('cancelAnnouncement stops speech synthesis', () => {
   const synth = new FakeSpeechSynthesis()
   cancelAnnouncement(synth)
   assert.equal(synth.cancelled, 1)
+})
+
+test('playAnnouncement cancels in-flight speech on timeout to prevent audio overlap', async () => {
+  const synth = new FakeSpeechSynthesis()
+  const promise = playAnnouncement({
+    text: 'Roxy: Lengthy announcement.',
+    voiceEnabled: true,
+    speechSynthesis: synth,
+    utteranceFactory: (text) => new FakeUtterance(text),
+    timeoutMs: 10,
+  })
+
+  const result = await promise
+  assert.equal(result.spoken, false)
+  assert.equal(result.cancelled, true)
+  assert.equal(synth.cancelled, 2, 'Must call cancel on timeout to silence speech')
+  assert.equal(synth.spoken[0].onend, null, 'Must detach onend handler on timeout')
 })
