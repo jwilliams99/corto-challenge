@@ -378,7 +378,11 @@ test('ListeningItemRepository safely handles malformed or invalid playedAt dates
   const itemRepo = new KnexListeningItemRepository(db)
 
   try {
-    const account = await repoCreateAccount(accountRepo, 'sp-invalid-date-user', 'Invalid Date User')
+    const account = await repoCreateAccount(
+      accountRepo,
+      'sp-invalid-date-user',
+      'Invalid Date User',
+    )
     const items = [
       {
         id: 'sp-bad-date-1',
