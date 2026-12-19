@@ -34,6 +34,11 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "encore" {
   }
 }
 
+# DNSSEC: Cryptographically signs DNS records to prevent spoofing & cache poisoning
+resource "cloudflare_zone_dnssec" "encore" {
+  zone_id = var.cloudflare_zone_id
+}
+
 # DNS record pointing hitsbyencore.com to the Cloudflare Tunnel
 resource "cloudflare_record" "encore" {
   zone_id = var.cloudflare_zone_id
