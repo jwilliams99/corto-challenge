@@ -47,7 +47,7 @@ Review every PR before merge, and review it independently: fetch the branch, rea
 Post findings as a PR comment, since an author cannot approve its own PR. Classify every finding:
 
 - **Critical or high** — correctness, security, consent or data-boundary defects, and plan-governance breaches such as implementing a step still marked `📝 Pending Approval`, or marking a step `✅ Complete` without traceable evidence or before its merge boundary. These block the merge: the PR must not be merged until each finding is remediated, or the owner explicitly accepts it and the acceptance is recorded as a deviation in the plan.
-- **Minor** — improvements and observations that do not block the merge but must be recorded so they are not lost.
+- **Minor** — improvements and observations that do not block the merge but must be recorded so they are not lost. File each one as a GitHub issue titled for the finding and tagged with its source (PR number and commit), unless an open issue already covers it; reference the issue number in the review comment. An observation too small to warrant its own issue must still be recorded in the review comment or PR description under an explicit "Observation" heading.
 
 Merge only when the owner has authorised it, the suite is green against the PR code, no critical or high finding remains open, and the merge is performed by an entity other than the author agent (or upon explicit, single-PR operator override). State the merge decision explicitly either way, and coordinate merge order with any other in-flight branch touching the same files.
 
