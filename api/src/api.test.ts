@@ -153,6 +153,77 @@ function makeRequest(path: string, options: RequestOptions = {}) {
   return new Request(base + path, { method: options.method ?? 'GET', headers, body })
 }
 
+test('origin validation enforces positive authorisation, rejects untrusted origins with 403, and allows same-origin / lenient requests', async () => {
+  const stack = setup()
+  const { sessionCookie } = await signIn(stack, 'origin-user')
+
+  // Positive authorisation: matching Origin header is accepted (201)
+  const allowed = await stack.api(
+    new Request(base + '/api/party', {
+      method: 'POST',
+      headers: {
+        cookie: sessionCookie,
+        'content-type': 'application/json',
+        origin: base,
+      },
+      body: JSON.stringify({ dj: 'Roxy', current: 'lights' }),
+    }),
+  )
+  assert.equal(allowed.status, 201)
+
+  // Negative authorisation: untrusted cross-origin Origin is rejected with 403
+  const forbidden = await stack.api(
+    new Request(base + '/api/party', {
+      method: 'POST',
+      headers: {
+        cookie: sessionCookie,
+        'content-type': 'application/json',
+        origin: 'https://evil.attacker.com',
+      },
+      body: JSON.stringify({ dj: 'Roxy', current: 'lights' }),
+    }),
+  )
+  assert.equal(forbidden.status, 403)
+  assert.deepEqual(await forbidden.json(), { error: 'Untrusted request origin' })
+
+  // Negative authorisation: untrusted cross-origin Referer is rejected with 403
+  const badReferer = await stack.api(
+    new Request(base + '/api/party', {
+      method: 'POST',
+      headers: {
+        cookie: sessionCookie,
+        'content-type': 'application/json',
+        referer: 'https://evil.attacker.com/malicious-page',
+      },
+      body: JSON.stringify({ dj: 'Roxy', current: 'lights' }),
+    }),
+  )
+  assert.equal(badReferer.status, 403)
+  assert.deepEqual(await badReferer.json(), { error: 'Untrusted request origin' })
+
+  // Untrusted Origin on logout is rejected with 403
+  const badLogout = await stack.auth.handle(
+    new Request(base + '/api/auth/logout', {
+      method: 'POST',
+      headers: {
+        cookie: sessionCookie,
+        origin: 'https://evil.attacker.com',
+      },
+    }),
+  )
+  assert.equal(badLogout?.status, 403)
+
+  // Lenient / same-origin without browser Origin header succeeds
+  const directCall = await stack.api(
+    makeRequest('/api/party', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { dj: 'Roxy', current: 'lights' },
+    }),
+  )
+  assert.equal(directCall.status, 201)
+})
+
 async function createRoom(
   stack: Stack,
   cookie: string,
