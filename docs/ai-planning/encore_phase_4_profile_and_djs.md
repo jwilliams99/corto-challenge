@@ -216,19 +216,19 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 - PR #118 merged to `main` (commit `6800226`).
 
-### 🟡 📣 MU5 · Announcements and presentation
+### ✅ 📣 MU5 · Announcements and presentation
 
 ### Status
 
-🟡 In Progress
+✅ Complete
 
 ### Implementation steps
 
 - Step: P4.5
-  Status: 🧪 Testing
+  Status: ✅ Complete
   Implementation action: Implement pre-song DJ announcements: displayed announcement text plus optional browser speech synthesis with a voice-off toggle.
   Verification action: Component tests and browser journey check with mocked model output.
-  Evidence: ui/app/announcements.ts and ui/app/announcements.test.ts implementing formatAnnouncement (incorporating track title), playAnnouncement, cancelAnnouncement, and executeQueueTransition with Web Speech API integration; pre-song announcement sequencing ensures speech finishes or cancels on timeout/abort before track audio begins; prior preview and synth audio is explicitly halted before speech starts; queue generation guards and executeQueueTransition sequencing ensure track state updates before new audio starts so preview clips are never prematurely silenced; voice-off toggle silences speech immediately; party UI in ui/app/page.tsx displays announcement banner and voice toggle; 130 tests passing cleanly, Playwright e2e green exercising announcement presentation and voice toggle.
+  Evidence: PR #126 merged to `main` (commit `f01af8f`); `ui/app/announcements.ts` and `ui/app/announcements.test.ts` implementing `formatAnnouncement` (incorporating track title), `playAnnouncement`, `cancelAnnouncement`, and `executeQueueTransition` with Web Speech API integration; pre-song announcement sequencing ensures speech finishes or cancels on timeout/abort before track audio begins; prior preview and synth audio is explicitly halted before speech starts; queue generation guards and `executeQueueTransition` sequencing ensure track state updates before new audio starts so preview clips are never prematurely silenced; voice-off toggle silences speech immediately; party UI in `ui/app/page.tsx` displays announcement banner and voice toggle; 130 tests passing cleanly, Playwright e2e green exercising announcement presentation and voice toggle.
 
 ### Validation boundary
 
@@ -237,18 +237,18 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 ### Merge boundary
 
-- PR merged to `main`.
+- PR #126 merged to `main` (commit `f01af8f`).
 
-### 🔵 🖥️ MU6 · Profile & DJ management UI
+### 🟡 🖥️ MU6 · Profile & DJ management UI
 
 ### Status
 
-🔵 Not Started
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P4.6
-  Status: ⚪ Not Started
+  Status: ⏳ In Progress
   Implementation action: Add UI screens for viewing user taste fingerprint, listing active DJs (with 3-slot indicator), creating/renaming/editing custom DJ prompts, and selecting room DJ.
   Verification action: Component tests and Playwright browser journey check.
   Evidence: pending
@@ -270,8 +270,8 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 | Liked songs sync, DJ telemetry & track muting | MU2b       | ✅ Complete    |
 | Real-song proposals with genre continuity     | MU3        | ✅ Complete    |
 | Spotify resolution and Web Playback journey   | MU4        | ✅ Complete    |
-| Announcements with voice-off and labelling    | MU5        | 🟡 In Progress |
-| Profile and DJ management UI flow             | MU6        | 🔵 Not Started |
+| Announcements with voice-off and labelling    | MU5        | ✅ Complete    |
+| Profile and DJ management UI flow             | MU6        | 🟡 In Progress |
 
 ## ⚠️ Risks and unresolved decisions
 
