@@ -8,19 +8,18 @@ import {
   type SessionRepository,
   InMemorySessionRepository,
 } from './repositories/session-repository.ts'
+import {
+  randomBase64Url,
+  readCookie,
+  redirectResponse,
+  buildStateCookie,
+  prunePendingStates,
+} from './oauth.ts'
 
 export type { Account }
 type Pending = { verifier: string; expires: number }
 type SpotifyToken = { access_token: string; refresh_token?: string; expires_in: number }
 
-const random = (bytes = 32) => randomBytes(bytes).toString('base64url')
-const cookie = (request: Request, name: string) =>
-  request.headers
-    .get('cookie')
-    ?.split(';')
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(name + '='))
-    ?.slice(name.length + 1)
 const json = (value: unknown, status = 200) => Response.json(value, { status })
 
 export function isTrustedOrigin(request: Request): boolean {
@@ -79,16 +78,23 @@ export function createAuth(options: {
   const pending = new Map<string, Pending>()
   const inFlightRefreshes = new Map<string, Promise<string | null>>()
   const stateCookie = (value: string, maxAge: number) =>
-    `encore_oauth_state=${value}; HttpOnly; SameSite=Lax; Path=/api/auth/spotify; Max-Age=${maxAge}${secure ? '; Secure' : ''}`
+    buildStateCookie({
+      name: 'encore_oauth_state',
+      value,
+      maxAge,
+      path: '/api/auth/spotify',
+      secure,
+    })
   const sessionCookie = (value: string, maxAge: number) =>
-    `encore_session=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secure ? '; Secure' : ''}`
-  const redirect = (location: string, cookies: string[] = []) => {
-    const headers = new Headers({ Location: location })
-    for (const value of cookies) headers.append('Set-Cookie', value)
-    return new Response(null, { status: 302, headers })
-  }
+    buildStateCookie({
+      name: 'encore_session',
+      value,
+      maxAge,
+      path: '/',
+      secure,
+    })
   const readSession = async (request: Request) => {
-    const key = cookie(request, 'encore_session')
+    const key = readCookie(request, 'encore_session')
     if (!key) return null
     const session = await sessionRepo.find(key, clock())
     if (!session) return null
@@ -163,7 +169,7 @@ export function createAuth(options: {
       const now = clock()
       await sessionRepo.sweepExpired(now)
       const account = await accountRepo.upsertBySpotifyId('demo-evaluator', 'Evaluator Demo')
-      const key = random()
+      const key = randomBase64Url()
       await sessionRepo.create(key, {
         accountId: account.id,
         expires: now + 4 * 60 * 60 * 1000,
@@ -172,17 +178,16 @@ export function createAuth(options: {
         tokenExpires: now + 4 * 60 * 60 * 1000,
       })
       const cookieHeader = sessionCookie(key, 4 * 60 * 60)
-      return redirect('/', [cookieHeader])
+      return redirectResponse('/', [cookieHeader])
     }
     if (path === '/api/auth/spotify/start' && request.method === 'GET') {
       if (!clientId || !redirectUri)
         return json({ error: 'Spotify sign-in is not configured' }, 503)
       const now = clock()
-      for (const [key, value] of pending) if (value.expires <= now) pending.delete(key)
+      prunePendingStates(pending, now, 1000)
       await sessionRepo.sweepExpired(now)
-      while (pending.size >= 1000) pending.delete(pending.keys().next().value!)
-      const state = random(24),
-        verifier = random()
+      const state = randomBase64Url(24),
+        verifier = randomBase64Url()
       pending.set(state, { verifier, expires: clock() + 600000 })
       const challenge = createHash('sha256').update(verifier).digest('base64url')
       const authorise = new URL(authorizeUrl)
@@ -196,7 +201,7 @@ export function createAuth(options: {
         code_challenge: challenge,
       }))
         authorise.searchParams.set(key, value)
-      return redirect(authorise.toString(), [stateCookie(state, 600)])
+      return redirectResponse(authorise.toString(), [stateCookie(state, 600)])
     }
     if (path === '/api/auth/spotify/callback' && request.method === 'GET') {
       const state = url.searchParams.get('state')
@@ -205,14 +210,14 @@ export function createAuth(options: {
       const cleared = stateCookie('', 0)
       if (
         !state ||
-        cookie(request, 'encore_oauth_state') !== state ||
+        readCookie(request, 'encore_oauth_state') !== state ||
         !saved ||
         saved.expires <= clock()
       )
-        return redirect('/?auth=invalid', [cleared])
-      if (url.searchParams.has('error')) return redirect('/?auth=denied', [cleared])
+        return redirectResponse('/?auth=invalid', [cleared])
+      if (url.searchParams.has('error')) return redirectResponse('/?auth=denied', [cleared])
       const code = url.searchParams.get('code')
-      if (!code) return redirect('/?auth=invalid', [cleared])
+      if (!code) return redirectResponse('/?auth=invalid', [cleared])
       const token = await tokenRequest(
         new URLSearchParams({
           grant_type: 'authorization_code',
@@ -222,18 +227,18 @@ export function createAuth(options: {
           code_verifier: saved.verifier,
         }),
       )
-      if (!token?.refresh_token) return redirect('/?auth=failed', [cleared])
+      if (!token?.refresh_token) return redirectResponse('/?auth=failed', [cleared])
       let profile: unknown
       try {
         const response = await fetcher('https://api.spotify.com/v1/me', {
           headers: { authorization: `Bearer ${token.access_token}` },
           signal: AbortSignal.timeout(10000),
         })
-        if (response.status === 403) return redirect('/?auth=not-allowed', [cleared])
-        if (!response.ok) return redirect('/?auth=failed', [cleared])
+        if (response.status === 403) return redirectResponse('/?auth=not-allowed', [cleared])
+        if (!response.ok) return redirectResponse('/?auth=failed', [cleared])
         profile = await response.json()
       } catch {
-        return redirect('/?auth=failed', [cleared])
+        return redirectResponse('/?auth=failed', [cleared])
       }
       if (
         !profile ||
@@ -242,7 +247,7 @@ export function createAuth(options: {
         typeof profile.id !== 'string' ||
         !profile.id
       )
-        return redirect('/?auth=failed', [cleared])
+        return redirectResponse('/?auth=failed', [cleared])
       const name =
         'display_name' in profile &&
         typeof profile.display_name === 'string' &&
@@ -252,7 +257,7 @@ export function createAuth(options: {
       const account = await accountRepo.upsertBySpotifyId(profile.id, name)
       const now = clock()
       await sessionRepo.sweepExpired(now)
-      const key = random()
+      const key = randomBase64Url()
       await sessionRepo.create(key, {
         accountId: account.id,
         expires: now + 4 * 60 * 60 * 1000,
@@ -260,11 +265,11 @@ export function createAuth(options: {
         refresh: token.refresh_token,
         tokenExpires: now + token.expires_in * 1000,
       })
-      return redirect('/', [cleared, sessionCookie(key, 4 * 60 * 60)])
+      return redirectResponse('/', [cleared, sessionCookie(key, 4 * 60 * 60)])
     }
     if (path === '/api/auth/logout' && request.method === 'POST') {
       if (!isTrustedOrigin(request)) return json({ error: 'Untrusted request origin' }, 403)
-      const key = cookie(request, 'encore_session')
+      const key = readCookie(request, 'encore_session')
       if (key) await sessionRepo.delete(key)
       return new Response(null, { status: 204, headers: { 'Set-Cookie': sessionCookie('', 0) } })
     }

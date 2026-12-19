@@ -80,13 +80,14 @@ test('prunePendingStates sweeps expired items and enforces maximum capacity', ()
   const pending = new Map<string, { expires: number; label: string }>()
   const now = 1000
 
-  // Add 3 expired and 3 active items
+  // Add 2 expired and 3 active items
   pending.set('exp-1', { expires: 500, label: 'exp1' })
   pending.set('exp-2', { expires: 1000, label: 'exp2' })
   pending.set('act-1', { expires: 2000, label: 'act1' })
   pending.set('act-2', { expires: 3000, label: 'act2' })
   pending.set('act-3', { expires: 4000, label: 'act3' })
 
+  // Max capacity 2: 2 expired removed -> 3 active remain -> oldest active (act-1) evicted -> 2 remain
   prunePendingStates(pending, now, 2)
 
   // Expired should be removed (exp-1, exp-2)

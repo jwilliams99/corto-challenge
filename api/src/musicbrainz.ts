@@ -1,5 +1,12 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { usernameSchema } from '@encore/contracts'
+import {
+  randomBase64Url,
+  readCookie,
+  redirectResponse,
+  buildStateCookie,
+  prunePendingStates,
+} from './oauth.ts'
 
 export type MetaBrainzOptions = {
   clientId: string
@@ -18,15 +25,6 @@ export type MetaBrainzOutcome =
 
 type Pending = { verifier: string; accountId: string; shareForAi: boolean; expires: number }
 
-const random = (bytes = 32) => randomBytes(bytes).toString('base64url')
-const cookie = (request: Request, name: string) =>
-  request.headers
-    .get('cookie')
-    ?.split(';')
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(name + '='))
-    ?.slice(name.length + 1)
-
 // MetaBrainz OAuth (metabrainz.org/oauth2) verifies the MusicBrainz identity
 // used for ListenBrainz recent listens. Client credentials stay server-side.
 export function createMetaBrainz(options: MetaBrainzOptions) {
@@ -44,19 +42,19 @@ export function createMetaBrainz(options: MetaBrainzOptions) {
   const pending = new Map<string, Pending>()
   const configured = !!clientId && !!clientSecret && !!redirectUri
   const stateCookie = (value: string, maxAge: number) =>
-    `encore_mb_state=${value}; HttpOnly; SameSite=Lax; Path=/api/auth/musicbrainz; Max-Age=${maxAge}${secure ? '; Secure' : ''}`
-  const redirect = (location: string, cookies: string[]) => {
-    const headers = new Headers({ Location: location })
-    for (const value of cookies) headers.append('Set-Cookie', value)
-    return new Response(null, { status: 302, headers })
-  }
+    buildStateCookie({
+      name: 'encore_mb_state',
+      value,
+      maxAge,
+      path: '/api/auth/musicbrainz',
+      secure,
+    })
 
   function start(accountId: string, shareForAi: boolean): Response {
     const now = clock()
-    for (const [key, value] of pending) if (value.expires <= now) pending.delete(key)
-    while (pending.size >= 1000) pending.delete(pending.keys().next().value!)
-    const state = random(24)
-    const verifier = random()
+    prunePendingStates(pending, now, 1000)
+    const state = randomBase64Url(24)
+    const verifier = randomBase64Url()
     pending.set(state, { verifier, accountId, shareForAi, expires: now + 600000 })
     const challenge = createHash('sha256').update(verifier).digest('base64url')
     const authorise = new URL(authorizeUrl)
@@ -70,7 +68,7 @@ export function createMetaBrainz(options: MetaBrainzOptions) {
       code_challenge: challenge,
     }
     for (const [key, value] of Object.entries(params)) authorise.searchParams.set(key, value)
-    return redirect(authorise.toString(), [stateCookie(state, 600)])
+    return redirectResponse(authorise.toString(), [stateCookie(state, 600)])
   }
 
   async function complete(
@@ -87,7 +85,7 @@ export function createMetaBrainz(options: MetaBrainzOptions) {
     if (state) pending.delete(state)
     if (
       !state ||
-      cookie(request, 'encore_mb_state') !== state ||
+      readCookie(request, 'encore_mb_state') !== state ||
       !saved ||
       saved.expires <= clock()
     )
@@ -141,5 +139,5 @@ export function createMetaBrainz(options: MetaBrainzOptions) {
     }
   }
 
-  return { configured, start, complete, redirect }
+  return { configured, start, complete, redirect: redirectResponse }
 }
