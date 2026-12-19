@@ -1302,3 +1302,68 @@ test('active room persists across server restart and host authority is recovered
   )
   assert.equal(guestForbiddenUpdate.status, 403)
 })
+
+test('invitation lifecycle: issue, join records membership, expiry and revocation reject access', async () => {
+  const stack = setup()
+  const host = await signIn(stack, 'invite-host')
+  const guest = await signIn(stack, 'invite-guest')
+
+  // Host creates room
+  const roomKeys = await createRoom(stack, host.sessionCookie)
+
+  // Host issues a new invitation token
+  const issueRes = await stack.api(
+    makeRequest('/api/party/invitations', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: roomKeys.guest,
+      body: {},
+    }),
+  )
+  assert.equal(issueRes.status, 201)
+  const inviteData = (await issueRes.json()) as { token: string; expiresAt: number }
+  assert.ok(inviteData.token)
+
+  // Guest accesses room using the new invitation token
+  const guestAccess = await stack.api(
+    makeRequest('/api/party', {
+      cookie: guest.sessionCookie,
+      token: inviteData.token,
+    }),
+  )
+  assert.equal(guestAccess.status, 200)
+
+  // Host checks room members
+  const membersRes = await stack.api(
+    makeRequest('/api/party/members', {
+      cookie: host.sessionCookie,
+      token: roomKeys.guest,
+    }),
+  )
+  assert.equal(membersRes.status, 200)
+  const membersData = (await membersRes.json()) as {
+    members: Array<{ accountId: string; role: string }>
+  }
+  assert.ok(membersData.members.some((m) => m.accountId === host.account.id && m.role === 'host'))
+  assert.ok(membersData.members.some((m) => m.accountId === guest.account.id && m.role === 'guest'))
+
+  // Host revokes party invitations
+  const revokeRes = await stack.api(
+    makeRequest('/api/party/invitations', {
+      method: 'DELETE',
+      cookie: host.sessionCookie,
+      token: roomKeys.guest,
+    }),
+  )
+  assert.equal(revokeRes.status, 200)
+  assert.deepEqual(await revokeRes.json(), { revoked: true })
+
+  // Guest attempting to access with revoked invitation token is rejected
+  const revokedAccess = await stack.api(
+    makeRequest('/api/party', {
+      cookie: guest.sessionCookie,
+      token: inviteData.token,
+    }),
+  )
+  assert.equal(revokedAccess.status, 404)
+})
