@@ -51,3 +51,10 @@ variable "github_branch" {
   default     = "main"
   description = "GitHub branch allowed to deploy via OIDC"
 }
+
+variable "origin_secret_header" {
+  type        = string
+  default     = ""
+  sensitive   = true
+  description = "Expected value of X-Encore-Origin-Secret header from Cloudflare"
+}

@@ -18,6 +18,16 @@ output "private_subnet_ids" {
   description = "IDs of the private subnets"
 }
 
+output "alb_id" {
+  value       = module.alb.alb_id
+  description = "ALB ID"
+}
+
+output "alb_dns_name" {
+  value       = module.alb.alb_dns_name
+  description = "DNS name of the Application Load Balancer"
+}
+
 output "alb_security_group_id" {
   value       = module.security_groups.alb_security_group_id
   description = "Security group ID for the Application Load Balancer"
@@ -51,6 +61,16 @@ output "efs_postgres_access_point_id" {
 output "waf_web_acl_id" {
   value       = module.waf.web_acl_id
   description = "AWS WAF WebACL ID"
+}
+
+output "ecr_repository_url" {
+  value       = module.ecr.repository_url
+  description = "ECR Repository URL for Encore App"
+}
+
+output "ecs_cluster_name" {
+  value       = module.ecs.cluster_name
+  description = "ECS Cluster Name"
 }
 
 output "ecs_execution_role_arn" {

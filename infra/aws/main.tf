@@ -28,6 +28,15 @@ module "vpc" {
   availability_zones   = var.availability_zones
 }
 
+module "vpc_flow_logs" {
+  source = "./modules/vpc_flow_logs"
+
+  project_name = var.project_name
+  environment  = var.environment
+  vpc_id       = module.vpc.vpc_id
+  kms_key_arn  = module.kms.kms_key_arn
+}
+
 module "security_groups" {
   source = "./modules/security_groups"
 
@@ -46,11 +55,31 @@ module "efs" {
   kms_key_arn           = module.kms.kms_key_arn
 }
 
+module "alb" {
+  source = "./modules/alb"
+
+  project_name          = var.project_name
+  environment           = var.environment
+  vpc_id                = module.vpc.vpc_id
+  public_subnet_ids     = module.vpc.public_subnet_ids
+  alb_security_group_id = module.security_groups.alb_security_group_id
+  origin_secret_header  = var.origin_secret_header
+}
+
 module "waf" {
   source = "./modules/waf"
 
   project_name = var.project_name
   environment  = var.environment
+  alb_arn      = module.alb.alb_arn
+}
+
+module "ecr" {
+  source = "./modules/ecr"
+
+  project_name = var.project_name
+  environment  = var.environment
+  kms_key_arn  = module.kms.kms_key_arn
 }
 
 module "iam" {
@@ -60,4 +89,21 @@ module "iam" {
   environment   = var.environment
   github_repo   = var.github_repo
   github_branch = var.github_branch
+}
+
+module "ecs" {
+  source = "./modules/ecs"
+
+  project_name               = var.project_name
+  environment                = var.environment
+  private_subnet_ids         = module.vpc.private_subnet_ids
+  app_security_group_id      = module.security_groups.app_security_group_id
+  postgres_security_group_id = module.security_groups.postgres_security_group_id
+  target_group_arn           = module.alb.target_group_arn
+  ecs_execution_role_arn     = module.iam.ecs_execution_role_arn
+  ecs_task_role_arn          = module.iam.ecs_task_role_arn
+  kms_key_arn                = module.kms.kms_key_arn
+  efs_file_system_id         = module.efs.file_system_id
+  efs_access_point_id        = module.efs.access_point_id
+  app_image                  = "${module.ecr.repository_url}:latest"
 }
