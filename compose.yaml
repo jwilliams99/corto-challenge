@@ -37,7 +37,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-encore}
       POSTGRES_DB: ${POSTGRES_DB:-encore}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      ENCORE_TOKEN_KEY: ${ENCORE_TOKEN_KEY:-encore-dev-token-encryption-secret-32b}
+      ENCORE_TOKEN_KEY: ${ENCORE_TOKEN_KEY:?ENCORE_TOKEN_KEY is required}
     read_only: true
     tmpfs:
       - /tmp

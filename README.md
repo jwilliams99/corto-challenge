@@ -48,7 +48,7 @@ Required variables:
 
 - `HOST`, `PORT` (defaults `127.0.0.1`, `3000`).
 - `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD` (generate locally; Compose runs PostgreSQL on `127.0.0.1:5433` with the `postgres-data` volume).
-- `ENCORE_TOKEN_KEY` (secret key for AES-256-GCM token encryption at rest; required in production).
+- `ENCORE_TOKEN_KEY` (secret key for AES-256-GCM token encryption at rest; required by Compose and by production).
 - `SPOTIFY_CLIENT_ID`, `SPOTIFY_REDIRECT_URI` (default `http://127.0.0.1:3000/api/auth/spotify/callback`).
 - `METABRAINZ_CLIENT_ID`, `METABRAINZ_CLIENT_SECRET`, `METABRAINZ_REDIRECT_URI` (default `http://127.0.0.1:3000/api/auth/musicbrainz/callback`; it must match the redirect URI registered with the MetaBrainz application).
 - `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`.
