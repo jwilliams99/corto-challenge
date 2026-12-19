@@ -13,6 +13,7 @@ import { KnexListeningItemRepository } from './listening-item-repository.ts'
 import { KnexTrackPlayRepository } from './track-play-repository.ts'
 import { KnexRoomRepository, hashRoomKey } from './room-repository.ts'
 import { KnexInvitationRepository, hashInvitationToken } from './invitation-repository.ts'
+import { KnexQueueRepository } from './queue-repository.ts'
 import { createAuth } from '../auth.ts'
 import { json } from '../test-utils.ts'
 
@@ -573,6 +574,65 @@ test('InvitationRepository creates invitations with hashed tokens, records membe
         await db('rooms').where({ owner_id: acc.id }).delete()
         await db('accounts').where({ id: acc.id }).delete()
       }
+    }
+    await closeDb()
+  }
+})
+
+test('QueueRepository adds tracks, suppresses duplicates, pops tracks, and clears by room in PostgreSQL', async () => {
+  const db = getDb()
+  const accountRepo = new KnexAccountRepository(db)
+  const roomRepo = new KnexRoomRepository(db)
+  const queueRepo = new KnexQueueRepository(db)
+
+  try {
+    const account = await repoCreateAccount(accountRepo, 'sp-q-user', 'Queue User')
+    const room = await roomRepo.create({
+      id: 'room-q-' + Date.now(),
+      ownerId: account.id,
+      hostKey: 'hk-q',
+      guestKey: 'gk-q',
+      dj: 'Roxy',
+      currentTrack: 'lights',
+      expiresAt: Date.now() + 3600000,
+    })
+
+    // Add track
+    const added1 = await queueRepo.addTrack(room.id, 'sun', account.id)
+    assert.equal(added1, true)
+
+    const requests1 = await queueRepo.getRequests(room.id)
+    assert.deepEqual(requests1, ['sun'])
+
+    // Duplicate track is suppressed
+    const addedDup = await queueRepo.addTrack(room.id, 'sun', account.id)
+    assert.equal(addedDup, false)
+
+    const requestsDup = await queueRepo.getRequests(room.id)
+    assert.deepEqual(requestsDup, ['sun'])
+
+    // Add second track
+    const added2 = await queueRepo.addTrack(room.id, 'midnight', account.id)
+    assert.equal(added2, true)
+
+    const requests2 = await queueRepo.getRequests(room.id)
+    assert.deepEqual(requests2, ['sun', 'midnight'])
+
+    // Pop first track
+    const afterPop = await queueRepo.popTrack(room.id, 'sun')
+    assert.deepEqual(afterPop, ['midnight'])
+
+    // Clear by room
+    const cleared = await queueRepo.clearByRoom(room.id)
+    assert.equal(cleared, 1)
+
+    const afterClear = await queueRepo.getRequests(room.id)
+    assert.deepEqual(afterClear, [])
+  } finally {
+    const acc = await db('accounts').where({ spotify_id: 'sp-q-user' }).first()
+    if (acc) {
+      await db('rooms').where({ owner_id: acc.id }).delete()
+      await db('accounts').where({ id: acc.id }).delete()
     }
     await closeDb()
   }

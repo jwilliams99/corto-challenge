@@ -145,19 +145,19 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 
 - PR #84 merged to `main` (commit `a39ddc0`).
 
-### ⏳ 🔄 MU4 · Race-safe queue revisions & conflict handling
+### 🔎 🔄 MU4 · Race-safe queue revisions & conflict handling
 
 ### Status
 
-🟡 In Progress
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P3.4
-  Status: ⏳ In Progress
+  Status: 🔎 Under Review
   Implementation action: Implement transactional queue mutations with row-level locks and optimistic revision conflict rejection (409 Conflict) on concurrent or stale updates.
   Verification action: Concurrency integration test in `api/src/api.test.ts`.
-  Evidence: pending
+  Evidence: `KnexQueueRepository` and `InMemoryQueueRepository` in `api/src/repositories/queue-repository.ts` with duplicate suppression and atomic position management, wired into `api/src/api.ts` and `api/src/server.ts` replacing `requestsMap`, stale revision rejection with 409 Conflict, integration tests in `api/src/repositories/repositories.test.ts` and `api/src/api.test.ts`, 86 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
@@ -170,12 +170,12 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 
 ## 📊 Verification matrix
 
-| Evidence required                            | Merge unit | Current state  |
-| -------------------------------------------- | ---------- | -------------- |
-| Room and queue Knex migrations with rollback | MU1        | ✅ Complete    |
-| Host authority recovery across reload        | MU2        | ✅ Complete    |
-| Invitation revocation and expiry rejection   | MU3        | ✅ Complete    |
-| Concurrent duplicate request suppression     | MU4        | ⏳ In Progress |
+| Evidence required                            | Merge unit | Current state   |
+| -------------------------------------------- | ---------- | --------------- | --- |
+| Room and queue Knex migrations with rollback | MU1        | ✅ Complete     |
+| Host authority recovery across reload        | MU2        | ✅ Complete     |
+| Invitation revocation and expiry rejection   | MU3        | ✅ Complete     |
+| Concurrent duplicate request suppression     | MU4        | 🔎 Under Review | \n  |
 
 ## ⚠️ Risks and unresolved decisions
 
