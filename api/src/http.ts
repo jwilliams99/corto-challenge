@@ -59,7 +59,16 @@ export function createEncoreServer(
       const url = new URL('http://localhost' + req.url)
       if (url.pathname.startsWith('/api/')) {
         const headers = new Headers()
-        for (const name of ['authorization', 'content-type', 'cookie', 'origin', 'x-host-key']) {
+        for (const name of [
+          'authorization',
+          'content-type',
+          'cookie',
+          'host',
+          'origin',
+          'referer',
+          'sec-fetch-site',
+          'x-host-key',
+        ]) {
           const value = req.headers[name]
           if (typeof value === 'string') headers.set(name, value)
         }
@@ -70,9 +79,12 @@ export function createEncoreServer(
           if (length > 4096) return fail(413)
           chunks.push(chunk)
         }
+        const effectiveHost = req.headers.host ?? 'localhost'
+        const effectiveProto = req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'
+        const requestUrl = new URL(`${effectiveProto}://${effectiveHost}${req.url}`)
         try {
           const response = await api(
-            new Request(url, {
+            new Request(requestUrl, {
               method: req.method,
               headers,
               body: length ? Buffer.concat(chunks) : undefined,

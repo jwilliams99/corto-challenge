@@ -23,6 +23,40 @@ const cookie = (request: Request, name: string) =>
     ?.slice(name.length + 1)
 const json = (value: unknown, status = 200) => Response.json(value, { status })
 
+export function isTrustedOrigin(request: Request): boolean {
+  const origin = request.headers.get('origin')
+  const referer = request.headers.get('referer')
+  const secFetchSite = request.headers.get('sec-fetch-site')
+
+  // If Sec-Fetch-Site is explicit same-origin, accept
+  if (secFetchSite === 'same-origin') return true
+
+  // If Origin header is present, it must match the request host
+  if (origin) {
+    try {
+      const originUrl = new URL(origin)
+      const requestUrl = new URL(request.url)
+      return originUrl.host === requestUrl.host
+    } catch {
+      return false
+    }
+  }
+
+  // If Referer header is present, its host must match the request host
+  if (referer) {
+    try {
+      const refererUrl = new URL(referer)
+      const requestUrl = new URL(request.url)
+      return refererUrl.host === requestUrl.host
+    } catch {
+      return false
+    }
+  }
+
+  // Lenient fallback for direct non-browser requests (e2e/test harnesses without origin header)
+  return true
+}
+
 export function createAuth(options: {
   clientId: string
   redirectUri: string
@@ -43,6 +77,7 @@ export function createAuth(options: {
   const sessionRepo = options.sessionRepo ?? new InMemorySessionRepository(accountRepo)
   const secure = redirectUri.startsWith('https://')
   const pending = new Map<string, Pending>()
+  const inFlightRefreshes = new Map<string, Promise<string | null>>()
   const stateCookie = (value: string, maxAge: number) =>
     `encore_oauth_state=${value}; HttpOnly; SameSite=Lax; Path=/api/auth/spotify; Max-Age=${maxAge}${secure ? '; Secure' : ''}`
   const sessionCookie = (value: string, maxAge: number) =>
@@ -85,19 +120,32 @@ export function createAuth(options: {
     if (!session) return null
     if (session.tokenExpires > clock() + 60000) return session.access
     if (!session.refresh) return null
-    const token = await tokenRequest(
-      new URLSearchParams({
-        grant_type: 'refresh_token',
-        refresh_token: session.refresh,
-        client_id: clientId,
-      }),
-    )
-    if (!token) return null
-    const newAccess = token.access_token
-    const newRefresh = token.refresh_token ?? session.refresh
-    const newTokenExpires = clock() + token.expires_in * 1000
-    await sessionRepo.updateTokens(session.key, newAccess, newRefresh, newTokenExpires)
-    return newAccess
+
+    const existingPromise = inFlightRefreshes.get(session.key)
+    if (existingPromise) return existingPromise
+
+    const refreshPromise = (async () => {
+      try {
+        const token = await tokenRequest(
+          new URLSearchParams({
+            grant_type: 'refresh_token',
+            refresh_token: session.refresh,
+            client_id: clientId,
+          }),
+        )
+        if (!token) return null
+        const newAccess = token.access_token
+        const newRefresh = token.refresh_token ?? session.refresh
+        const newTokenExpires = clock() + token.expires_in * 1000
+        await sessionRepo.updateTokens(session.key, newAccess, newRefresh, newTokenExpires)
+        return newAccess
+      } finally {
+        inFlightRefreshes.delete(session.key)
+      }
+    })()
+
+    inFlightRefreshes.set(session.key, refreshPromise)
+    return refreshPromise
   }
   async function handle(request: Request): Promise<Response | null> {
     const url = new URL(request.url)
@@ -215,6 +263,7 @@ export function createAuth(options: {
       return redirect('/', [cleared, sessionCookie(key, 4 * 60 * 60)])
     }
     if (path === '/api/auth/logout' && request.method === 'POST') {
+      if (!isTrustedOrigin(request)) return json({ error: 'Untrusted request origin' }, 403)
       const key = cookie(request, 'encore_session')
       if (key) await sessionRepo.delete(key)
       return new Response(null, { status: 204, headers: { 'Set-Cookie': sessionCookie('', 0) } })
