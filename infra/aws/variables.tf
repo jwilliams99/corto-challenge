@@ -58,3 +58,15 @@ variable "origin_secret_header" {
   sensitive   = true
   description = "Expected value of X-Encore-Origin-Secret header from Cloudflare"
 }
+
+variable "domain" {
+  type        = string
+  default     = "hitsbyencore.com"
+  description = "Domain name for ACM public certificate"
+}
+
+variable "cloudflare_zone_id" {
+  type        = string
+  default     = "178f3dd55590a8903f2004ab3aea3570"
+  description = "Cloudflare Zone ID for ACM DNS validation records"
+}

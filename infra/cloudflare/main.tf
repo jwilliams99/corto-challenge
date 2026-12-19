@@ -1,10 +1,44 @@
 provider "cloudflare" {}
 
-# DNS record pointing the domain to the AWS Application Load Balancer (proxied through Cloudflare edge)
+# Random secret for Cloudflare Tunnel encryption
+resource "random_id" "tunnel_secret" {
+  byte_length = 32
+}
+
+# Cloudflare Zero Trust Tunnel (outbound-only encrypted tunnel)
+resource "cloudflare_zero_trust_tunnel_cloudflared" "encore" {
+  account_id = var.cloudflare_account_id
+  name       = "encore-production-tunnel"
+  secret     = random_id.tunnel_secret.b64_std
+}
+
+# Tunnel ingress configuration routing hitsbyencore.com directly to app container port 3000
+resource "cloudflare_zero_trust_tunnel_cloudflared_config" "encore" {
+  account_id = var.cloudflare_account_id
+  tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.encore.id
+
+  config {
+    warp_routing {
+      enabled = false
+    }
+
+    ingress_rule {
+      hostname = var.domain
+      service  = "http://127.0.0.1:3000"
+    }
+
+    # Catch-all rule (required by Cloudflare Tunnel)
+    ingress_rule {
+      service = "http_status:404"
+    }
+  }
+}
+
+# DNS record pointing hitsbyencore.com to the Cloudflare Tunnel
 resource "cloudflare_record" "encore" {
   zone_id = var.cloudflare_zone_id
   name    = var.domain
-  content = var.alb_dns_name
+  content = "${cloudflare_zero_trust_tunnel_cloudflared.encore.id}.cfargotunnel.com"
   type    = "CNAME"
   proxied = true
   ttl     = 1 # Automatic when proxied
@@ -51,28 +85,5 @@ resource "cloudflare_zero_trust_access_policy" "oauth_callback_bypass" {
 
   include {
     everyone = true
-  }
-}
-
-# Transform rule: Inject custom origin secret header to authenticate traffic at the ALB
-resource "cloudflare_ruleset" "origin_secret_header" {
-  count   = var.origin_secret_header != "" ? 1 : 0
-  zone_id = var.cloudflare_zone_id
-  name    = "Inject Origin Secret Header"
-  kind    = "zone"
-  phase   = "http_request_late_transform"
-
-  rules {
-    action = "rewrite"
-    action_parameters {
-      headers {
-        name      = "X-Encore-Origin-Secret"
-        operation = "set"
-        value     = var.origin_secret_header
-      }
-    }
-    expression  = "true"
-    description = "Add shared secret header for ALB origin verification"
-    enabled     = true
   }
 }

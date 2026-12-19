@@ -16,7 +16,8 @@ variable "domain" {
 
 variable "alb_dns_name" {
   type        = string
-  description = "DNS name of the AWS Application Load Balancer origin"
+  default     = ""
+  description = "Optional legacy DNS name of ALB (superseded by Cloudflare Tunnel)"
 }
 
 variable "session_duration" {

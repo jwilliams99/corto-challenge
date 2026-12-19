@@ -10,6 +10,17 @@ provider "aws" {
   }
 }
 
+provider "cloudflare" {}
+
+module "acm" {
+  source = "./modules/acm"
+
+  project_name       = var.project_name
+  environment        = var.environment
+  domain             = var.domain
+  cloudflare_zone_id = var.cloudflare_zone_id
+}
+
 module "kms" {
   source = "./modules/kms"
 
@@ -64,6 +75,7 @@ module "alb" {
   public_subnet_ids     = module.vpc.public_subnet_ids
   alb_security_group_id = module.security_groups.alb_security_group_id
   origin_secret_header  = var.origin_secret_header
+  certificate_arn       = module.acm.certificate_arn
 }
 
 module "waf" {

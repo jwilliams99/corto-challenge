@@ -121,6 +121,32 @@ resource "aws_ecs_task_definition" "app" {
         retries     = 3
         startPeriod = 20
       }
+    },
+    {
+      name      = "cloudflared"
+      image     = "cloudflare/cloudflared:latest"
+      essential = true
+      command   = ["tunnel", "--no-autoupdate", "run"]
+
+      environment = [
+        { name = "TUNNEL_METRICS", value = "0.0.0.0:2000" }
+      ]
+
+      secrets = [
+        {
+          name      = "TUNNEL_TOKEN"
+          valueFrom = "${var.app_secrets_arn}:CLOUDFLARE_TUNNEL_TOKEN::"
+        }
+      ]
+
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          "awslogs-group"         = aws_cloudwatch_log_group.app.name
+          "awslogs-region"        = "ap-southeast-2"
+          "awslogs-stream-prefix" = "cloudflared"
+        }
+      }
     }
   ])
 

@@ -29,3 +29,9 @@ variable "origin_secret_header" {
   sensitive   = true
   description = "Expected value of X-Encore-Origin-Secret header from Cloudflare"
 }
+
+variable "certificate_arn" {
+  type        = string
+  default     = ""
+  description = "ACM Certificate ARN for HTTPS listener on port 443"
+}
