@@ -64,7 +64,7 @@ export function decryptToken(
   payload: string,
   keyOrWarn?: Buffer | ((message: string) => void),
   warnSink: (message: string) => void = console.warn,
-): string {
+): string | null {
   const key = Buffer.isBuffer(keyOrWarn) ? keyOrWarn : resolveTokenEncryptionKey()
   const warn = typeof keyOrWarn === 'function' ? keyOrWarn : warnSink
   const parts = payload.split(':')
@@ -80,11 +80,11 @@ export function decryptToken(
     return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8')
   } catch {
     // Wrong encryption key or corrupted row. Emit a fixed diagnostic that never
-    // echoes payload or key material, and preserve the degraded pass-through.
+    // echoes payload or key material, and fail closed by returning null.
     warn(
       'encore: session token decryption failed (wrong ENCORE_TOKEN_KEY or corrupted row); stored value returned unchanged',
     )
-    return payload
+    return null
   }
 }
 
@@ -138,10 +138,7 @@ export class KnexSessionRepository implements SessionRepository {
 
     const access = decryptToken(String(row.access), this.encryptionKey, this.warn)
     const refresh = decryptToken(String(row.refresh), this.encryptionKey, this.warn)
-    if (
-      (String(row.access).split(':').length === 3 && access === String(row.access)) ||
-      (String(row.refresh).split(':').length === 3 && refresh === String(row.refresh))
-    ) {
+    if (access === null || refresh === null) {
       await this.delete(key)
       return null
     }
