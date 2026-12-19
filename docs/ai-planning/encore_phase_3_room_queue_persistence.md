@@ -171,11 +171,11 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 ## 📊 Verification matrix
 
 | Evidence required                            | Merge unit | Current state   |
-| -------------------------------------------- | ---------- | --------------- | --- |
+| -------------------------------------------- | ---------- | --------------- |
 | Room and queue Knex migrations with rollback | MU1        | ✅ Complete     |
 | Host authority recovery across reload        | MU2        | ✅ Complete     |
 | Invitation revocation and expiry rejection   | MU3        | ✅ Complete     |
-| Concurrent duplicate request suppression     | MU4        | 🔎 Under Review | \n  |
+| Concurrent duplicate request suppression     | MU4        | 🔎 Under Review |
 
 ## ⚠️ Risks and unresolved decisions
 

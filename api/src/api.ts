@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
 import {
   changeSchema,
+  changeSchemaWithRevision,
   connectionStatusSchema,
   features,
   listenbrainzConsentSchema,
@@ -9,6 +10,7 @@ import {
   previewSchema,
   recommendationSchema,
   roomSchema,
+  updateCurrentSchema,
   modes,
   type Evidence,
   type Party,
@@ -74,21 +76,6 @@ const demoListenbrainzRecent = [
   { id: 'lb-3', title: 'Sun Room', artist: 'Mira Lane' },
 ]
 
-const changeSchemaWithRevision = z
-  .object({
-    track: z.string().min(1).max(40),
-    revision: z.number().int().nonnegative().optional(),
-  })
-  .strict()
-
-const updateCurrentSchema = z
-  .object({
-    dj: z.enum(modes),
-    current: z.string().min(1).max(40),
-    revision: z.number().int().nonnegative().optional(),
-  })
-  .strict()
-
 const token = () => randomBytes(24).toString('base64url')
 const error = (status: number, message: string) => Response.json({ error: message }, { status })
 const missing = () => error(404, 'Room or resource unavailable')
@@ -109,7 +96,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const trackPlayRepo = options.trackPlayRepo ?? new InMemoryTrackPlayRepository()
   const roomRepo = options.roomRepo ?? new InMemoryRoomRepository()
   const invitationRepo = options.invitationRepo ?? new InMemoryInvitationRepository()
-  const queueRepo = options.queueRepo ?? new InMemoryQueueRepository()
+  const queueRepo = options.queueRepo ?? new InMemoryQueueRepository(roomRepo)
   const listening = new Map<string, ListeningConnection>()
   const initializedDemoAccounts = new Set<string>()
   const metaBrainz = createMetaBrainz({
@@ -397,13 +384,19 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (parsed.data.revision !== undefined && parsed.data.revision !== room.revision) {
         return error(409, 'Queue revision conflict')
       }
-      await queueRepo.popTrack(room.id, parsed.data.current)
       const updated = await roomRepo.updateCurrentTrack(
         room.id,
         parsed.data.current,
         parsed.data.dj,
+        parsed.data.revision,
       )
-      if (!updated) return missing()
+      if (!updated) {
+        if (parsed.data.revision !== undefined) {
+          return error(409, 'Queue revision conflict')
+        }
+        return missing()
+      }
+      await queueRepo.popTrack(room.id, parsed.data.current)
       room = updated
       const playedTrack = catalogue.find((t) => t.id === parsed.data.current)
       if (playedTrack) {
@@ -423,22 +416,25 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (parsed.data.revision !== undefined && parsed.data.revision !== room.revision) {
         return error(409, 'Queue revision conflict')
       }
-      const id = parsed.data.track
-      let requests = await queueRepo.getRequests(room.id)
-      if (room.currentTrack !== id && !requests.includes(id)) {
-        const added = await queueRepo.addTrack(room.id, id, account.id)
-        if (added) {
-          const nextRev = await roomRepo.incrementRevision(room.id)
-          if (nextRev !== null) room.revision = nextRev
-          requests = await queueRepo.getRequests(room.id)
+      try {
+        const result = await queueRepo.addTrack(
+          room.id,
+          parsed.data.track,
+          account.id,
+          parsed.data.revision,
+        )
+        return Response.json({
+          current: room.currentTrack,
+          dj: room.dj,
+          requests: result.requests,
+          revision: result.revision,
+        })
+      } catch (err: unknown) {
+        if ((err as Error & { statusCode?: number }).statusCode === 409) {
+          return error(409, 'Queue revision conflict')
         }
+        throw err
       }
-      return Response.json({
-        current: room.currentTrack,
-        dj: room.dj,
-        requests,
-        revision: room.revision,
-      })
     }
     if (req.method === 'POST' && path === '/api/party/recommendation') {
       if (!isHost) return error(403, 'Host access required')

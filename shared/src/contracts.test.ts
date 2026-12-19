@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   changeSchema,
+  changeSchemaWithRevision,
   connectionStatusSchema,
   evidenceSchema,
   features,
@@ -10,6 +11,7 @@ import {
   previewSchema,
   recommendationSchema,
   roomSchema,
+  updateCurrentSchema,
   usernameSchema,
 } from './index.ts'
 
@@ -41,6 +43,16 @@ test('room and change schemas enforce strict bounded input', () => {
   assert.equal(roomSchema.safeParse({ dj: 'Roxy', current: '' }).success, false)
   assert.equal(changeSchema.safeParse({ track: 'x'.repeat(41) }).success, false)
   assert.equal(changeSchema.safeParse({ track: 'sun' }).success, true)
+  assert.equal(changeSchemaWithRevision.safeParse({ track: 'sun', revision: 2 }).success, true)
+  assert.equal(changeSchemaWithRevision.safeParse({ track: 'sun', revision: -1 }).success, false)
+  assert.equal(
+    updateCurrentSchema.safeParse({ dj: 'Roxy', current: 'sun', revision: 3 }).success,
+    true,
+  )
+  assert.equal(
+    updateCurrentSchema.safeParse({ dj: 'Roxy', current: 'sun', revision: -1 }).success,
+    false,
+  )
 })
 
 test('listening and evidence schemas match provider policy shapes', () => {

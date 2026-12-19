@@ -22,8 +22,14 @@ export const modes = ['Roxy', 'Luna', 'Frankie'] as const
 export type DJ = (typeof modes)[number]
 export type Programme = { dj: DJ; tracks: Track[]; reason: string }
 export const changeSchema = z.object({ track: z.string().min(1).max(40) }).strict()
+export const changeSchemaWithRevision = changeSchema
+  .extend({ revision: z.number().int().nonnegative().optional() })
+  .strict()
 export const roomSchema = z
   .object({ dj: z.enum(modes), current: z.string().min(1).max(40) })
+  .strict()
+export const updateCurrentSchema = roomSchema
+  .extend({ revision: z.number().int().nonnegative().optional() })
   .strict()
 export type Party = { current: string; dj: DJ; requests: string[]; revision: number }
 
