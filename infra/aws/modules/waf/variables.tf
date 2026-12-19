@@ -10,6 +10,5 @@ variable "environment" {
 
 variable "alb_arn" {
   type        = string
-  default     = ""
-  description = "Optional ARN of the ALB to associate WAF with"
+  description = "ARN of the Application Load Balancer"
 }
