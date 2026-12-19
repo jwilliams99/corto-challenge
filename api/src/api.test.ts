@@ -1582,3 +1582,136 @@ test('queue mutations reject stale revisions with 409 Conflict and suppress conc
   assert.equal(validBody.current, 'sun')
   assert.equal(validBody.revision, 3)
 })
+
+test('custom DJ endpoints allow CRUD, arbitrary renaming, and enforce 3-DJ limit', async () => {
+  const stack = setup()
+  const user = await signIn(stack, 'custom-dj-user')
+
+  // Initial list is empty
+  const list0 = await stack.api(makeRequest('/api/djs', { cookie: user.sessionCookie }))
+  assert.equal(list0.status, 200)
+  assert.deepEqual(await list0.json(), { djs: [], total: 0, maxAllowed: 3 })
+
+  // Create DJ 1
+  const create1 = await stack.api(
+    makeRequest('/api/djs', {
+      method: 'POST',
+      cookie: user.sessionCookie,
+      body: { name: 'Heavy Metal Luna', prompt: 'Announce heavy metal trivia', style: 'Metal' },
+    }),
+  )
+  assert.equal(create1.status, 201)
+  const dj1 = (await create1.json()) as { id: string; name: string }
+  assert.equal(dj1.name, 'Heavy Metal Luna')
+
+  // Create DJ 2
+  const create2 = await stack.api(
+    makeRequest('/api/djs', {
+      method: 'POST',
+      cookie: user.sessionCookie,
+      body: { name: 'Chill Frankie', prompt: 'Relaxing ambient vibes', style: 'Ambient' },
+    }),
+  )
+  assert.equal(create2.status, 201)
+  const dj2 = (await create2.json()) as { id: string; name: string }
+
+  // Create DJ 3
+  const create3 = await stack.api(
+    makeRequest('/api/djs', {
+      method: 'POST',
+      cookie: user.sessionCookie,
+      body: { name: 'Disco Roxy', prompt: 'High energy disco fever', style: 'Disco' },
+    }),
+  )
+  assert.equal(create3.status, 201)
+
+  // List should now have 3 DJs
+  const list3 = await stack.api(makeRequest('/api/djs', { cookie: user.sessionCookie }))
+  assert.equal(list3.status, 200)
+  const list3Data = (await list3.json()) as { djs: Array<{ name: string }>; total: number }
+  assert.equal(list3Data.total, 3)
+  assert.equal(list3Data.djs.length, 3)
+
+  // Attempting to create a 4th DJ must return 400 Bad Request
+  const create4 = await stack.api(
+    makeRequest('/api/djs', {
+      method: 'POST',
+      cookie: user.sessionCookie,
+      body: { name: 'Excess DJ 4', prompt: 'Should fail', style: 'Pop' },
+    }),
+  )
+  assert.equal(create4.status, 400)
+  const errBody = await create4.json()
+  assert.match(errBody.error, /Maximum of 3 custom DJs/)
+
+  // Update / Rename DJ 1 to an arbitrary name
+  const renameRes = await stack.api(
+    makeRequest(`/api/djs/${dj1.id}`, {
+      method: 'PUT',
+      cookie: user.sessionCookie,
+      body: { name: 'Thrash Metal Luna', style: 'Thrash Metal' },
+    }),
+  )
+  assert.equal(renameRes.status, 200)
+  const renamedDj = (await renameRes.json()) as { name: string; style: string }
+  assert.equal(renamedDj.name, 'Thrash Metal Luna')
+  assert.equal(renamedDj.style, 'Thrash Metal')
+
+  // Delete DJ 2
+  const deleteRes = await stack.api(
+    makeRequest(`/api/djs/${dj2.id}`, {
+      method: 'DELETE',
+      cookie: user.sessionCookie,
+    }),
+  )
+  assert.equal(deleteRes.status, 200)
+
+  // Total should now be 2
+  const listAfterDelete = await (
+    await stack.api(makeRequest('/api/djs', { cookie: user.sessionCookie }))
+  ).json()
+  assert.equal(listAfterDelete.total, 2)
+
+  // Another account cannot access or mutate user's DJs
+  const other = await signIn(stack, 'other-dj-user')
+  const unauthorizedPut = await stack.api(
+    makeRequest(`/api/djs/${dj1.id}`, {
+      method: 'PUT',
+      cookie: other.sessionCookie,
+      body: { name: 'Hacked DJ' },
+    }),
+  )
+  assert.equal(unauthorizedPut.status, 404)
+})
+
+test('GET /api/profile returns synthesised musical taste profile derived from play history', async () => {
+  const stack = setup()
+  const user = await signIn(stack, 'profile-user')
+
+  // Record some plays
+  const room = await createRoom(stack, user.sessionCookie)
+  await stack.api(
+    makeRequest('/api/party/current', {
+      method: 'POST',
+      cookie: user.sessionCookie,
+      token: room.guest,
+      body: { current: 'midnight', dj: 'Roxy' },
+    }),
+  )
+  await stack.api(
+    makeRequest('/api/party/current', {
+      method: 'POST',
+      cookie: user.sessionCookie,
+      token: room.guest,
+      body: { current: 'pulse', dj: 'Roxy' },
+    }),
+  )
+
+  const profileRes = await stack.api(makeRequest('/api/profile', { cookie: user.sessionCookie }))
+  assert.equal(profileRes.status, 200)
+  const profile = (await profileRes.json()) as {
+    profile: { topGenres: string[]; discoveryPosture: string }
+  }
+  assert.ok(Array.isArray(profile.profile.topGenres))
+  assert.equal(profile.profile.discoveryPosture, 'balanced')
+})
