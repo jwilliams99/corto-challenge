@@ -52,20 +52,23 @@ export class KnexListeningItemRepository implements ListeningItemRepository {
     let count = 0
     for (const item of items) {
       const id = randomBytes(16).toString('base64url')
+      const title = item.title.trim().slice(0, 200)
+      const artist = item.artist.trim().slice(0, 200)
+      const itemKey = item.id.trim().slice(0, 128)
       await this.db('listening_items')
         .insert({
           id,
           account_id: accountId,
           provider,
-          item_key: item.id,
-          title: item.title,
-          artist: item.artist,
+          item_key: itemKey,
+          title,
+          artist,
           played_at: item.playedAt ? new Date(item.playedAt) : null,
         })
         .onConflict(['account_id', 'provider', 'item_key'])
         .merge({
-          title: item.title,
-          artist: item.artist,
+          title,
+          artist,
           played_at: item.playedAt ? new Date(item.playedAt) : null,
           imported_at: this.db.fn.now(),
         })
@@ -138,6 +141,9 @@ export class InMemoryListeningItemRepository implements ListeningItemRepository 
   ): Promise<ListeningItemRecord[]> {
     return Array.from(this.items.values())
       .filter((i) => i.accountId === accountId && i.provider === provider)
+      .sort(
+        (a, b) => b.importedAt.localeCompare(a.importedAt) || a.itemKey.localeCompare(b.itemKey),
+      )
       .slice(0, limit)
   }
 

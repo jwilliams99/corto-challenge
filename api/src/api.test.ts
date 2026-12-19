@@ -1003,6 +1003,106 @@ test('recommendation validates and returns grounded model output', async () => {
   assert.equal(String(modelRequest.init?.body).includes('test-key'), false)
 })
 
+test('scope leak: model inputs exclude imported Spotify listening_items', async () => {
+  let modelRequest: { url: string; init?: RequestInit } | undefined
+  const spotifyTrackTitle = 'Exclusive Spotify Secret'
+  const spotifyArtistName = 'Confidential Spotify Artist'
+
+  const stack = setup({
+    openRouter: { apiKey: 'test-key', model: 'test/model' },
+    handler: async (url, init) => {
+      if (url.startsWith('https://api.spotify.com/v1/me/player/recently-played')) {
+        return json({
+          items: [
+            {
+              track: {
+                id: 'sp-confidential-1',
+                name: spotifyTrackTitle,
+                artists: [{ name: spotifyArtistName }],
+              },
+            },
+          ],
+        })
+      }
+      if (url.startsWith('https://api.listenbrainz.org/')) {
+        return json({
+          payload: {
+            listens: [
+              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+            ],
+          },
+        })
+      }
+      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
+        modelRequest = { url, init }
+        return json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  trackId: 'sun',
+                  evidenceIds: ['lb-1'],
+                  reason: 'Shares an artist with your recent listen.',
+                }),
+              },
+            },
+          ],
+        })
+      }
+      throw new Error('unexpected api fetch ' + url)
+    },
+  })
+
+  const owner = await signIn(stack, 'scope-leak-owner')
+
+  // Import Spotify items via GET /api/listening/spotify
+  const spotifyRes = await stack.api(
+    makeRequest('/api/listening/spotify', { cookie: owner.sessionCookie }),
+  )
+  assert.equal(spotifyRes.status, 200)
+
+  // Verify it was stored in listening_items
+  const historyRes = await stack.api(
+    makeRequest('/api/listening/history?provider=spotify', { cookie: owner.sessionCookie }),
+  )
+  assert.equal(historyRes.status, 200)
+  const historyBody = await historyRes.json()
+  assert.ok(historyBody.items.some((i: { title: string }) => i.title === spotifyTrackTitle))
+
+  // Connect ListenBrainz with AI sharing enabled
+  await connectListenBrainz(stack, owner.sessionCookie, true)
+
+  // Call recommendation
+  const keys = await createRoom(stack, owner.sessionCookie)
+  const recRes = await stack.api(
+    makeRequest('/api/party/recommendation', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+      body: {},
+    }),
+  )
+  assert.equal(recRes.status, 200)
+
+  // Verify model payload strictly excludes Spotify data
+  assert.ok(modelRequest)
+  const bodyString = String(modelRequest.init?.body)
+  assert.equal(bodyString.includes(spotifyTrackTitle), false)
+  assert.equal(bodyString.includes(spotifyArtistName), false)
+  assert.equal(bodyString.includes('sp-confidential-1'), false)
+
+  const body = JSON.parse(bodyString)
+  const userPayload = JSON.parse(body.messages[1].content)
+  const evidenceIds = userPayload.evidence.map((item: { id: string }) => item.id)
+  assert.deepEqual(evidenceIds, ['lb-1'])
+  for (const item of userPayload.evidence) {
+    assert.equal(item.source, 'listenbrainz')
+    assert.notEqual(item.title, spotifyTrackTitle)
+    assert.notEqual(item.artist, spotifyArtistName)
+  }
+})
+
 test('invalid model output falls back and stale revisions discard model output', async () => {
   const stack = setup({
     openRouter: { apiKey: 'test-key', model: 'test/model' },

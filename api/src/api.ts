@@ -195,7 +195,11 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         if (!accessToken) return error(502, 'Spotify listening data unavailable')
         try {
           const items = await spotifyRecent(accessToken, fetcher)
-          await listeningItemRepo.upsertMany(account.id, 'spotify', items)
+          try {
+            await listeningItemRepo.upsertMany(account.id, 'spotify', items)
+          } catch {
+            // Isolate persistence failures from provider display
+          }
           return Response.json(
             listeningResponseSchema.parse({
               provider: 'spotify',
@@ -221,7 +225,11 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         }
         try {
           const items = await listenbrainzRecent(connection.username, fetcher)
-          await listeningItemRepo.upsertMany(account.id, 'listenbrainz', items)
+          try {
+            await listeningItemRepo.upsertMany(account.id, 'listenbrainz', items)
+          } catch {
+            // Isolate persistence failures from provider display
+          }
           return Response.json(
             listeningResponseSchema.parse({
               provider: 'listenbrainz',

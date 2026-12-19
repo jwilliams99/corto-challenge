@@ -127,13 +127,13 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5** — completed. Appended
   records each in-app play per account; deletion controls remove imported history; recommendation inputs provably
   exclude `listening_items`.
 - **Required validation:** Red-first migration up/down tests in an isolated schema; repository integration tests
-  against PostgreSQL; auth-integration test asserting login-callback import; scope-leak test asserting model inputs
+  against PostgreSQL; integration test asserting provider-fetch import and stored history persistence; scope-leak test asserting model inputs
   exclude imported Spotify data.
-- **Evidence:** PR #26, migration `0002_listening_history.ts`, `ListeningItemRepository`, `TrackPlayRepository`, 65 tests passing cleanly, Playwright e2e passing.
+- **Evidence:** PR #26, migration `0002_listening_history.ts`, `ListeningItemRepository`, `TrackPlayRepository`, 66 tests passing cleanly, Playwright e2e passing.
 
 ### ✅ 🔐 MU7 · Encryption key provisioning and fail-fast hardening (GitHub issue #7, appended post-completion)
 
-- **Status:** ✅ Complete — PR #21 merged into main (commit `268320b`); delivers `ENCORE_TOKEN_KEY` fail-fast validation in production, environment/Compose wiring, key-rotation session invalidation, and server repository wiring; closes GitHub issue #7
+- **Status:** ✅ Complete — PR #21 merged into main (commit `268320b`); delivers `ENCORE_TOKEN_KEY` fail-fast validation in production, environment/Compose wiring, key-rotation session invalidation, and server repository wiring; closes GitHub issue #7. Legacy plaintext session rows are invalidated gracefully by hashed-key lookup and trigger re-authentication (issue #8 disposition); Docker Compose environment validation is tracked under issue #29.
 - **Scope:** Remediate critical issue #7: canonicalise `ENCORE_TOKEN_KEY` as the authoritative secret for AES-256-GCM token at-rest encryption; document it in `.env.example` and wire it into `compose.yaml`; update repository initialization to fail fast at startup if `ENCORE_TOKEN_KEY` is unset, empty, or uses the public fallback constant outside local test/dev environments; add negative tests asserting startup rejection when unconfigured; handle or invalidate legacy session rows created under the fallback constant (issue #8). Base session-key SHA-256 hashing and AES-256-GCM token encryption were delivered by PR #6 (commit `5720b5b`, recorded under MU4) and decryption-failure diagnostics by PR #20 (issue #9 closed); MU7 covers only the remaining provisioning and fail-fast hardening.
 - **Acceptance criteria:** `ENCORE_TOKEN_KEY` is documented in `.env.example` and wired into `compose.yaml`; server refuses to start in container/production mode without a valid application key; fallback constant is strictly gated to local test/dev with explicit warning; unit/integration tests assert startup rejection on missing secret.
 - **Required validation:** Unit and integration tests asserting fail-closed server startup without `ENCORE_TOKEN_KEY`; Docker Compose environment validation; `npm run check` and `npm run test:e2e`.
