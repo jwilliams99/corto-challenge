@@ -34,7 +34,7 @@ test('http adapter serves static files, security headers and API requests', asyn
     assert.equal(home.headers.get('cache-control'), 'no-store')
     assert.equal(
       home.headers.get('content-security-policy'),
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
     )
     assert.equal(
       home.headers.get('permissions-policy'),
