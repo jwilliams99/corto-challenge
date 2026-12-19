@@ -4,6 +4,7 @@ import {
   formatAnnouncement,
   playAnnouncement,
   cancelAnnouncement,
+  executeQueueTransition,
   type MockSpeechSynthesis,
   type MockSpeechSynthesisUtterance,
 } from './announcements.ts'
@@ -130,4 +131,82 @@ test('playAnnouncement cancels in-flight speech on timeout to prevent audio over
   assert.equal(result.cancelled, true)
   assert.equal(synth.cancelled, 2, 'Must call cancel on timeout to silence speech')
   assert.equal(synth.spoken[0].onend, null, 'Must detach onend handler on timeout')
+})
+
+test('executeQueueTransition stops prior audio before announcement and preserves new playback stop handle without premature silencing', async () => {
+  const callOrder: string[] = []
+  let previewAudioStopped = false
+
+  const result = await executeQueueTransition({
+    announcementText: 'Roxy announcing Sun Room: Great song.',
+    voiceEnabled: true,
+    stopPriorAudio: () => {
+      callOrder.push('stopPriorAudio')
+    },
+    playAnnouncement: async () => {
+      callOrder.push('playAnnouncement')
+      return { cancelled: false }
+    },
+    changeTrack: async () => {
+      callOrder.push('changeTrack')
+    },
+    initiatePlayback: async () => {
+      callOrder.push('initiatePlayback')
+      return {
+        label: 'Playing Spotify Audio Preview Clip (30s fallback)',
+        stop: () => {
+          previewAudioStopped = true
+        },
+      }
+    },
+    isStale: () => false,
+    onStatus: (status) => {
+      callOrder.push(`status:${status}`)
+    },
+  })
+
+  assert.equal(result.success, true)
+  assert.equal(
+    previewAudioStopped,
+    false,
+    'Preview audio stop handle must NOT be invoked by the queue transition',
+  )
+  assert.ok(result.stopHandle, 'Stop handle must be preserved for subsequent user stop/change')
+  assert.deepEqual(callOrder, [
+    'stopPriorAudio',
+    'playAnnouncement',
+    'changeTrack',
+    'initiatePlayback',
+    'status:Playing Spotify Audio Preview Clip (30s fallback)',
+  ])
+})
+
+test('executeQueueTransition clears status and aborts before track change or playback when announcement is cancelled', async () => {
+  const callOrder: string[] = []
+
+  const result = await executeQueueTransition({
+    announcementText: 'Roxy announcing Sun Room: Great song.',
+    voiceEnabled: true,
+    stopPriorAudio: () => {
+      callOrder.push('stopPriorAudio')
+    },
+    playAnnouncement: async () => {
+      callOrder.push('playAnnouncement')
+      return { cancelled: true }
+    },
+    changeTrack: async () => {
+      callOrder.push('changeTrack')
+    },
+    initiatePlayback: async () => {
+      callOrder.push('initiatePlayback')
+      return { label: 'Playing' }
+    },
+    isStale: () => false,
+    onStatus: (status) => {
+      callOrder.push(`status:${status}`)
+    },
+  })
+
+  assert.equal(result.success, false)
+  assert.deepEqual(callOrder, ['stopPriorAudio', 'playAnnouncement', 'status:'])
 })
