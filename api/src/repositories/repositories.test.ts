@@ -222,7 +222,6 @@ test('createAuth persists sessions to PostgreSQL surviving auth instance restart
   }
 })
 
-<<<<<<< HEAD
 test('decryptToken round-trips encrypted payloads and passes legacy plaintext through silently', () => {
   const warnings: string[] = []
   const warn = (message: string) => warnings.push(message)
@@ -254,7 +253,9 @@ test('decryptToken warns once with a non-sensitive diagnostic when decryption fa
   assert.match(warnings[0], /decryption failed/)
   for (const part of [iv, tamperedTag, ciphertext, 'access-token-value']) {
     assert.ok(!warnings[0].includes(part))
-=======
+  }
+})
+
 test('resolveTokenEncryptionKey fails fast when key is missing in production', () => {
   assert.throws(
     () => resolveTokenEncryptionKey({ NODE_ENV: 'production' }),
@@ -280,8 +281,9 @@ test('KnexSessionRepository invalidates sessions and returns null when key rotat
   const accountRepo = new KnexAccountRepository(db)
   const keyA = 'key-A-secret-value-32-bytes-long!'
   const keyB = 'key-B-secret-value-32-bytes-long!'
-  const sessionRepoA = new KnexSessionRepository(db, { tokenKey: keyA })
-  const sessionRepoB = new KnexSessionRepository(db, { tokenKey: keyB })
+  const silentWarn = () => {}
+  const sessionRepoA = new KnexSessionRepository(db, { tokenKey: keyA, warn: silentWarn })
+  const sessionRepoB = new KnexSessionRepository(db, { tokenKey: keyB, warn: silentWarn })
 
   try {
     const account = await repoCreateAccount(accountRepo, 'sp-rotated-user', 'Rotated User')
@@ -312,10 +314,8 @@ test('KnexSessionRepository invalidates sessions and returns null when key rotat
       await db('accounts').where({ id: account.id }).delete()
     }
     await closeDb()
->>>>>>> c317bb2 (test(security): add failing tests for encryption-key provisioning and fail-fast [tdd-red])
   }
 })
-
 async function repoCreateAccount(repo: KnexAccountRepository, spotifyId: string, name: string) {
   return repo.upsertBySpotifyId(spotifyId, name)
 }

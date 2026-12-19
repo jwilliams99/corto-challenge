@@ -39,6 +39,11 @@ export function resolveTokenEncryptionKey(env: NodeJS.ProcessEnv = process.env):
     if (isProd) {
       throw new Error('ENCORE_TOKEN_KEY is required in production')
     }
+    if (env.NODE_ENV !== 'test') {
+      console.warn(
+        'encore: ENCORE_TOKEN_KEY unset; using development fallback encryption key. Never use in production.',
+      )
+    }
     return createHash('sha256').update(DEV_FALLBACK_SECRET).digest()
   }
   if (key === DEV_FALLBACK_SECRET && isProd) {
@@ -57,9 +62,11 @@ export function encryptToken(plain: string, key = resolveTokenEncryptionKey()): 
 
 export function decryptToken(
   payload: string,
-  key = resolveTokenEncryptionKey(),
-  warn: (message: string) => void = console.warn,
+  keyOrWarn?: Buffer | ((message: string) => void),
+  warnSink: (message: string) => void = console.warn,
 ): string {
+  const key = Buffer.isBuffer(keyOrWarn) ? keyOrWarn : resolveTokenEncryptionKey()
+  const warn = typeof keyOrWarn === 'function' ? keyOrWarn : warnSink
   const parts = payload.split(':')
   // Legacy plaintext rows predate token encryption; silent pass-through is expected.
   if (parts.length !== 3) return payload
@@ -84,14 +91,19 @@ export function decryptToken(
 export class KnexSessionRepository implements SessionRepository {
   private readonly db: Knex
   private readonly encryptionKey: Buffer
+  private readonly warn: (message: string) => void
 
-  constructor(db: Knex, options: { tokenKey?: string | Buffer } = {}) {
+  constructor(
+    db: Knex,
+    options: { tokenKey?: string | Buffer; warn?: (message: string) => void } = {},
+  ) {
     this.db = db
     this.encryptionKey = options.tokenKey
       ? typeof options.tokenKey === 'string'
         ? createHash('sha256').update(options.tokenKey).digest()
         : options.tokenKey
       : resolveTokenEncryptionKey()
+    this.warn = options.warn ?? console.warn
   }
 
   async create(key: string, data: CreateSessionInput): Promise<void> {
@@ -124,8 +136,8 @@ export class KnexSessionRepository implements SessionRepository {
 
     if (!row) return null
 
-    const access = decryptToken(String(row.access), this.encryptionKey)
-    const refresh = decryptToken(String(row.refresh), this.encryptionKey)
+    const access = decryptToken(String(row.access), this.encryptionKey, this.warn)
+    const refresh = decryptToken(String(row.refresh), this.encryptionKey, this.warn)
     if (
       (String(row.access).split(':').length === 3 && access === String(row.access)) ||
       (String(row.refresh).split(':').length === 3 && refresh === String(row.refresh))
