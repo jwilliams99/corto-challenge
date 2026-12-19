@@ -1,3 +1,8 @@
+output "kms_key_arn" {
+  value       = module.kms.kms_key_arn
+  description = "KMS Key ARN for encryption at rest"
+}
+
 output "vpc_id" {
   value       = module.vpc.vpc_id
   description = "ID of the VPC"
@@ -31,4 +36,34 @@ output "postgres_security_group_id" {
 output "efs_security_group_id" {
   value       = module.security_groups.efs_security_group_id
   description = "Security group ID for Amazon EFS mount targets"
+}
+
+output "efs_file_system_id" {
+  value       = module.efs.file_system_id
+  description = "EFS File System ID"
+}
+
+output "efs_postgres_access_point_id" {
+  value       = module.efs.access_point_id
+  description = "EFS Access Point ID for PostgreSQL container"
+}
+
+output "waf_web_acl_id" {
+  value       = module.waf.web_acl_id
+  description = "AWS WAF WebACL ID"
+}
+
+output "ecs_execution_role_arn" {
+  value       = module.iam.ecs_execution_role_arn
+  description = "ECS Task Execution Role ARN"
+}
+
+output "ecs_task_role_arn" {
+  value       = module.iam.ecs_task_role_arn
+  description = "ECS Task Role ARN"
+}
+
+output "github_deploy_role_arn" {
+  value       = module.iam.github_deploy_role_arn
+  description = "GitHub Actions OIDC Deployment Role ARN"
 }

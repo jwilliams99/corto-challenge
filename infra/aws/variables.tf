@@ -39,3 +39,15 @@ variable "availability_zones" {
   default     = ["ap-southeast-2a", "ap-southeast-2b"]
   description = "Availability zones for subnets"
 }
+
+variable "github_repo" {
+  type        = string
+  default     = "jwilliams99/corto-challenge"
+  description = "GitHub repository (owner/repo) for OIDC deployment role"
+}
+
+variable "github_branch" {
+  type        = string
+  default     = "main"
+  description = "GitHub branch allowed to deploy via OIDC"
+}
