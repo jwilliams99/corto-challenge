@@ -30,9 +30,11 @@ const strictTransportSecurity = 'max-age=63072000; includeSubDomains; preload'
 
 export function createEncoreServer(
   api: (request: Request) => Promise<Response>,
-  options: { root?: string } = {},
+  options: { root?: string; executionTimeoutMs?: number } = {},
 ): Server {
   const root = resolve(options.root ?? 'ui/out')
+  const executionTimeoutMs = options.executionTimeoutMs ?? 10000
+
   const server = createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
@@ -83,22 +85,41 @@ export function createEncoreServer(
         const effectiveProto = req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'
         const requestUrl = new URL(`${effectiveProto}://${effectiveHost}${req.url}`)
         try {
-          const response = await api(
-            new Request(requestUrl, {
-              method: req.method,
-              headers,
-              body: length ? Buffer.concat(chunks) : undefined,
-              signal: AbortSignal.timeout(10000),
-            }),
-          )
-          const outgoing = Object.fromEntries(response.headers)
-          delete outgoing['set-cookie']
-          const cookies = response.headers.getSetCookie()
-          if (cookies.length) res.setHeader('Set-Cookie', cookies)
-          res.writeHead(response.status, outgoing)
-          res.end(Buffer.from(await response.arrayBuffer()))
-          return
-        } catch (apiError) {
+          const controller = new AbortController()
+          const timeoutId = setTimeout(() => controller.abort(), executionTimeoutMs)
+          try {
+            const apiPromise = api(
+              new Request(requestUrl, {
+                method: req.method,
+                headers,
+                body: length ? Buffer.concat(chunks) : undefined,
+                signal: controller.signal,
+              }),
+            )
+            const timeoutPromise = new Promise<never>((_, reject) => {
+              controller.signal.addEventListener('abort', () => {
+                const err = new Error('Gateway Timeout')
+                err.name = 'TimeoutError'
+                reject(err)
+              })
+            })
+            const response = await Promise.race([apiPromise, timeoutPromise])
+            clearTimeout(timeoutId)
+            const outgoing = Object.fromEntries(response.headers)
+            delete outgoing['set-cookie']
+            const cookies = response.headers.getSetCookie()
+            if (cookies.length) res.setHeader('Set-Cookie', cookies)
+            res.writeHead(response.status, outgoing)
+            res.end(Buffer.from(await response.arrayBuffer()))
+            return
+          } finally {
+            clearTimeout(timeoutId)
+          }
+        } catch (apiError: unknown) {
+          if ((apiError as Error)?.name === 'TimeoutError') {
+            console.error(`Encore: API request timed out on ${req.method} ${url.pathname}`)
+            return fail(504, 'Gateway Timeout')
+          }
           console.error(`Encore: API request error on ${req.method} ${url.pathname}:`, apiError)
           return fail(500, 'Internal Server Error')
         }
@@ -119,9 +140,11 @@ export function createEncoreServer(
     }
   })
 
-  // Protect against Slowloris and hanging streams
+  // Protect against Slowloris and hanging streams with correct timeout ordering:
+  // keepAliveTimeout (5s) < headersTimeout (8s) <= requestTimeout (10s)
+  server.keepAliveTimeout = 5000
+  server.headersTimeout = 8000
   server.requestTimeout = 10000
-  server.headersTimeout = 12000
 
   return server
 }

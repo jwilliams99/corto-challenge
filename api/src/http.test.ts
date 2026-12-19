@@ -111,7 +111,8 @@ test('http adapter configures ordered keepAliveTimeout < headersTimeout <= reque
   assert.equal(server.headersTimeout, 8000, 'server.headersTimeout must be 8000ms')
   assert.equal(server.requestTimeout, 10000, 'server.requestTimeout must be 10000ms')
   assert.ok(
-    server.keepAliveTimeout < server.headersTimeout && server.headersTimeout <= server.requestTimeout,
+    server.keepAliveTimeout < server.headersTimeout &&
+      server.headersTimeout <= server.requestTimeout,
     'keepAliveTimeout < headersTimeout <= requestTimeout must hold so headersTimeout is not inert',
   )
 })
