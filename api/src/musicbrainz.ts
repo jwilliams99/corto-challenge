@@ -54,8 +54,7 @@ export function createMetaBrainz(options: MetaBrainzOptions) {
   function start(accountId: string, shareForAi: boolean): Response {
     const now = clock()
     for (const [key, value] of pending) if (value.expires <= now) pending.delete(key)
-    if (pending.size >= 200)
-      return Response.json({ error: 'Sign-in busy. Try again.' }, { status: 429 })
+    while (pending.size >= 1000) pending.delete(pending.keys().next().value!)
     const state = random(24)
     const verifier = random()
     pending.set(state, { verifier, accountId, shareForAi, expires: now + 600000 })

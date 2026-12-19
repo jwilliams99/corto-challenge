@@ -835,6 +835,21 @@ test('MetaBrainz OAuth rejects unconfigured, denied, invalid, expired, failed an
   }
 })
 
+test('MetaBrainz OAuth start does not lock out sign-in after 200 requests (no DoS cap)', async () => {
+  const stack = setup()
+  const { sessionCookie } = await signIn(stack, 'start-dos')
+  for (let i = 0; i < 205; i++) {
+    const response = await stack.api(
+      makeRequest('/api/auth/musicbrainz/start', { cookie: sessionCookie }),
+    )
+    assert.equal(
+      response.status,
+      302,
+      `MetaBrainz start request ${i + 1} should succeed and redirect without 429 DoS`,
+    )
+  }
+})
+
 test('provider failures and empty listening states return graceful responses', async () => {
   const stack = setup({ handler: listeningHandler('fail') })
   const { sessionCookie } = await signIn(stack, 'a')

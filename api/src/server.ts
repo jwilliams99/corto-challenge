@@ -1,3 +1,7 @@
+import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
+import type { Server } from 'node:http'
+import type { Knex } from 'knex'
 import { createApi } from './api.ts'
 import { createAuth } from './auth.ts'
 import { getDb } from './db/connection.ts'
@@ -7,35 +11,67 @@ import { KnexSessionRepository } from './repositories/session-repository.ts'
 import { KnexListeningItemRepository } from './repositories/listening-item-repository.ts'
 import { KnexTrackPlayRepository } from './repositories/track-play-repository.ts'
 
-const db = getDb()
-const accountRepo = new KnexAccountRepository(db)
-const sessionRepo = new KnexSessionRepository(db)
-const listeningItemRepo = new KnexListeningItemRepository(db)
-const trackPlayRepo = new KnexTrackPlayRepository(db)
+export type ServerOptions = {
+  db?: Knex
+  port?: number
+  host?: string
+}
 
-const auth = createAuth({
-  clientId: process.env.SPOTIFY_CLIENT_ID ?? '',
-  redirectUri: process.env.SPOTIFY_REDIRECT_URI ?? '',
-  accountRepo,
-  sessionRepo,
-})
-const api = createApi(auth, {
-  listeningItemRepo,
-  trackPlayRepo,
-  openRouter: {
-    apiKey: process.env.OPENROUTER_API_KEY ?? '',
-    model: process.env.OPENROUTER_MODEL ?? '',
-  },
-  metaBrainz: {
-    clientId: process.env.METABRAINZ_CLIENT_ID ?? '',
-    clientSecret: process.env.METABRAINZ_CLIENT_SECRET ?? '',
-    redirectUri:
-      process.env.METABRAINZ_REDIRECT_URI ?? 'http://127.0.0.1:3000/api/auth/musicbrainz/callback',
-  },
-})
-const server = createEncoreServer(api)
-server.listen(Number(process.env.PORT || 3000), process.env.HOST || '127.0.0.1', () => {
-  const address = server.address()
-  if (address && typeof address === 'object')
-    console.log('Encore listening at http://' + address.address + ':' + address.port)
-})
+export async function startServer(options: ServerOptions = {}): Promise<Server> {
+  const db = options.db ?? getDb()
+  const [batchNo, log] = await db.migrate.latest()
+  if (log.length > 0) {
+    console.log(`Encore: applied ${log.length} migration(s) (batch ${batchNo}): ${log.join(', ')}`)
+  }
+
+  const accountRepo = new KnexAccountRepository(db)
+  const sessionRepo = new KnexSessionRepository(db)
+  const listeningItemRepo = new KnexListeningItemRepository(db)
+  const trackPlayRepo = new KnexTrackPlayRepository(db)
+
+  const auth = createAuth({
+    clientId: process.env.SPOTIFY_CLIENT_ID ?? '',
+    redirectUri: process.env.SPOTIFY_REDIRECT_URI ?? '',
+    accountRepo,
+    sessionRepo,
+  })
+  const api = createApi(auth, {
+    listeningItemRepo,
+    trackPlayRepo,
+    openRouter: {
+      apiKey: process.env.OPENROUTER_API_KEY ?? '',
+      model: process.env.OPENROUTER_MODEL ?? '',
+    },
+    metaBrainz: {
+      clientId: process.env.METABRAINZ_CLIENT_ID ?? '',
+      clientSecret: process.env.METABRAINZ_CLIENT_SECRET ?? '',
+      redirectUri:
+        process.env.METABRAINZ_REDIRECT_URI ??
+        'http://127.0.0.1:3000/api/auth/musicbrainz/callback',
+    },
+  })
+  const server = createEncoreServer(api)
+  const port = options.port ?? Number(process.env.PORT || 3000)
+  const host = options.host ?? (process.env.HOST || '127.0.0.1')
+
+  await new Promise<void>((resolveListener, rejectListener) => {
+    server.once('error', rejectListener)
+    server.listen(port, host, () => {
+      server.removeListener('error', rejectListener)
+      const address = server.address()
+      if (address && typeof address === 'object') {
+        console.log('Encore listening at http://' + address.address + ':' + address.port)
+      }
+      resolveListener()
+    })
+  })
+
+  return server
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  startServer().catch((err) => {
+    console.error('Encore: failed to start server:', err)
+    process.exit(1)
+  })
+}
