@@ -114,6 +114,19 @@ test('connection status and recommendation schemas validate shapes', () => {
   )
   assert.equal(
     recommendationSchema.safeParse({
+      trackId: 'since-u-been-gone',
+      title: 'Since U Been Gone',
+      artist: 'Kelly Clarkson',
+      dj: 'Custom Metalhead',
+      reason: 'Shares upbeat tempo and power.',
+      evidenceIds: ['lb-1'],
+      source: 'model',
+      revision: 4,
+    }).success,
+    true,
+  )
+  assert.equal(
+    recommendationSchema.safeParse({
       trackId: 'sun',
       dj: 'Roxy',
       reason: 'x',
@@ -137,4 +150,5 @@ test('centralized domain and protocol constants are exported and match invariant
   assert.equal(shared.MAX_PROVIDER_RECENT_ITEMS, 20)
   assert.equal(shared.PROVIDER_TIMEOUT_MS, 10000)
   assert.equal(shared.OPENROUTER_TIMEOUT_MS, 15000)
+  assert.match(shared.GENRE_CONTINUITY_PROMPT, /genre and musical continuity/i)
 })

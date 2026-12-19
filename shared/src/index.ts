@@ -10,6 +10,8 @@ export const MAX_TOTAL_ACTIVE_ROOMS = 100
 export const MAX_PROVIDER_RECENT_ITEMS = 20
 export const PROVIDER_TIMEOUT_MS = 10000
 export const OPENROUTER_TIMEOUT_MS = 15000
+export const GENRE_CONTINUITY_PROMPT =
+  'Maintain genre and musical continuity with the currently playing track and room vibe. Propose real songs that seamlessly fit the mood and energy while respecting listeners’ permitted listening tastes.'
 
 export const features = ['concerts', 'merch'] as const
 export type Feature = (typeof features)[number]
@@ -89,8 +91,10 @@ export const connectionStatusSchema = z.object({
 export type ConnectionStatus = z.infer<typeof connectionStatusSchema>
 
 export const recommendationSchema = z.object({
-  trackId: z.string().min(1).max(40),
-  dj: z.enum(modes),
+  trackId: z.string().min(1).max(64),
+  title: z.string().min(1).max(200).optional(),
+  artist: z.string().min(1).max(200).optional(),
+  dj: z.string().min(1).max(64),
   reason: z.string().min(1).max(MAX_DJ_REASON_LENGTH),
   evidenceIds: z.array(z.string()).max(10),
   source: z.enum(['model', 'fallback']),
