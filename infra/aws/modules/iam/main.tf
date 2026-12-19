@@ -50,19 +50,9 @@ resource "aws_iam_role" "ecs_task" {
   }
 }
 
-# GitHub Actions OIDC Provider
-data "tls_certificate" "github" {
-  url = "https://token.actions.githubusercontent.com/.well-known/openid-configuration"
-}
-
-resource "aws_iam_openid_connect_provider" "github" {
-  url             = "https://token.actions.githubusercontent.com"
-  client_id_list  = ["sts.amazonaws.com"]
-  thumbprint_list = [data.tls_certificate.github.certificates[0].sha1_fingerprint]
-
-  tags = {
-    Name = "github-actions-oidc"
-  }
+# Reference the account's existing GitHub Actions OIDC provider
+locals {
+  github_oidc_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:oidc-provider/token.actions.githubusercontent.com"
 }
 
 # GitHub Actions Deployment Role strictly scoped to repo and main branch
@@ -75,7 +65,7 @@ resource "aws_iam_role" "github_deploy" {
       {
         Effect = "Allow"
         Principal = {
-          Federated = aws_iam_openid_connect_provider.github.arn
+          Federated = local.github_oidc_arn
         }
         Action = "sts:AssumeRoleWithWebIdentity"
         Condition = {
