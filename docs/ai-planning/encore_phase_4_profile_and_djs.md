@@ -251,7 +251,7 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
   Status: 🧪 Testing
   Implementation action: Add UI screens for viewing user taste fingerprint, listing active DJs (with 3-slot indicator), creating/renaming/editing custom DJ prompts, and selecting room DJ.
   Verification action: Component tests and Playwright browser journey check.
-  Evidence: ui/app/page.tsx, ui/app/logic.ts, and ui/app/style.css adding dedicated Profile & DJs view displaying user musical taste fingerprint, discovery posture, and genre affinities; 3-slot custom DJ indicator and list with inline rename and delete using centralized MAX_CUSTOM_DJS_PER_ACCOUNT; creation form enforcing 3-slot quota; host room DJ selector integrating custom DJs alongside presets with non-negative programme index resolution and harmonized brief copy; Spotify track attribution backlinks; 133 tests passing cleanly, Playwright e2e green exercising profile, DJ creation, rename, room selection, guest room view, and deletion.
+  Evidence: ui/app/page.tsx, ui/app/logic.ts, and ui/app/style.css adding dedicated Profile & DJs view displaying user musical taste fingerprint, discovery posture, and genre affinities; 3-slot custom DJ indicator and list with inline rename and delete using centralized MAX_CUSTOM_DJS_PER_ACCOUNT; creation form enforcing 3-slot quota; host room DJ selector integrating custom DJs alongside presets with non-negative programme index resolution and harmonized brief copy; Spotify track attribution backlinks; 133 tests passing cleanly, Playwright e2e green exercising host-side profile and custom-DJ journeys (including host-action persistence of a custom room DJ across track changes, plus the preset-hosted guest journey; guest-side coverage while a custom DJ hosts is deferred under issue #139).
 
 ### Validation boundary
 
@@ -287,18 +287,18 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 ### Forward obligations disposition and Web Playback SDK device lifecycle deferral
 
-- Date: 2026-12-19 23:45 Australia/Sydney
+- Date: 2026-12-20T09:46:40+11:00 (2026-12-19T22:46:40Z)
 - Recorded by: Oz agent (Warp)
 - Deviation: Formally reconciles and supersedes the MU4 deferral ("Spotify Web Playback SDK device lifecycle deferral to MU6") and disposes of all open Phase 4 forward obligations:
   1. **Web Playback SDK in-browser Player device lifecycle & client token exchange**: Formally deferred from MU6 to Phase 5 (`Conversational DJ and live party room`). MU4 and MU6 deliver server-side Search resolution, user-confirmed sequential playback triggering via `POST /api/spotify/play`, Spotify track attribution with open.spotify.com backlinks, and labelled HTML5 Audio preview fallbacks. Deferring the in-browser Web Playback SDK device token lifecycle to Phase 5 preserves the architectural invariant that `ui` never holds provider secrets, awaiting the Phase 5 authenticated ephemeral token exchange endpoint.
   2. **Real audio synthesis for synth-loop tier**: Retained as labelled fallback stubs in Phase 4; full multi-track Web Audio synthesis is deferred to Phase 5.
   3. **Spotify attribution & backlinks**: Delivered in MU6 via `https://open.spotify.com/track/...` backlinks and Spotify attribution badges in the room view.
   4. **OAuth re-consent for pre-expansion sessions**: Tracked under Issue #120 and scheduled for delivery in Phase 5.
-- Reason: Jason Williams directed on 19 December 2026 to close Phase 4 upon completion of profile fingerprinting, custom DJ CRUD with 3-slot database/UI constraints, arbitrary renaming, speech announcements with voice toggle, and room hosting integration, deferring active browser device token management to Phase 5.
+- Reason: Disposition recorded in commit 1ca32f1 in response to Round 1 review findings; owner approval confirmed by comment on PR #134.
 - Impact: Clarifies and reconciles MU6 acceptance criteria with the plan deviation register.
 - Requires approval: yes
 - Approved by: Jason Williams
-- Approved date: 2026-12-19 Australia/Sydney
+- Approved date: 2026-12-20T10:52:00+11:00 Australia/Sydney (2026-12-19T23:52:00Z UTC)
 
 ### Spotify Web Playback SDK device lifecycle deferral to MU6
 
