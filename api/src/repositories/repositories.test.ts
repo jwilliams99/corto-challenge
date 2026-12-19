@@ -9,6 +9,8 @@ import {
   decryptToken,
   resolveTokenEncryptionKey,
 } from './session-repository.ts'
+import { KnexListeningItemRepository } from './listening-item-repository.ts'
+import { KnexTrackPlayRepository } from './track-play-repository.ts'
 import { createAuth } from '../auth.ts'
 import { json } from '../test-utils.ts'
 
@@ -311,6 +313,84 @@ test('KnexSessionRepository invalidates sessions and returns null when key rotat
     const account = await db('accounts').where({ spotify_id: 'sp-rotated-user' }).first()
     if (account) {
       await db('sessions').where({ account_id: account.id }).delete()
+      await db('accounts').where({ id: account.id }).delete()
+    }
+    await closeDb()
+  }
+})
+
+test('ListeningItemRepository upserts imported tracks idempotently, reads by account and provider, and deletes on user request', async () => {
+  const db = getDb()
+  const accountRepo = new KnexAccountRepository(db)
+  const itemRepo = new KnexListeningItemRepository(db)
+
+  try {
+    const account = await repoCreateAccount(accountRepo, 'sp-items-user', 'Items User')
+    const items = [
+      {
+        id: 'sp-track-1',
+        title: 'Song One',
+        artist: 'Artist One',
+        playedAt: new Date().toISOString(),
+      },
+      {
+        id: 'sp-track-2',
+        title: 'Song Two',
+        artist: 'Artist Two',
+        playedAt: new Date().toISOString(),
+      },
+    ]
+
+    const inserted = await itemRepo.upsertMany(account.id, 'spotify', items)
+    assert.equal(inserted, 2)
+
+    const reinserted = await itemRepo.upsertMany(account.id, 'spotify', items)
+    assert.equal(reinserted, 2)
+
+    const found = await itemRepo.findByAccountAndProvider(account.id, 'spotify')
+    assert.equal(found.length, 2)
+    assert.deepEqual(found.map((f) => f.itemKey).sort(), ['sp-track-1', 'sp-track-2'])
+    assert.ok(found.some((f) => f.title === 'Song One'))
+
+    const deleted = await itemRepo.deleteByAccountAndProvider(account.id, 'spotify')
+    assert.equal(deleted, 2)
+    const afterDelete = await itemRepo.findByAccountAndProvider(account.id, 'spotify')
+    assert.equal(afterDelete.length, 0)
+  } finally {
+    const account = await db('accounts').where({ spotify_id: 'sp-items-user' }).first()
+    if (account) {
+      await db('listening_items').where({ account_id: account.id }).delete()
+      await db('accounts').where({ id: account.id }).delete()
+    }
+    await closeDb()
+  }
+})
+
+test('TrackPlayRepository records in-app track plays and aggregates genre history', async () => {
+  const db = getDb()
+  const accountRepo = new KnexAccountRepository(db)
+  const playRepo = new KnexTrackPlayRepository(db)
+
+  try {
+    const account = await repoCreateAccount(accountRepo, 'sp-plays-user', 'Plays User')
+
+    await playRepo.recordPlay(account.id, 'lights', 'catalogue', 'Indie dance')
+    await playRepo.recordPlay(account.id, 'midnight', 'request', 'House')
+    await playRepo.recordPlay(account.id, 'coast', 'recommendation', 'Synth pop')
+    await playRepo.recordPlay(account.id, 'sun', 'catalogue', 'Disco')
+    await playRepo.recordPlay(account.id, 'pulse', 'request', 'House')
+
+    const plays = await playRepo.findByAccount(account.id)
+    assert.equal(plays.length, 5)
+
+    const topGenres = await playRepo.getTopGenresByAccount(account.id)
+    assert.ok(topGenres.length >= 1)
+    assert.equal(topGenres[0].genre, 'House')
+    assert.equal(topGenres[0].count, 2)
+  } finally {
+    const account = await db('accounts').where({ spotify_id: 'sp-plays-user' }).first()
+    if (account) {
+      await db('track_plays').where({ account_id: account.id }).delete()
       await db('accounts').where({ id: account.id }).delete()
     }
     await closeDb()
