@@ -11,12 +11,16 @@ acceptance criteria and required validation. It inherits the outcome, decisions 
 constraints of the parent plan. Where this document and the parent plan differ, the parent plan
 is authoritative until the deviation process reconciles them.
 
-## 🟡 Phase status
+## 🟢 Phase status
 
-🟡 In Progress
+🟢 Complete
 
-Phase 2 was approved by Jason Williams on 18 December 2026 15:42 Australia/Sydney.
-MU1–MU5 and MU7 are complete and merged to main. Phase 2 is re-opened in progress for MU6 (per-user song history persistence), approved by Jason Williams on 19 December 2026.
+Phase 2 was approved by Jason Williams on 18 December 2026 15:42 Australia/Sydney and re-closed on 19 December 2026 Australia/Sydney following completion of appended units MU6 and MU7.
+All merge units (MU1–MU7) are complete and merged to main:
+
+- MU1–MU5: foundational Knex migrations, accounts, sessions, repositories, and Evaluator Demo Mode merged via PR #6 and verified via PR #19.
+- MU7: encryption-key provisioning and fail-fast hardening merged via PR #21 (commit `268320b`).
+- MU6: per-user song history persistence and play tracking merged via PR #26 (commit `0ae2af3`).
 
 ## 🎯 Outcome
 
@@ -112,9 +116,9 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5** — completed. Appended
 - **Required validation:** `npm run check`, `npm run test:e2e`.
 - **Evidence:** PR #19 (MU5 verification PR); clean install, `npm run check` (55 tests passing, Prettier clean, TypeScript clean, Next.js static build), `npm run test:e2e` (multi-context Playwright browser journey passing).
 
-### 🔎 🎧 MU6 · Per-user song history persistence (appended post-completion)
+### ✅ 🎧 MU6 · Per-user song history persistence (appended post-completion)
 
-- **Status:** 🔎 Under Review — approved by Jason Williams on 19 December 2026; implementation complete, awaiting independent review
+- **Status:** ✅ Complete — PR #26 merged into main (commit `0ae2af3`); delivers migration `0002_listening_history.ts` with idempotent table guards, `ListeningItemRepository` and `TrackPlayRepository`, display-only Spotify history import and persistence, ListenBrainz recent listen import, in-app track play recording, user deletion endpoints, and verified scope-leak isolation excluding imported Spotify listening data from DJ recommendation model inputs
 - **Scope:** Reversible migration `0002_listening_history.ts` creating `listening_items` (imported provider songs:
   `account_id` FK cascade, `provider`, provider item key, `title`, `artist`, `played_at`, `imported_at`, idempotent
   unique key, index on `(account_id, provider, played_at)`) and `track_plays` (in-app play history: `account_id` FK
@@ -129,7 +133,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5** — completed. Appended
 - **Required validation:** Red-first migration up/down tests in an isolated schema; repository integration tests
   against PostgreSQL; integration test asserting provider-fetch import and stored history persistence; scope-leak test asserting model inputs
   exclude imported Spotify data.
-- **Evidence:** PR #26, migration `0002_listening_history.ts`, `ListeningItemRepository`, `TrackPlayRepository`, 66 tests passing cleanly, Playwright e2e passing.
+- **Evidence:** PR #26, merge commit `0ae2af3`; migration `0002_listening_history.ts`, `ListeningItemRepository`, `TrackPlayRepository`, 69 tests passing cleanly (`npm run check`), Playwright e2e passing (`npm run test:e2e`).
 
 ### ✅ 🔐 MU7 · Encryption key provisioning and fail-fast hardening (GitHub issue #7, appended post-completion)
 
@@ -140,16 +144,16 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5** — completed. Appended
 
 ## 📊 Verification matrix
 
-| Evidence required                                        | Merge unit | Current state   |
-| -------------------------------------------------------- | ---------- | --------------- |
-| Knex migrations on clean and existing DB with rollback   | MU1, MU2   | ✅ Complete     |
-| Persistent sessions across restart                       | MU3        | ✅ Complete     |
-| Session key SHA-256 hashing and token at-rest encryption | MU3, MU4   | ✅ Complete     |
-| Evaluator demo mode without external credentials         | MU4        | ✅ Complete     |
-| Full test suite green (`check` + `e2e`)                  | MU5        | ✅ Complete     |
-| Encryption key provisioning and fail-fast hardening (#7) | MU7        | ✅ Complete     |
-| Imported provider songs persist across restart           | MU6        | 🔎 Under Review |
-| Per-user in-app play history                             | MU6        | 🔎 Under Review |
+| Evidence required                                        | Merge unit | Current state |
+| -------------------------------------------------------- | ---------- | ------------- |
+| Knex migrations on clean and existing DB with rollback   | MU1, MU2   | ✅ Complete   |
+| Persistent sessions across restart                       | MU3        | ✅ Complete   |
+| Session key SHA-256 hashing and token at-rest encryption | MU3, MU4   | ✅ Complete   |
+| Evaluator demo mode without external credentials         | MU4        | ✅ Complete   |
+| Full test suite green (`check` + `e2e`)                  | MU5        | ✅ Complete   |
+| Encryption key provisioning and fail-fast hardening (#7) | MU7        | ✅ Complete   |
+| Imported provider songs persist across restart           | MU6        | ✅ Complete   |
+| Per-user in-app play history                             | MU6        | ✅ Complete   |
 
 ## ⚠️ Risks and unresolved decisions
 
