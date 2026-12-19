@@ -46,3 +46,42 @@ test('startServer executes pending database migrations before listening', async 
     await rootDb.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
   }
 })
+
+test('startServer configures graceful shutdown and closes db on stop signal', async () => {
+  const rootDb = getDb()
+  const schemaName = 'server_shutdown_test_' + Date.now()
+  await rootDb.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+
+  let closed = false
+  const server = await startServer({
+    db: testDb,
+    port: 0,
+    host: '127.0.0.1',
+    onClose: async () => {
+      closed = true
+      await testDb.destroy()
+    },
+  })
+  assert.ok(server.listening)
+
+  try {
+    // startServer should attach a stop/shutdown helper
+    assert.equal(typeof (server as unknown as { stop?: () => Promise<void> }).stop, 'function')
+    await (server as unknown as { stop: () => Promise<void> }).stop()
+    assert.equal(server.listening, false, 'server should stop listening after shutdown')
+    assert.equal(closed, true, 'onClose cleanup callback should be executed on shutdown')
+  } finally {
+    if (server.listening) {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+    if (!closed) {
+      await testDb.destroy()
+    }
+    await rootDb.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+  }
+})

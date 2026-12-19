@@ -4,7 +4,7 @@ import type { Server } from 'node:http'
 import type { Knex } from 'knex'
 import { createApi } from './api.ts'
 import { createAuth } from './auth.ts'
-import { getDb } from './db/connection.ts'
+import { getDb, closeDb } from './db/connection.ts'
 import { createEncoreServer } from './http.ts'
 import { KnexAccountRepository } from './repositories/account-repository.ts'
 import { KnexSessionRepository } from './repositories/session-repository.ts'
@@ -15,9 +15,14 @@ export type ServerOptions = {
   db?: Knex
   port?: number
   host?: string
+  onClose?: () => Promise<void>
 }
 
-export async function startServer(options: ServerOptions = {}): Promise<Server> {
+export type RunningServer = Server & {
+  stop: () => Promise<void>
+}
+
+export async function startServer(options: ServerOptions = {}): Promise<RunningServer> {
   const db = options.db ?? getDb()
   const [batchNo, log] = await db.migrate.latest()
   if (log.length > 0) {
@@ -50,9 +55,43 @@ export async function startServer(options: ServerOptions = {}): Promise<Server> 
         'http://127.0.0.1:3000/api/auth/musicbrainz/callback',
     },
   })
-  const server = createEncoreServer(api)
+  const server = createEncoreServer(api) as RunningServer
   const port = options.port ?? Number(process.env.PORT || 3000)
   const host = options.host ?? (process.env.HOST || '127.0.0.1')
+
+  let stopping = false
+  server.stop = async () => {
+    if (stopping) return
+    stopping = true
+    await new Promise<void>((resolveClose) => {
+      if (server.listening) {
+        server.close(() => resolveClose())
+      } else {
+        resolveClose()
+      }
+    })
+    if (options.onClose) {
+      await options.onClose()
+    } else {
+      await closeDb()
+    }
+  }
+
+  const shutdown = async (signal: string) => {
+    console.log(`Encore: received ${signal}, closing server gracefully...`)
+    await server.stop()
+  }
+
+  const sigtermHandler = () => void shutdown('SIGTERM')
+  const sigintHandler = () => void shutdown('SIGINT')
+
+  process.once('SIGTERM', sigtermHandler)
+  process.once('SIGINT', sigintHandler)
+
+  server.once('close', () => {
+    process.removeListener('SIGTERM', sigtermHandler)
+    process.removeListener('SIGINT', sigintHandler)
+  })
 
   await new Promise<void>((resolveListener, rejectListener) => {
     server.once('error', rejectListener)
