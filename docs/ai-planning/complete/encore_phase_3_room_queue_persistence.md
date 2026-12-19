@@ -1,7 +1,7 @@
 # 🎵 Encore phase 3 room and queue persistence plan
 
 Created: 2026-12-18 15:52 Australia/Sydney
-Completed: Not completed
+Completed: 2026-12-19 Australia/Sydney
 Approved by: Jason Williams
 Approved date: 2026-12-19 Australia/Sydney
 Mirrors: None
@@ -10,13 +10,17 @@ This document breaks Phase 3 of [`encore.md`](encore.md) into bounded merge unit
 acceptance criteria and required validation. Where this document and the parent plan differ, the parent plan
 is authoritative until the deviation process reconciles them.
 
-## 🟡 Phase status
+## 🟢 Phase status
 
-🟡 In Progress
+🟢 Complete
 
-Phase 3 was approved by Jason Williams on 19 December 2026 Australia/Sydney.
-Phase 3 follows the merged completion of Phase 2 ([`complete/encore_phase_2_db_auth_persistence.md`](complete/encore_phase_2_db_auth_persistence.md)).
-Work proceeds merge unit by merge unit, starting with MU1 (Room and queue schema migration).
+Phase 3 was approved by Jason Williams on 19 December 2026 Australia/Sydney and completed on 19 December 2026 Australia/Sydney.
+All merge units (MU1–MU4) are complete and merged to main:
+
+- MU1: Reversible Knex migration `0003_rooms_invitations_queue.ts` merged via PR #73 (commit `e796c4b`).
+- MU2: Room repository & reload authority recovery merged via PR #76 (commit `e74416b`).
+- MU3: Invitation lifecycle, membership tracking, and revocation merged via PR #84 (commit `a39ddc0`).
+- MU4: Race-safe queue revisions and conflict handling merged via PR #89 (commit `5065818`).
 
 ## 🎯 Outcome
 
@@ -145,19 +149,19 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 
 - PR #84 merged to `main` (commit `a39ddc0`).
 
-### 🔎 🔄 MU4 · Race-safe queue revisions & conflict handling
+### ✅ 🔄 MU4 · Race-safe queue revisions & conflict handling
 
 ### Status
 
-🔎 Under Review
+✅ Complete
 
 ### Implementation steps
 
 - Step: P3.4
-  Status: 🔎 Under Review
+  Status: ✅ Complete
   Implementation action: Implement transactional queue mutations with row-level locks and optimistic revision conflict rejection (409 Conflict) on concurrent or stale updates.
-  Verification action: Concurrency integration test in `api/src/api.test.ts`.
-  Evidence: `KnexQueueRepository` and `InMemoryQueueRepository` in `api/src/repositories/queue-repository.ts` with duplicate suppression and atomic position management, wired into `api/src/api.ts` and `api/src/server.ts` replacing `requestsMap`, stale revision rejection with 409 Conflict, integration tests in `api/src/repositories/repositories.test.ts` and `api/src/api.test.ts`, 86 tests passing cleanly, Playwright e2e green.
+  Verification action: Concurrency integration test in `api/src/repositories/repositories.test.ts` (line 647+).
+  Evidence: PR #89, merge commit `5065818`; `KnexQueueRepository` and `InMemoryQueueRepository` in `api/src/repositories/queue-repository.ts` with transactional `forUpdate` room-row locking in `addTrack`, atomic position calculation and duplicate suppression, conditional `expectedRevision` check-and-set in `updateCurrentTrack`, wired into `api/src/api.ts` and `api/src/server.ts` replacing `requestsMap`, stale revision rejection with 409 Conflict, PostgreSQL concurrency integration tests in `api/src/repositories/repositories.test.ts`, 87 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
@@ -166,16 +170,16 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 
 ### Merge boundary
 
-- PR merged to `main`.
+- PR #89 merged to `main` (commit `5065818`).
 
 ## 📊 Verification matrix
 
-| Evidence required                            | Merge unit | Current state   |
-| -------------------------------------------- | ---------- | --------------- |
-| Room and queue Knex migrations with rollback | MU1        | ✅ Complete     |
-| Host authority recovery across reload        | MU2        | ✅ Complete     |
-| Invitation revocation and expiry rejection   | MU3        | ✅ Complete     |
-| Concurrent duplicate request suppression     | MU4        | 🔎 Under Review |
+| Evidence required                            | Merge unit | Current state |
+| -------------------------------------------- | ---------- | ------------- |
+| Room and queue Knex migrations with rollback | MU1        | ✅ Complete   |
+| Host authority recovery across reload        | MU2        | ✅ Complete   |
+| Invitation revocation and expiry rejection   | MU3        | ✅ Complete   |
+| Concurrent duplicate request suppression     | MU4        | ✅ Complete   |
 
 ## ⚠️ Risks and unresolved decisions
 
@@ -199,4 +203,22 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 - Deviation: In `api/src/repositories/listening-item-repository.ts`, hoisted `importedAt = new Date().toISOString()` to the batch level rather than generating a per-item timestamp within the loop.
 - Reason: Fixed transient millisecond jitter in `api.test.ts:327` where items within the same batch crossed a millisecond boundary, inverting the tie-breaking sort order. Aligns in-memory batch behavior with Knex single-statement batch semantics.
 - Impact: Test harness stability fix for listening item repository; no functional API contract change.
+- Requires re-approval: no.
+
+### Concurrency integration tests located in repositories.test.ts rather than api.test.ts (MU4)
+
+- Date: 2026-12-19 Australia/Sydney
+- Recorded by: Oz agent (Warp)
+- Deviation: Plan step P3.4 verification action specified "Concurrency integration test in api/src/api.test.ts"; the delivered concurrency integration tests were placed in `api/src/repositories/repositories.test.ts` (line 647+).
+- Reason: The default `setup()` stack in `api.test.ts` runs on `InMemoryQueueRepository`, which executes synchronously without internal microtask suspension and cannot exercise genuine PostgreSQL row-level locks (`forUpdate`), transaction rollback, or database constraints. `repositories.test.ts` executes against live PostgreSQL with Knex, providing meaningful verification of race conditions.
+- Impact: True multi-promise concurrency (`Promise.all`) verified against PostgreSQL; no verification gap.
+- Requires re-approval: no.
+
+### PR #89 remediation landed in single commit without separate red commit (MU4)
+
+- Date: 2026-12-19 Australia/Sydney
+- Recorded by: Oz agent (Warp)
+- Deviation: Remediation of PR #89 findings (transactional `forUpdate` locking, atomic check-and-set, and PostgreSQL concurrency tests) was committed together in commit `563e13d` without a preceding standalone `[tdd-red]` commit.
+- Reason: Tests and transactional implementations were developed and validated together during review remediation.
+- Impact: Retroactive demonstration confirmed that the concurrency test fails as expected against the pre-remediation baseline `b5280d3` ("Exactly one concurrent add must succeed: false !== true"); no behavioural scope was bypassed.
 - Requires re-approval: no.
