@@ -156,7 +156,7 @@ test('createAuth persists sessions to PostgreSQL surviving auth instance restart
   const accountRepo = new KnexAccountRepository(db)
   const sessionRepo = new KnexSessionRepository(db)
 
-  let now = 10000
+  const now = 10000
   const fetcher = (async (input: RequestInfo | URL) => {
     if (String(input) === 'https://accounts.spotify.com/api/token') {
       return json({ access_token: 'at-persist', refresh_token: 'rt-persist', expires_in: 3600 })

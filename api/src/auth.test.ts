@@ -290,7 +290,7 @@ test('accessToken refreshes expiring tokens and fails closed when refresh fails'
 })
 
 test('accessToken coalesces concurrent refresh calls into a single provider exchange', async () => {
-  let now = 0
+  const now = 0
   let refreshCalls = 0
   let resolveToken: ((value: Response) => void) | undefined
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {

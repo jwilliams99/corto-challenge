@@ -14,7 +14,7 @@ test('migration 0001 creates accounts, sessions and listening_connections tables
 
   try {
     // Run latest migrations in isolated test schema
-    const [batchNo, log] = await testDb.migrate.latest()
+    const [_batchNo, log] = await testDb.migrate.latest()
     assert.ok(Array.isArray(log))
     assert.ok(log.length > 0, 'Migration should run at least one file')
 
@@ -57,7 +57,7 @@ test('migration 0001 creates accounts, sessions and listening_connections tables
     assert.equal(await testDb.schema.hasTable('accounts'), false)
 
     // Re-run latest migration cleanly
-    const [reBatch, reLog] = await testDb.migrate.latest()
+    const [_reBatch, reLog] = await testDb.migrate.latest()
     assert.ok(reLog.length > 0, 'Migration should re-run cleanly after rollback')
     assert.equal(await testDb.schema.hasTable('accounts'), true)
     assert.equal(await testDb.schema.hasTable('sessions'), true)
