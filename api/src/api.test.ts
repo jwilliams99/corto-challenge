@@ -1333,11 +1333,10 @@ test('invitation lifecycle: issue, join records membership, expiry and revocatio
   )
   assert.equal(guestAccess.status, 200)
 
-  // Host checks room members
+  // Host checks room members (host has host authority recovery via session)
   const membersRes = await stack.api(
     makeRequest('/api/party/members', {
       cookie: host.sessionCookie,
-      token: roomKeys.guest,
     }),
   )
   assert.equal(membersRes.status, 200)
@@ -1352,7 +1351,6 @@ test('invitation lifecycle: issue, join records membership, expiry and revocatio
     makeRequest('/api/party/invitations', {
       method: 'DELETE',
       cookie: host.sessionCookie,
-      token: roomKeys.guest,
     }),
   )
   assert.equal(revokeRes.status, 200)

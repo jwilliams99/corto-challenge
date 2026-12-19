@@ -296,8 +296,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       const validInvitation = await invitationRepo.findValidInvitation(capability, now)
       if (validInvitation) {
         room = await roomRepo.findById(validInvitation.roomId, now)
-      } else {
-        room = await roomRepo.findByGuestKey(capability, now)
       }
     }
     if (!room && !capability) {
