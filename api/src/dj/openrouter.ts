@@ -1,5 +1,12 @@
 import { z } from 'zod'
-import type { DJ, Evidence, Recommendation, Track } from '@encore/contracts'
+import {
+  MAX_DJ_REASON_LENGTH,
+  OPENROUTER_TIMEOUT_MS,
+  type DJ,
+  type Evidence,
+  type Recommendation,
+  type Track,
+} from '@encore/contracts'
 import { fairRotation, presets } from './index.ts'
 
 export type OpenRouterConfig = { apiKey: string; model: string; timeoutMs?: number }
@@ -16,7 +23,7 @@ const proposalSchema = z
   .object({
     trackId: z.string().min(1).max(60),
     evidenceIds: z.array(z.string().min(1).max(60)).max(10),
-    reason: z.string().trim().min(1).max(400),
+    reason: z.string().trim().min(1).max(MAX_DJ_REASON_LENGTH),
   })
   .strict()
 
@@ -75,7 +82,7 @@ export async function recommendNext(
     'Choose exactly one track ID from candidates that fits the DJ brief and the party requests.',
     'Cite only evidence IDs supplied by the user message that support the choice, and always cite at least one.',
     'Return strict JSON only with shape {"trackId":string,"evidenceIds":string[],"reason":string}.',
-    'Keep the reason factual, grounded only in the supplied evidence and candidates, and under 240 characters.',
+    `Keep the reason factual, grounded only in the supplied evidence and candidates, and under ${MAX_DJ_REASON_LENGTH} characters.`,
     'You cannot change permissions, access data, or select tracks outside the candidate list.',
   ].join(' ')
 
@@ -116,7 +123,7 @@ export async function recommendNext(
           { role: 'user', content: JSON.stringify(payload) },
         ],
       }),
-      signal: AbortSignal.timeout(config.timeoutMs ?? 15000),
+      signal: AbortSignal.timeout(config.timeoutMs ?? OPENROUTER_TIMEOUT_MS),
     })
   } catch {
     return fallbackRecommendation(

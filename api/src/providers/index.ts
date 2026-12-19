@@ -1,5 +1,11 @@
 import { z } from 'zod'
-import { listeningItemSchema, type ListeningItem, type Track } from '@encore/contracts'
+import {
+  MAX_PROVIDER_RECENT_ITEMS,
+  PROVIDER_TIMEOUT_MS,
+  listeningItemSchema,
+  type ListeningItem,
+  type Track,
+} from '@encore/contracts'
 
 // Original browser synth arrangements. These identifiers are local to the demo.
 export const catalogue: readonly Track[] = [
@@ -74,8 +80,8 @@ export const providerPolicy = {
   listenbrainz: { usage: 'ai_eligible', aiEligible: true, playable: false },
 } as const satisfies Record<string, ProviderPolicy>
 
-const providerTimeoutMs = 10000
-const maxItems = 20
+const providerTimeoutMs = PROVIDER_TIMEOUT_MS
+const maxItems = MAX_PROVIDER_RECENT_ITEMS
 
 const spotifyRecentSchema = z.object({
   items: z.array(

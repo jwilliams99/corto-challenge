@@ -1,6 +1,7 @@
 import { createServer, type Server } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
+import { MAX_HTTP_BODY_BYTES } from '@encore/contracts'
 
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -78,7 +79,7 @@ export function createEncoreServer(
         const chunks: Buffer[] = []
         for await (const chunk of req) {
           length += chunk.length
-          if (length > 4096) return fail(413)
+          if (length > MAX_HTTP_BODY_BYTES) return fail(413)
           chunks.push(chunk)
         }
         const effectiveHost = req.headers.host ?? 'localhost'

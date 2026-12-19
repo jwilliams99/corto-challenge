@@ -124,3 +124,16 @@ test('connection status and recommendation schemas validate shapes', () => {
     false,
   )
 })
+
+test('centralized domain and protocol constants are exported and match invariants', async () => {
+  const shared = await import('./index.ts')
+  assert.equal(shared.MAX_DJ_REASON_LENGTH, 500)
+  assert.equal(shared.MAX_HTTP_BODY_BYTES, 4096)
+  assert.equal(shared.PARTY_TTL_MS, 4 * 60 * 60 * 1000)
+  assert.equal(shared.MAX_PENDING_OAUTH_STATES, 1000)
+  assert.equal(shared.MAX_ACTIVE_ROOMS_PER_OWNER, 2)
+  assert.equal(shared.MAX_TOTAL_ACTIVE_ROOMS, 100)
+  assert.equal(shared.MAX_PROVIDER_RECENT_ITEMS, 20)
+  assert.equal(shared.PROVIDER_TIMEOUT_MS, 10000)
+  assert.equal(shared.OPENROUTER_TIMEOUT_MS, 15000)
+})
