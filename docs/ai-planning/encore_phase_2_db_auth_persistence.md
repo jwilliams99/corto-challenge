@@ -18,6 +18,8 @@ is authoritative until the deviation process reconciles them.
 Phase 2 was approved by Jason Williams on 18 December 2026 15:42 Australia/Sydney.
 All merge units (MU1–MU5) have been implemented, verified, and merged. Deferred follow-up items are tracked in GitHub issues #7–#18.
 
+MU6 and MU7 were appended after phase completion on 19 December 2026 under the deviation recorded below and are pending owner approval. The phase remains 🟢 Complete for MU1–MU5; if the appended units are approved, the phase re-opens as 🟡 In Progress for those units only. PR #21 is already remediating critical issue #7 within MU7's scope on owner direction.
+
 ## 🎯 Outcome
 
 A robust PostgreSQL persistence foundation and data-access layer for Encore built in accordance with
@@ -41,6 +43,8 @@ A robust PostgreSQL persistence foundation and data-access layer for Encore buil
 - Repository layer (`api/src/repositories/`) with parameterised queries replacing in-memory `accounts` and `sessions` in `auth.ts`.
 - Evaluator Demo Mode (`POST /api/auth/demo`) creating a pre-populated authenticated session.
 - Migration verification tests on clean and existing databases per `DATABASE_MIGRATIONS.md`.
+- Per-user song history persistence (MU6, appended post-completion, pending approval): imported provider listening items (display-only) and in-app play history.
+- Encryption-key provisioning and fail-fast hardening (MU7, appended post-completion, pending approval) per the threat model and GitHub issue #7.
 
 **Out of scope (deferred to later phases):**
 
@@ -71,7 +75,7 @@ A robust PostgreSQL persistence foundation and data-access layer for Encore buil
 
 ## 🧩 Merge units
 
-Execution order: **MU1 → MU2 → MU3 → MU4 → MU5**.
+Execution order: **MU1 → MU2 → MU3 → MU4 → MU5** — completed. Appended post-completion units, pending approval: **MU7 → MU6** (MU7 first, remediating critical issue #7).
 
 ### ✅ 🗄️ MU1 · Knex ORM configuration & migration framework
 
@@ -110,15 +114,43 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5**.
 - **Required validation:** `npm run check`, `npm run test:e2e`.
 - **Evidence:** PR #19 (MU5 verification PR); clean install, `npm run check` (55 tests passing, Prettier clean, TypeScript clean, Next.js static build), `npm run test:e2e` (multi-context Playwright browser journey passing).
 
+### 📝 🎧 MU6 · Per-user song history persistence (appended post-completion)
+
+- **Status:** 📝 Pending Approval
+- **Scope:** Reversible migration `0002_listening_history.ts` creating `listening_items` (imported provider songs:
+  `account_id` FK cascade, `provider`, provider item key, `title`, `artist`, `played_at`, `imported_at`, idempotent
+  unique key, index on `(account_id, provider, played_at)`) and `track_plays` (in-app play history: `account_id` FK
+  cascade, track reference, source, proposal-time genre label, `played_at`). `ListeningItemRepository` and
+  `TrackPlayRepository` with parameterised upsert/read/delete. Import Spotify recent plays at the login callback,
+  ListenBrainz listens on connect, and upsert on each display refresh; record in-app plays when a track starts.
+  Per-provider user-facing deletion controls. Imported Spotify data remains strictly display-only; the DJ pipeline
+  never reads `listening_items`; genre signals come only from `track_plays` proposal-time labels (consumed in Phase 4).
+- **Acceptance criteria:** Displayed provider songs persist across restart; re-imports are idempotent; play history
+  records each in-app play per account; deletion controls remove imported history; recommendation inputs provably
+  exclude `listening_items`.
+- **Required validation:** Red-first migration up/down tests in an isolated schema; repository integration tests
+  against PostgreSQL; auth-integration test asserting login-callback import; scope-leak test asserting model inputs
+  exclude imported Spotify data.
+
+### 📝 🔐 MU7 · Encryption key provisioning and fail-fast hardening (GitHub issue #7, appended post-completion)
+
+- **Status:** 📝 Pending Approval — remediation in flight via PR #21 on owner direction; merge gated on approval of this appended scope and independent review
+- **Scope:** Remediate critical issue #7: canonicalise `ENCORE_TOKEN_KEY` as the authoritative secret for AES-256-GCM token at-rest encryption; document it in `.env.example` and wire it into `compose.yaml`; update repository initialization to fail fast at startup if `ENCORE_TOKEN_KEY` is unset, empty, or uses the public fallback constant outside local test/dev environments; add negative tests asserting startup rejection when unconfigured; handle or invalidate legacy session rows created under the fallback constant (issue #8). Base session-key SHA-256 hashing and AES-256-GCM token encryption were delivered by PR #6 (commit `5720b5b`, recorded under MU4) and decryption-failure diagnostics by PR #20 (issue #9 closed); MU7 covers only the remaining provisioning and fail-fast hardening.
+- **Acceptance criteria:** `ENCORE_TOKEN_KEY` is documented in `.env.example` and wired into `compose.yaml`; server refuses to start in container/production mode without a valid application key; fallback constant is strictly gated to local test/dev with explicit warning; unit/integration tests assert startup rejection on missing secret.
+- **Required validation:** Unit and integration tests asserting fail-closed server startup without `ENCORE_TOKEN_KEY`; Docker Compose environment validation; `npm run check` and `npm run test:e2e`.
+
 ## 📊 Verification matrix
 
-| Evidence required                                        | Merge unit | Current state |
-| -------------------------------------------------------- | ---------- | ------------- |
-| Knex migrations on clean and existing DB with rollback   | MU1, MU2   | ✅ Complete   |
-| Persistent sessions across restart                       | MU3        | ✅ Complete   |
-| Session key SHA-256 hashing and token at-rest encryption | MU3, MU4   | ✅ Complete   |
-| Evaluator demo mode without external credentials         | MU4        | ✅ Complete   |
-| Full test suite green (`check` + `e2e`)                  | MU5        | ✅ Complete   |
+| Evidence required                                        | Merge unit | Current state       |
+| -------------------------------------------------------- | ---------- | ------------------- |
+| Knex migrations on clean and existing DB with rollback   | MU1, MU2   | ✅ Complete         |
+| Persistent sessions across restart                       | MU3        | ✅ Complete         |
+| Session key SHA-256 hashing and token at-rest encryption | MU3, MU4   | ✅ Complete         |
+| Evaluator demo mode without external credentials         | MU4        | ✅ Complete         |
+| Full test suite green (`check` + `e2e`)                  | MU5        | ✅ Complete         |
+| Encryption key provisioning and fail-fast hardening (#7) | MU7        | 📝 Pending Approval |
+| Imported provider songs persist across restart           | MU6        | 📝 Pending Approval |
+| Per-user in-app play history                             | MU6        | 📝 Pending Approval |
 
 ## ⚠️ Risks and unresolved decisions
 
@@ -137,3 +169,15 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5**.
 - Requires re-approval: yes
 - Re-approved by: Jason Williams (merge direction in conversation)
 - Re-approved date: 2026-12-19 10:22 Australia/Sydney
+
+### MU6 and MU7 appended after phase completion
+
+- Date: 2026-12-19 09:40 Australia/Sydney
+- Updated: 2026-12-19 11:01 Australia/Sydney — reconciled onto the phase close-out landed via PR #19; supersedes the earlier working-tree entry "MU6 and MU7 appended after phase approval" and removes a duplicate draft of the owner-acceptance entry above, which PR #19 landed on `main`.
+- Recorded by: Oz agent (Warp)
+- Deviation: Phase 2 was closed 🟢 Complete via PR #19, then extended with MU6 (per-user song history persistence) and MU7 (encryption-key provisioning and fail-fast hardening, GitHub issue #7). Appending scope to a completed phase requires this deviation and re-approval; the phase remains 🟢 Complete for MU1–MU5 until approval is granted, then transitions to 🟡 In Progress for the appended units. The originally recorded execution order (MU1 → MU2 → MU3 → MU4 → MU6 → MU7 → MU5) is superseded: MU5 completed first, and the appended order is MU7 → MU6.
+- Reason: Jason Williams directed in conversation on 19 December 2026 that displayed songs be imported and persisted in PostgreSQL and that song history be saved per user; MU7 gives the critical issue #7 left open at phase close-out a planned owner, and its remediation is already in flight via PR #21 on owner direction.
+- Impact: Phase 2 scope, migration sequence (`0002_listening_history.ts`), verification matrix; Phase 4 consumes `track_plays` for genre continuity. PR #20 delivered decryption-failure diagnostics (issue #9 closed) ahead of this record.
+- Requires re-approval: yes — pending Jason Williams's explicit approval of MU6 and MU7 (sought via the PR carrying this update).
+- Re-approved by: Pending
+- Re-approved date: Pending
