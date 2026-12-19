@@ -361,7 +361,11 @@ test('start does not lock out sign-in after 200 requests (no DoS cap)', async ()
   })
   for (let i = 0; i < 205; i++) {
     const response = await handle(auth, new Request(base + '/api/auth/spotify/start'))
-    assert.equal(response.status, 302, `Request ${i + 1} should succeed and redirect without 429 DoS`)
+    assert.equal(
+      response.status,
+      302,
+      `Request ${i + 1} should succeed and redirect without 429 DoS`,
+    )
   }
 })
 
