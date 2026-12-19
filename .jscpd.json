@@ -10,7 +10,8 @@
     "**/dist/**",
     "**/.git/**",
     "package-lock.json",
-    "**/*.test.ts"
+    "**/*.test.ts",
+    "api/src/db/migrations/**"
   ],
   "mode": "mild"
 }
