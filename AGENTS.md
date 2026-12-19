@@ -81,6 +81,13 @@ Merge only when the owner has authorised it, the suite is green against the PR c
 - Out-of-scope file changes must be documented in the PR body or recorded as plan deviations; an undocumented scope leak is a governance finding even when the change itself is beneficial.
 - Check file overlap against every other in-flight branch before stating a merge decision, and re-check when those branches advance during the review.
 
+## Local builds and deployment
+
+- Local builds and runs of the Encore app must go through Docker only: build and start via the compose stack (`docker compose build` / `docker compose up` from the repository root). Never build or run the app directly on the host for deployment purposes (no bare-metal `npm run build` + `npm start`).
+- The compose `encore` service serves the app on `127.0.0.1:3000`; the compose `postgres` service remains the shared development database.
+- When deploying an unmerged or in-flight commit, build the Docker image from a clean checkout or worktree pinned to that exact commit, so another session's uncommitted changes are never baked into the image.
+- This rule governs building and running the application. It does not change the verification suites: `npm run check` and `npm run test:e2e` still run from the working tree, per the review procedure and the pre-push gates.
+
 ## Verification and handover
 
 After the foundation phase is approved and recovered, run `npm ci`, `npm run typecheck`, `npm test` and `npm run build` from the root. Run browser checks for UI or room changes. Do not report a command as passing unless it actually ran. Update the README with verified setup and limitations. When a phase completes and its close-out merges, move its completed phase plan from `docs/ai-planning/` into `docs/ai-planning/complete/` so only active and pending phase plans remain in the root planning directory. Report the working path, changed files, checks, failures and next decision.
