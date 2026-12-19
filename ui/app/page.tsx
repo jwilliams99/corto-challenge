@@ -63,7 +63,10 @@ async function call<T>(
   if (keys?.host) headers['x-host-key'] = keys.host
   if (body) headers['content-type'] = 'application/json'
   const res = await fetch('/api/' + path, { method, headers, body: body && JSON.stringify(body) })
-  if (!res.ok) throw new Error('Room unavailable')
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: string } | null
+    throw new Error(data?.error || 'Room or resource unavailable')
+  }
   return res.json()
 }
 

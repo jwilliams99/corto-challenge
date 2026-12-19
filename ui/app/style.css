@@ -808,7 +808,8 @@ small {
   margin-top: 14px;
 }
 @media (max-width: 820px) {
-  .listen-grid {
+  .listen-grid,
+  .profile-grid {
     grid-template-columns: 1fr;
   }
 }
