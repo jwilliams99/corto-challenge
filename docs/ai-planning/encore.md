@@ -71,6 +71,31 @@ None recorded before 18 December 2026.
 - Re-approved by: Jason Williams
 - Re-approved date: 2026-12-18 16:22 Australia/Sydney
 
+### Real-song DJ proposals and Spotify playback engine
+
+- Date: 2026-12-19 09:40 Australia/Sydney
+- Recorded by: Oz agent (Warp)
+- Deviation: Jason Williams directed that the DJ propose real songs rather than the fictional synth catalogue, with Spotify as the playback engine. This alters the Phase 1 Audio decision (original synthesised loops as the catalogue while rights for other recordings are unresolved) and expands Phase 4 scope; the Phase 4 plan is re-scoped accordingly and remains preparation-only.
+- Reason: Owner product direction in conversation on 19 December 2026.
+- Policy findings presented before recording: Spotify Developer Policy III.3 (prohibited AI agents/assistants — ambiguity for AI-controlled playback, mitigated by user-confirmed queuing), III.7 (no segueing/mixing of Spotify Content), III.13–III.14 (no analysis/profiling and no ingestion of Spotify Content into AI models), IV.1 (streaming only for Premium subscribers), Development Mode allowlist cap (approximately 25 users), and automatic licence termination on breach — which would also disable Spotify sign-in, the sole account path. Compliant design recorded in the Phase 4 plan: the model proposes from its own knowledge plus ListenBrainz/MusicBrainz CC0 evidence only; proposals are resolved server-side via Spotify Search; resolved metadata is displayed with attribution and never fed to the model; playback is sequential and user-confirmed; Premium allowlist gating with Audio Preview Clip or labelled sample fallbacks for other guests.
+- Impact: Parent-plan Audio decision; `api/src/providers` catalogue and policy boundaries; DJ validation pipeline; UI player; Phase 4 plan; Phase 2 MU6 `track_plays` consumption for genre continuity.
+- Remedy: Phase 4 plan re-scoped (unapproved preparation); implementation gated on explicit Phase 4 approval, the Phase 2–3 sequence or an owner-directed resequence recorded as a further deviation, and resolution of the open fictional-catalogue decision.
+- Requires re-approval: yes
+- Re-approved by: Pending
+- Re-approved date: Pending
+
+### WebSocket party chat with DJ mention addressing
+
+- Date: 2026-12-19 09:40 Australia/Sydney
+- Recorded by: Oz agent (Warp)
+- Deviation: Jason Williams directed that Phase 5 deliver a WebSockets chat panel in which a user chats with their DJ, invited party members share the same chat box with the DJ and the other listeners, the DJ replies only when addressed directly as `@<dj name>`, and the DJ automatically assumes messages are for it only while the chat room holds just the owner and the DJ — mention-only once more than two people are in the chat room. This expands the parent-plan Phase 5 scope (“in-room chat drawer UI and action cards”) with a WebSocket transport, party-wide human-to-human chat and presence-driven addressing rules.
+- Reason: Owner product direction in conversation on 19 December 2026.
+- Impact: Parent-plan Phase 5 scope and evidence rows; the Phase 5 plan is re-scoped (unapproved preparation, now five merge units with its own deviation entry); Phase 3 rooms/memberships and Phase 4 DJ names become Phase 5 dependencies; introduces the first WebSocket surface in `api`; playback and queue surfaces remain polling-based.
+- Remedy: Phase 5 plan re-scoped in `encore_phase_5_conversational_dj.md`; implementation gated on explicit Phase 5 approval and on the open decisions recorded there (chat persistence, addressable DJs, catalogue fallback).
+- Requires re-approval: yes
+- Re-approved by: Pending
+- Re-approved date: Pending
+
 ## 🧾 Completion record
 
 ### Phase 1: `phase-1-foundation`
