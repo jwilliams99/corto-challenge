@@ -132,7 +132,7 @@ export function createAuth(options: {
       const now = clock()
       for (const [key, value] of pending) if (value.expires <= now) pending.delete(key)
       await sessionRepo.sweepExpired(now)
-      if (pending.size >= 200) return json({ error: 'Sign-in busy. Try again.' }, 429)
+      while (pending.size >= 1000) pending.delete(pending.keys().next().value!)
       const state = random(24),
         verifier = random()
       pending.set(state, { verifier, expires: clock() + 600000 })
