@@ -196,7 +196,7 @@ export function createAuth(options: {
         response_type: 'code',
         redirect_uri: redirectUri,
         state,
-        scope: 'user-read-recently-played',
+        scope: 'user-read-recently-played user-library-read',
         code_challenge_method: 'S256',
         code_challenge: challenge,
       }))

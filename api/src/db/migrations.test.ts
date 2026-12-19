@@ -340,3 +340,90 @@ test('migration 0004 creates user_profiles and custom_djs tables and enforces ma
     await closeDb()
   }
 })
+
+test('migration 0005 creates liked_songs, dj_track_events and muted_tracks tables reversibly', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0005_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+
+  try {
+    await testDb.migrate.latest()
+
+    // Verify liked_songs table exists with required columns
+    assert.equal(await testDb.schema.hasTable('liked_songs'), true, 'liked_songs table must exist')
+    for (const col of [
+      'id',
+      'account_id',
+      'provider',
+      'provider_track_id',
+      'title',
+      'artist',
+      'added_at',
+      'synced_at',
+    ]) {
+      assert.equal(
+        await testDb.schema.hasColumn('liked_songs', col),
+        true,
+        `liked_songs.${col} must exist`,
+      )
+    }
+
+    // Verify dj_track_events table exists with required columns
+    assert.equal(
+      await testDb.schema.hasTable('dj_track_events'),
+      true,
+      'dj_track_events table must exist',
+    )
+    for (const col of ['id', 'room_id', 'account_id', 'dj_id', 'track_id', 'event', 'created_at']) {
+      assert.equal(
+        await testDb.schema.hasColumn('dj_track_events', col),
+        true,
+        `dj_track_events.${col} must exist`,
+      )
+    }
+
+    // Verify muted_tracks table exists with required columns
+    assert.equal(
+      await testDb.schema.hasTable('muted_tracks'),
+      true,
+      'muted_tracks table must exist',
+    )
+    for (const col of [
+      'id',
+      'account_id',
+      'track_id',
+      'title',
+      'artist',
+      'reason',
+      'created_at',
+      'expires_at',
+    ]) {
+      assert.equal(
+        await testDb.schema.hasColumn('muted_tracks', col),
+        true,
+        `muted_tracks.${col} must exist`,
+      )
+    }
+
+    // Rollback drops tables cleanly in reverse order
+    await testDb.migrate.rollback()
+    assert.equal(await testDb.schema.hasTable('muted_tracks'), false)
+    assert.equal(await testDb.schema.hasTable('dj_track_events'), false)
+    assert.equal(await testDb.schema.hasTable('liked_songs'), false)
+
+    // Re-running migration recreates them
+    await testDb.migrate.latest()
+    assert.equal(await testDb.schema.hasTable('liked_songs'), true)
+    assert.equal(await testDb.schema.hasTable('dj_track_events'), true)
+    assert.equal(await testDb.schema.hasTable('muted_tracks'), true)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
