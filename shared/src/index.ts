@@ -96,3 +96,47 @@ export const recommendationSchema = z.object({
   revision: z.number().int().nonnegative(),
 })
 export type Recommendation = z.infer<typeof recommendationSchema>
+
+export const likedSongSchema = z.object({
+  id: z.string().min(1).max(128),
+  provider: z.literal('spotify'),
+  providerTrackId: z.string().min(1).max(128),
+  title: z.string().min(1).max(255),
+  artist: z.string().min(1).max(255),
+  addedAt: z.string().nullable().optional(),
+  syncedAt: z.string().optional(),
+})
+export type LikedSong = z.infer<typeof likedSongSchema>
+
+export const djTrackEventSchema = z.object({
+  id: z.string().min(1).max(128).optional(),
+  roomId: z.string().min(1).max(64).nullable().optional(),
+  djId: z.string().min(1).max(64).nullable().optional(),
+  trackId: z.string().min(1).max(128),
+  event: z.enum(['recommended', 'accepted', 'skipped']),
+  createdAt: z.string().optional(),
+})
+export type DjTrackEvent = z.infer<typeof djTrackEventSchema>
+
+export const muteTrackInputSchema = z
+  .object({
+    trackId: z.string().min(1).max(128),
+    title: z.string().min(1).max(255),
+    artist: z.string().min(1).max(255),
+    reason: z.string().max(255).optional(),
+    durationMs: z.number().int().positive().optional(),
+  })
+  .strict()
+export type MuteTrackInput = z.infer<typeof muteTrackInputSchema>
+
+export const mutedTrackSchema = z.object({
+  id: z.string().min(1).max(128),
+  accountId: z.string().min(1).max(64),
+  trackId: z.string().min(1).max(128),
+  title: z.string().min(1).max(255),
+  artist: z.string().min(1).max(255),
+  reason: z.string().nullable().optional(),
+  createdAt: z.string(),
+  expiresAt: z.string().nullable().optional(),
+})
+export type MutedTrack = z.infer<typeof mutedTrackSchema>

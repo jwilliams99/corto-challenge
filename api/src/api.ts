@@ -15,6 +15,10 @@ import {
   roomSchema,
   updateCurrentSchema,
   modes,
+  likedSongSchema,
+  djTrackEventSchema,
+  muteTrackInputSchema,
+  mutedTrackSchema,
   type Evidence,
   type Party,
 } from '@encore/contracts'
@@ -47,6 +51,14 @@ import {
   InMemoryInvitationRepository,
 } from './repositories/invitation-repository.ts'
 import { type QueueRepository, InMemoryQueueRepository } from './repositories/queue-repository.ts'
+import {
+  type LikedSongRepository,
+  type DjTrackEventRepository,
+  type MutedTrackRepository,
+  InMemoryLikedSongRepository,
+  InMemoryDjTrackEventRepository,
+  InMemoryMutedTrackRepository,
+} from './repositories/library-telemetry-repository.ts'
 import type { Auth } from './auth.ts'
 import { isTrustedOrigin } from './auth.ts'
 
@@ -61,6 +73,9 @@ export type ApiOptions = {
   roomRepo?: RoomRepository
   invitationRepo?: InvitationRepository
   queueRepo?: QueueRepository
+  likedSongRepo?: LikedSongRepository
+  djTrackEventRepo?: DjTrackEventRepository
+  mutedTrackRepo?: MutedTrackRepository
 }
 
 const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
@@ -100,6 +115,9 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const roomRepo = options.roomRepo ?? new InMemoryRoomRepository()
   const invitationRepo = options.invitationRepo ?? new InMemoryInvitationRepository()
   const queueRepo = options.queueRepo ?? new InMemoryQueueRepository(roomRepo)
+  const likedSongRepo = options.likedSongRepo ?? new InMemoryLikedSongRepository()
+  const djTrackEventRepo = options.djTrackEventRepo ?? new InMemoryDjTrackEventRepository()
+  const mutedTrackRepo = options.mutedTrackRepo ?? new InMemoryMutedTrackRepository()
   const listening = new Map<string, ListeningConnection>()
   const initializedDemoAccounts = new Set<string>()
   const metaBrainz = createMetaBrainz({
@@ -273,6 +291,86 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       }
       return missing()
     }
+    if (path.startsWith('/api/library')) {
+      const now = clock()
+      if (path === '/api/library/spotify/sync' && req.method === 'POST') {
+        if (isDemoAccount(account)) {
+          const synced = await likedSongRepo.upsertBatch(
+            account.id,
+            demoSpotifyRecent.map((t) => ({
+              providerTrackId: t.id,
+              title: t.title,
+              artist: t.artist,
+              addedAt: new Date(now).toISOString(),
+            })),
+          )
+          return Response.json({ synced })
+        }
+        const accessToken = await auth.accessToken(req)
+        if (!accessToken) return error(502, 'Spotify access unavailable')
+        try {
+          const spotifyRes = await fetcher('https://api.spotify.com/v1/me/tracks?limit=50', {
+            headers: { authorization: `Bearer ${accessToken}` },
+            signal: AbortSignal.timeout(10000),
+          })
+          if (!spotifyRes.ok) return error(502, 'Failed to fetch Spotify liked songs')
+          const data = (await spotifyRes.json()) as {
+            items?: Array<{
+              added_at?: string
+              track?: { id?: string; name?: string; artists?: Array<{ name?: string }> }
+            }>
+          }
+          const tracks = (data.items ?? [])
+            .map((item) => ({
+              providerTrackId: item.track?.id ?? '',
+              title: item.track?.name ?? '',
+              artist:
+                item.track?.artists
+                  ?.map((a) => a.name)
+                  .filter(Boolean)
+                  .join(', ') ?? 'Unknown Artist',
+              addedAt: item.added_at ?? null,
+            }))
+            .filter((t) => !!t.providerTrackId && !!t.title)
+          const synced = await likedSongRepo.upsertBatch(account.id, tracks)
+          return Response.json({ synced })
+        } catch {
+          return error(502, 'Failed to fetch Spotify liked songs')
+        }
+      }
+      if (path === '/api/library/liked' && req.method === 'GET') {
+        const songs = await likedSongRepo.findByAccount(account.id)
+        return Response.json({ songs })
+      }
+      if (path === '/api/library/muted' && req.method === 'GET') {
+        const muted = await mutedTrackRepo.findActiveMuted(account.id, now)
+        return Response.json({ muted })
+      }
+      if (path === '/api/library/muted' && req.method === 'POST') {
+        if (!isJson(req)) return error(415, 'Send JSON')
+        const parsed = muteTrackInputSchema.safeParse(await readJson(req))
+        if (!parsed.success) return error(400, 'Invalid mute input')
+        const expiresAt = parsed.data.durationMs
+          ? new Date(now + parsed.data.durationMs).toISOString()
+          : null
+        const muted = await mutedTrackRepo.muteTrack({
+          accountId: account.id,
+          trackId: parsed.data.trackId,
+          title: parsed.data.title,
+          artist: parsed.data.artist,
+          reason: parsed.data.reason ?? null,
+          expiresAt,
+        })
+        return Response.json(muted, { status: 201 })
+      }
+      if (path.startsWith('/api/library/muted/') && req.method === 'DELETE') {
+        const trackId = decodeURIComponent(path.slice('/api/library/muted/'.length))
+        if (!trackId) return error(400, 'Track ID required')
+        const unmuted = await mutedTrackRepo.unmuteTrack(account.id, trackId)
+        return Response.json({ unmuted })
+      }
+      return missing()
+    }
     if (!path.startsWith('/api/party')) return missing()
     if (req.method === 'POST' && !isJson(req)) return error(415, 'Send JSON')
     const now = clock()
@@ -306,6 +404,19 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         }
         throw err
       }
+    }
+    if (path === '/api/party/telemetry' && req.method === 'POST') {
+      if (!isJson(req)) return error(415, 'Send JSON')
+      const parsed = djTrackEventSchema.safeParse(await readJson(req))
+      if (!parsed.success) return error(400, 'Invalid telemetry event')
+      const record = await djTrackEventRepo.recordEvent({
+        roomId: parsed.data.roomId ?? null,
+        accountId: account.id,
+        djId: parsed.data.djId ?? null,
+        trackId: parsed.data.trackId,
+        event: parsed.data.event,
+      })
+      return Response.json(record, { status: 201 })
     }
     let room: RoomRecord | null = null
     if (capability) {
@@ -448,7 +559,11 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         requests: [...currentRequests],
         revision: room.revision,
       }
-      const candidates = catalogue.filter((track) => track.id !== snapshot.current)
+      const activeMuted = await mutedTrackRepo.findActiveMuted(account.id, now)
+      const mutedTrackIds = new Set(activeMuted.map((m) => m.trackId))
+      const candidates = catalogue.filter(
+        (track) => track.id !== snapshot.current && !mutedTrackIds.has(track.id),
+      )
       if (candidates.length === 0) return error(409, 'No playable track available')
       const input = {
         dj: room.dj as 'Roxy' | 'Luna' | 'Frankie',
@@ -497,7 +612,9 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           requests: [...freshRequests],
           currentId: latest.currentTrack,
           revision: latest.revision,
-          candidates: catalogue.filter((track) => track.id !== latest.currentTrack),
+          candidates: catalogue.filter(
+            (track) => track.id !== latest.currentTrack && !mutedTrackIds.has(track.id),
+          ),
           evidence,
         }
         const fallback = fallbackRecommendation(
