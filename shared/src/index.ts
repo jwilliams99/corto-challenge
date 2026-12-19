@@ -122,6 +122,14 @@ export const resolveTrackInputSchema = z
   .strict()
 export type ResolveTrackInput = z.infer<typeof resolveTrackInputSchema>
 
+export const playSpotifyInputSchema = z
+  .object({
+    uri: z.string().trim().min(1).max(128),
+    deviceId: z.string().trim().min(1).max(128).optional(),
+  })
+  .strict()
+export type PlaySpotifyInput = z.infer<typeof playSpotifyInputSchema>
+
 export const customDjSchema = z.object({
   id: z.string().min(1).max(64),
   accountId: z.string().min(1).max(64),

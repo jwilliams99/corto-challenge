@@ -193,7 +193,7 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 - PR #112 merged to `main` (commit `c35f475`).
 
-### 🔎 🔎 MU4 · Spotify resolution and Web Playback engine
+### 🔎 👤 MU4 · Spotify resolution and Web Playback engine
 
 ### Status
 
@@ -205,7 +205,7 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
   Status: 🔎 Under Review
   Implementation action: Implement server-side resolution of validated real-song proposals to Spotify track URIs via Search API; integrate Web Playback SDK for user-confirmed sequential playback for Premium users with labelled preview fallbacks.
   Verification action: Integration tests with mocked Search API and browser e2e checks.
-  Evidence: PR #118 (in review); `resolveSpotifyTrack` implemented in `api/src/providers/index.ts` querying Spotify Search API; server-side resolution integrated in `/api/party/recommendation` with clean fallback to fair rotation on unresolved proposals; endpoints `POST /api/spotify/resolve` and `POST /api/spotify/play` wired; Spotify OAuth scopes updated for streaming and player control; client-side `initiateTrackPlayback` controller added in `ui/app/spotify-player.ts` with Web Playback SDK, audio preview clips, and synth loop fallbacks; unit and integration tests passing cleanly in `api/src/providers/providers.test.ts`, `api/src/api.test.ts`, and `ui/app/spotify-player.test.ts`, 118 tests passing cleanly, Playwright e2e green.
+  Evidence: PR #118 (in review); `resolveSpotifyTrack` implemented in `api/src/providers/index.ts` with match verification querying Spotify Search API; server-side resolution integrated in `/api/party/recommendation` with clean fallback to fair rotation on unresolved proposals; demo mode guards ensure evaluator demo mode recommendations retain model source without doomed external Spotify calls; endpoints `POST /api/spotify/resolve` and `POST /api/spotify/play` wired with `playSpotifyInputSchema` and error discrimination; Spotify OAuth scopes updated for streaming and player control; client-side `initiateTrackPlayback` controller and SDK loader added in `ui/app/spotify-player.ts` with preview audio fallback; UI displays Spotify resolution badge; unit and integration tests passing cleanly in `api/src/providers/providers.test.ts`, `api/src/api.test.ts`, and `ui/app/spotify-player.test.ts`, 120 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 

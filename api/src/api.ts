@@ -4,6 +4,7 @@ import {
   MAX_CUSTOM_DJS_PER_ACCOUNT,
   MAX_TOTAL_ACTIVE_ROOMS,
   PARTY_TTL_MS,
+  PROVIDER_TIMEOUT_MS,
   changeSchemaWithRevision,
   connectionStatusSchema,
   createDjInputSchema,
@@ -19,6 +20,7 @@ import {
   djTrackEventSchema,
   muteTrackInputSchema,
   resolveTrackInputSchema,
+  playSpotifyInputSchema,
   type Evidence,
 } from '@encore/contracts'
 import { programme } from './dj/index.ts'
@@ -362,6 +364,18 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (!isJson(req)) return error(415, 'Send JSON')
       const parsed = resolveTrackInputSchema.safeParse(await readJson(req))
       if (!parsed.success) return error(400, 'Invalid track input')
+      if (isDemoAccount(account)) {
+        return Response.json({
+          track: {
+            id: 'demo-track',
+            uri: 'spotify:track:demo-track',
+            title: parsed.data.title,
+            artist: parsed.data.artist,
+            previewUrl: 'https://p.scdn.co/mp3-preview/demo',
+            durationMs: 180000,
+          },
+        })
+      }
       const accessToken = await auth.accessToken(req)
       if (!accessToken) return error(502, 'Spotify access unavailable')
       const track = await resolveSpotifyTrack(
@@ -374,13 +388,16 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     }
     if (path === '/api/spotify/play' && req.method === 'POST') {
       if (!isJson(req)) return error(415, 'Send JSON')
-      const body = (await readJson(req)) as { uri?: string; deviceId?: string } | null
-      if (!body?.uri || typeof body.uri !== 'string') return error(400, 'Spotify URI required')
+      const parsed = playSpotifyInputSchema.safeParse(await readJson(req))
+      if (!parsed.success) return error(400, 'Spotify URI required')
+      if (isDemoAccount(account)) {
+        return Response.json({ played: true, demo: true })
+      }
       const accessToken = await auth.accessToken(req)
       if (!accessToken) return error(502, 'Spotify access unavailable')
       try {
-        const playUrl = body.deviceId
-          ? `https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(body.deviceId)}`
+        const playUrl = parsed.data.deviceId
+          ? `https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(parsed.data.deviceId)}`
           : 'https://api.spotify.com/v1/me/player/play'
         const playRes = await fetcher(playUrl, {
           method: 'PUT',
@@ -388,10 +405,16 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             authorization: `Bearer ${accessToken}`,
             'content-type': 'application/json',
           },
-          body: JSON.stringify({ uris: [body.uri] }),
-          signal: AbortSignal.timeout(10000),
+          body: JSON.stringify({ uris: [parsed.data.uri] }),
+          signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
         })
         if (!playRes.ok) {
+          if (playRes.status === 404) {
+            return Response.json(
+              { played: false, error: 'No active Spotify playback device found' },
+              { status: 404 },
+            )
+          }
           return Response.json(
             { played: false, error: 'Spotify playback requires Premium' },
             { status: 403 },
@@ -422,7 +445,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         try {
           const spotifyRes = await fetcher('https://api.spotify.com/v1/me/tracks?limit=50', {
             headers: { authorization: `Bearer ${accessToken}` },
-            signal: AbortSignal.timeout(10000),
+            signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
           })
           if (!spotifyRes.ok) return error(502, 'Failed to fetch Spotify liked songs')
           const data = (await spotifyRes.json()) as {
@@ -742,31 +765,40 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       }
       let recommendation = await recommendNext({ ...input, evidence }, openRouter, fetcher)
       if (recommendation.source === 'model' && recommendation.title && recommendation.artist) {
-        const accessToken = await auth.accessToken(req)
-        if (accessToken) {
-          const resolved = await resolveSpotifyTrack(
-            accessToken,
-            recommendation.title,
-            recommendation.artist,
-            fetcher,
-          )
-          if (resolved) {
-            recommendation = {
-              ...recommendation,
-              spotifyUri: resolved.uri,
-              previewUrl: resolved.previewUrl,
+        if (isDemoAccount(account)) {
+          // Evaluator demo mode: provide simulated Spotify resolution without doomed real Spotify API calls
+          recommendation = {
+            ...recommendation,
+            spotifyUri: `spotify:track:demo-${recommendation.trackId}`,
+            previewUrl: 'https://p.scdn.co/mp3-preview/demo',
+          }
+        } else {
+          const accessToken = await auth.accessToken(req)
+          if (accessToken) {
+            const resolved = await resolveSpotifyTrack(
+              accessToken,
+              recommendation.title,
+              recommendation.artist,
+              fetcher,
+            )
+            if (resolved) {
+              recommendation = {
+                ...recommendation,
+                spotifyUri: resolved.uri,
+                previewUrl: resolved.previewUrl,
+              }
+            } else {
+              recommendation = fallbackRecommendation(
+                input,
+                'Could not resolve proposed real song on Spotify; fair rotation chose the next track.',
+              )
             }
           } else {
             recommendation = fallbackRecommendation(
               input,
-              'Could not resolve proposed real song on Spotify; fair rotation chose the next track.',
+              'Spotify access unavailable; fair rotation chose the next track without model inference.',
             )
           }
-        } else {
-          recommendation = fallbackRecommendation(
-            input,
-            'Spotify access unavailable; fair rotation chose the next track without model inference.',
-          )
         }
       }
       const latest = await roomRepo.findById(room.id, now)

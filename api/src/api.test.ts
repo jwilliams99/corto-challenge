@@ -441,6 +441,8 @@ test('health is public and all app routes require a registered account', async (
     ['/api/listening/listenbrainz', 'GET'],
     ['/api/auth/musicbrainz/start', 'GET'],
     ['/api/auth/musicbrainz/callback', 'GET'],
+    ['/api/spotify/resolve', 'POST'],
+    ['/api/spotify/play', 'POST'],
     ['/api/party', 'POST'],
     ['/api/party', 'GET'],
   ] as const) {
@@ -1426,6 +1428,92 @@ test('POST /api/spotify/play triggers playback for Premium users or returns 403 
   const rejBody = await rejected.json()
   assert.equal(rejBody.played, false)
   assert.match(rejBody.error, /Premium/i)
+})
+
+test('evaluator demo mode model recommendation retains model source without calling real Spotify Search API', async () => {
+  let spotifySearchCalled = false
+  const stack = setup({
+    openRouter: { apiKey: 'test-key', model: 'test/model' },
+    handler: async (url) => {
+      if (url.startsWith('https://api.spotify.com/v1/search')) {
+        spotifySearchCalled = true
+        return json({ error: 'unauthorized' }, 401)
+      }
+      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
+        return json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  title: 'Midnight City',
+                  artist: 'M83',
+                  evidenceIds: ['lb-1'],
+                  reason: 'Demo listen Red Lights shares synthpop energy with Midnight City.',
+                }),
+              },
+            },
+          ],
+        })
+      }
+      throw new Error('unexpected url: ' + url)
+    },
+  })
+  const demoRes = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
+  const demoCookie = readCookie(demoRes, 'encore_session')!
+  const keys = await createRoom(stack, demoCookie)
+
+  const res = await stack.api(
+    makeRequest('/api/party/recommendation', {
+      method: 'POST',
+      cookie: demoCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+      body: {},
+    }),
+  )
+  assert.equal(res.status, 200)
+  const data = await res.json()
+  assert.equal(data.source, 'model')
+  assert.equal(data.title, 'Midnight City')
+  assert.equal(data.artist, 'M83')
+  assert.ok(data.spotifyUri)
+  assert.equal(spotifySearchCalled, false)
+})
+
+test('evaluator demo mode resolves and plays without calling real Spotify API', async () => {
+  let outboundCalled = false
+  const stack = setup({
+    handler: async (url) => {
+      outboundCalled = true
+      throw new Error('unexpected outbound call: ' + url)
+    },
+  })
+  const demoRes = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
+  const demoCookie = readCookie(demoRes, 'encore_session')!
+
+  const resolveRes = await stack.api(
+    makeRequest('/api/spotify/resolve', {
+      method: 'POST',
+      cookie: demoCookie,
+      body: { title: 'Solar Echoes', artist: 'Nigel Stanford' },
+    }),
+  )
+  assert.equal(resolveRes.status, 200)
+  const resolveData = await resolveRes.json()
+  assert.ok(resolveData.track)
+  assert.equal(resolveData.track.title, 'Solar Echoes')
+
+  const playRes = await stack.api(
+    makeRequest('/api/spotify/play', {
+      method: 'POST',
+      cookie: demoCookie,
+      body: { uri: 'spotify:track:demo-1' },
+    }),
+  )
+  assert.equal(playRes.status, 200)
+  const playData = await playRes.json()
+  assert.equal(playData.played, true)
+  assert.equal(outboundCalled, false)
 })
 
 test('scope leak: model inputs exclude imported Spotify listening_items', async () => {

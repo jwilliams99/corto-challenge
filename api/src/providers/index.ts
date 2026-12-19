@@ -155,7 +155,7 @@ export async function resolveSpotifyTrack(
   const query = encodeURIComponent(`track:${title} artist:${artist}`)
   try {
     const response = await fetcher(
-      `https://api.spotify.com/v1/search?q=${query}&type=track&limit=1`,
+      `https://api.spotify.com/v1/search?q=${query}&type=track&limit=5`,
       {
         headers: { authorization: `Bearer ${accessToken}` },
         signal: AbortSignal.timeout(providerTimeoutMs),
@@ -163,8 +163,26 @@ export async function resolveSpotifyTrack(
     )
     if (!response.ok) return null
     const data = spotifySearchSchema.parse(await response.json())
-    const item = data.tracks.items[0]
-    if (!item) return null
+    if (data.tracks.items.length === 0) return null
+    // Match verification: match track title and artist
+    const normTitle = title.trim().toLowerCase()
+    const normArtist = artist.trim().toLowerCase()
+    const item =
+      data.tracks.items.find((track) => {
+        const trackName = track.name.toLowerCase()
+        const artistMatch = track.artists.some((a) => {
+          const aName = a.name.toLowerCase()
+          return aName.includes(normArtist) || normArtist.includes(aName)
+        })
+        const titleMatch = trackName.includes(normTitle) || normTitle.includes(trackName)
+        return titleMatch && artistMatch
+      }) ??
+      data.tracks.items.find((track) => {
+        const trackName = track.name.toLowerCase()
+        return trackName.includes(normTitle) || normTitle.includes(trackName)
+      }) ??
+      data.tracks.items[0]
+
     return {
       id: item.id,
       uri: item.uri,

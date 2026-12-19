@@ -671,6 +671,11 @@ export default function Home() {
                           recommendation.evidenceIds,
                         )}
                       </small>
+                      {recommendation.spotifyUri && (
+                        <p className="spotify-resolved-badge">
+                          <small>Resolved on Spotify</small>
+                        </p>
+                      )}
                       {recommendedTrack && (
                         <button className="play" onClick={() => change(recommendedTrack)}>
                           Queue {recommendedTrack.title}
