@@ -6,7 +6,7 @@ Read `Encore-Handoff.md`, `README.md`, `docs/README.md` and the active plan in `
 
 1. Confirm `git rev-parse --show-toplevel` is this checkout and inspect `git status --short --branch --untracked-files=all`.
 2. Preserve existing changes. Use the separate prototype only as read-only recovery material. Never copy its `.git`, `node_modules`, `.next`, `out`, local environment files, credentials, caches or Terraform state.
-3. Check that the active plan records an approver and approval date before implementation. Record any approved scope changes there.
+3. Check that the active plan records an approver and approval date before implementation. Record any approved scope changes there. Active phase plans live in `docs/ai-planning/`; completed phase plans are archived in `docs/ai-planning/complete/`.
 4. Work on `plan/<short-plan-name>/phase-<n>-<short-phase-name>`, one PR per phase. Do not commit directly to `main` except for an explicitly approved bootstrap. Do not push or deploy without authorisation.
 
 ## Ownership and boundaries
@@ -53,6 +53,6 @@ Merge only when the owner has authorised it, the suite is green against the PR c
 
 ## Verification and handover
 
-After the foundation phase is approved and recovered, run `npm ci`, `npm run typecheck`, `npm test` and `npm run build` from the root. Run browser checks for UI or room changes. Do not report a command as passing unless it actually ran. Update the README with verified setup and limitations. Report the working path, changed files, checks, failures and next decision.
+After the foundation phase is approved and recovered, run `npm ci`, `npm run typecheck`, `npm test` and `npm run build` from the root. Run browser checks for UI or room changes. Do not report a command as passing unless it actually ran. Update the README with verified setup and limitations. When a phase completes and its close-out merges, move its completed phase plan from `docs/ai-planning/` into `docs/ai-planning/complete/` so only active and pending phase plans remain in the root planning directory. Report the working path, changed files, checks, failures and next decision.
 
 Use Australian/UK English. Conventional commits use `type(scope): description`, factual bullet points and a `NO-TICKET` trailer until a tracker exists.
