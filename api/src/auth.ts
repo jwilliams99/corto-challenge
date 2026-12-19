@@ -104,9 +104,11 @@ export function createAuth(options: {
     const path = url.pathname
     if (path === '/api/auth/session' && request.method === 'GET') {
       const session = await readSession(request)
+      // Data minimisation: the client-facing payload carries only id and name;
+      // spotifyId stays server-side for demo detection (issue #10)
       return json({
         authenticated: !!session,
-        user: session?.account ?? null,
+        user: session ? { id: session.account.id, name: session.account.name } : null,
       })
     }
     if (path === '/api/auth/demo' && (request.method === 'POST' || request.method === 'GET')) {
