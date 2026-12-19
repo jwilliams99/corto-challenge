@@ -23,6 +23,40 @@ const cookie = (request: Request, name: string) =>
     ?.slice(name.length + 1)
 const json = (value: unknown, status = 200) => Response.json(value, { status })
 
+export function isTrustedOrigin(request: Request): boolean {
+  const origin = request.headers.get('origin')
+  const referer = request.headers.get('referer')
+  const secFetchSite = request.headers.get('sec-fetch-site')
+
+  // If Sec-Fetch-Site is explicit same-origin, accept
+  if (secFetchSite === 'same-origin') return true
+
+  // If Origin header is present, it must match the request host
+  if (origin) {
+    try {
+      const originUrl = new URL(origin)
+      const requestUrl = new URL(request.url)
+      return originUrl.host === requestUrl.host
+    } catch {
+      return false
+    }
+  }
+
+  // If Referer header is present, its host must match the request host
+  if (referer) {
+    try {
+      const refererUrl = new URL(referer)
+      const requestUrl = new URL(request.url)
+      return refererUrl.host === requestUrl.host
+    } catch {
+      return false
+    }
+  }
+
+  // Lenient fallback for direct non-browser requests (e2e/test harnesses without origin header)
+  return true
+}
+
 export function createAuth(options: {
   clientId: string
   redirectUri: string
@@ -229,6 +263,7 @@ export function createAuth(options: {
       return redirect('/', [cleared, sessionCookie(key, 4 * 60 * 60)])
     }
     if (path === '/api/auth/logout' && request.method === 'POST') {
+      if (!isTrustedOrigin(request)) return json({ error: 'Untrusted request origin' }, 403)
       const key = cookie(request, 'encore_session')
       if (key) await sessionRepo.delete(key)
       return new Response(null, { status: 204, headers: { 'Set-Cookie': sessionCookie('', 0) } })

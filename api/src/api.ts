@@ -37,6 +37,7 @@ import {
   InMemoryRoomRepository,
 } from './repositories/room-repository.ts'
 import type { Auth } from './auth.ts'
+import { isTrustedOrigin } from './auth.ts'
 
 type ListeningConnection = { username: string; shareForAi: boolean }
 export type ApiOptions = {
@@ -110,6 +111,14 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     const path = url.pathname
     const capability = req.headers.get('authorization')?.match(/^Bearer ([\w-]{32})$/)?.[1]
     if (path === '/api/health' && req.method === 'GET') return Response.json({ status: 'ok' })
+    const isMutating =
+      req.method === 'POST' ||
+      req.method === 'PUT' ||
+      req.method === 'PATCH' ||
+      req.method === 'DELETE'
+    if (isMutating && !isTrustedOrigin(req)) {
+      return error(403, 'Untrusted request origin')
+    }
     const authResponse = await auth.handle(req)
     if (authResponse) return authResponse
     const account = await auth.current(req)
