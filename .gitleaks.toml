@@ -1,0 +1,14 @@
+# Gitleaks configuration for Encore
+title = "Encore Gitleaks Config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Global allowlists for test fixtures and documentation examples"
+paths = [
+  '''api/src/repositories/session-repository\.ts''', # DEV_FALLBACK_SECRET constant
+  '''compose\.yaml''',
+  '''\.env\.example''',
+  '''Makefile''',
+]

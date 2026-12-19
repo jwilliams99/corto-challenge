@@ -31,11 +31,23 @@ endef
 
 TARGET_SERVICE := $(call resolve_compose_service,$(firstword $(SERVICE_RAW)))
 
-.PHONY: help up down restart build ps reset env clean db-shell db-status db-migrate db-rollback logs status app-shell check test e2e
+.PHONY: help up down restart build ps reset env clean db-shell db-status db-migrate db-rollback logs status app-shell check test e2e lint scan-secrets scan-duplication
 
-## help: Display this colourised help screen
-help:
-	@printf "\n"
+## check: Run Prettier, ESLint, TypeScript, duplication scan, unit tests, and production build
+check:
+	@npm run check
+
+## lint: Run ESLint across all TypeScript and JavaScript files
+lint:
+	@npm run lint
+
+## scan-secrets: Run Gitleaks secret detection across repository
+scan-secrets:
+	@npm run scan:secrets
+
+## scan-duplication: Run jscpd structural duplication scanner
+scan-duplication:
+	@npm run scan:duplication
 	@printf "  $(CYAN)$(BOLD)🎵 Encore — Local Stack Management$(RESET)\n\n"
 	@printf "  $(BOLD)Usage:$(RESET) make $(GREEN)<command>$(RESET) $(MAGENTA)[service]$(RESET)\n\n"
 	@printf "  $(YELLOW)$(BOLD)🚀 Stack & Service Lifecycle$(RESET)\n"

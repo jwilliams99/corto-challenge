@@ -1,10 +1,8 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { z } from 'zod'
 import {
   MAX_ACTIVE_ROOMS_PER_OWNER,
   MAX_TOTAL_ACTIVE_ROOMS,
   PARTY_TTL_MS,
-  changeSchema,
   changeSchemaWithRevision,
   connectionStatusSchema,
   features,
@@ -16,7 +14,6 @@ import {
   updateCurrentSchema,
   modes,
   type Evidence,
-  type Party,
 } from '@encore/contracts'
 import { programme } from './dj/index.ts'
 import { fallbackRecommendation, recommendNext, type OpenRouterConfig } from './dj/openrouter.ts'
