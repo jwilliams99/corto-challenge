@@ -4,15 +4,14 @@ provider "cloudflare" {}
 resource "cloudflare_record" "encore" {
   zone_id = var.cloudflare_zone_id
   name    = var.domain
-  value   = var.alb_dns_name
+  content = var.alb_dns_name
   type    = "CNAME"
   proxied = true
   ttl     = 1 # Automatic when proxied
 }
 
-# Cloudflare Zero Trust Access Application gating Encore
+# Cloudflare Zero Trust Access Application gating Encore (Zone-level application)
 resource "cloudflare_zero_trust_access_application" "encore" {
-  account_id                = var.cloudflare_account_id
   zone_id                   = var.cloudflare_zone_id
   name                      = "Encore Gate"
   domain                    = var.domain
@@ -30,7 +29,7 @@ resource "cloudflare_zero_trust_access_application" "encore" {
 # Cloudflare Zero Trust Access Policy: Allow authenticated evaluators
 resource "cloudflare_zero_trust_access_policy" "evaluators" {
   application_id = cloudflare_zero_trust_access_application.encore.id
-  account_id     = var.cloudflare_account_id
+  zone_id        = var.cloudflare_zone_id
   name           = "Encore Reviewers & Evaluators"
   decision       = "allow"
   precedence     = 1
@@ -44,7 +43,7 @@ resource "cloudflare_zero_trust_access_policy" "evaluators" {
 # This ensures external OAuth redirects from accounts.spotify.com return cleanly without login prompts
 resource "cloudflare_zero_trust_access_policy" "oauth_callback_bypass" {
   application_id = cloudflare_zero_trust_access_application.encore.id
-  account_id     = var.cloudflare_account_id
+  zone_id        = var.cloudflare_zone_id
   name           = "OAuth Callbacks Bypass"
   decision       = "bypass"
   precedence     = 2
@@ -52,8 +51,6 @@ resource "cloudflare_zero_trust_access_policy" "oauth_callback_bypass" {
   include {
     everyone = true
   }
-
-  # Scoped via custom rules in Cloudflare Access or path rules
 }
 
 # Transform rule: Inject custom origin secret header to authenticate traffic at the ALB
