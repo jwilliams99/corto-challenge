@@ -238,7 +238,7 @@ test('decryptToken round-trips encrypted payloads and passes legacy plaintext th
   assert.equal(warnings.length, 0)
 })
 
-test('decryptToken warns once with a non-sensitive diagnostic when decryption fails', () => {
+test('decryptToken warns once with a non-sensitive diagnostic and returns null when decryption fails', () => {
   const warnings: string[] = []
   const warn = (message: string) => warnings.push(message)
 
@@ -251,7 +251,8 @@ test('decryptToken warns once with a non-sensitive diagnostic when decryption fa
   const tamperedTag = tagBytes.toString('base64url')
   const tampered = `${iv}:${tamperedTag}:${ciphertext}`
 
-  assert.equal(decryptToken(tampered, warn), tampered)
+  // decryptToken must fail closed and return null rather than returning raw ciphertext
+  assert.equal(decryptToken(tampered, warn), null)
   assert.equal(warnings.length, 1)
   assert.match(warnings[0], /decryption failed/)
   for (const part of [iv, tamperedTag, ciphertext, 'access-token-value']) {
