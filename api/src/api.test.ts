@@ -1682,6 +1682,31 @@ test('custom DJ endpoints allow CRUD, arbitrary renaming, and enforce 3-DJ limit
     }),
   )
   assert.equal(unauthorizedPut.status, 404)
+
+  // Scope-leak check (#107): other account's GET /api/djs returns empty list with zero leakage
+  const otherList = await stack.api(makeRequest('/api/djs', { cookie: other.sessionCookie }))
+  assert.equal(otherList.status, 200)
+  assert.deepEqual(await otherList.json(), { djs: [], total: 0, maxAllowed: 3 })
+
+  // Duplicate-name rejection (#108): creating a DJ with an existing name returns 409 Conflict
+  const duplicateCreate = await stack.api(
+    makeRequest('/api/djs', {
+      method: 'POST',
+      cookie: user.sessionCookie,
+      body: { name: 'Thrash Metal Luna', style: 'Heavy Metal' },
+    }),
+  )
+  assert.equal(duplicateCreate.status, 409, 'Duplicate DJ name on create must return 409')
+
+  // Duplicate-name rejection (#108): renaming a DJ to an existing DJ name returns 409 Conflict
+  const duplicateRename = await stack.api(
+    makeRequest(`/api/djs/${dj3.id}`, {
+      method: 'PUT',
+      cookie: user.sessionCookie,
+      body: { name: 'Thrash Metal Luna' },
+    }),
+  )
+  assert.equal(duplicateRename.status, 409, 'Duplicate DJ name on rename must return 409')
 })
 
 test('GET /api/profile returns synthesised musical taste profile derived from play history', async () => {

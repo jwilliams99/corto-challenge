@@ -787,11 +787,42 @@ test('DjRepository creates up to 3 custom DJs, allows renaming, and rejects 4th 
     })
     assert.ok(djNew.id)
     assert.equal((await djRepo.listByAccount(account.id)).length, 3)
+
+    // Duplicate name on create must reject with statusCode 409 (#108)
+    await assert.rejects(
+      async () => {
+        await djRepo.create(account.id, {
+          name: 'Synth Roxy',
+          prompt: 'Duplicate create',
+          style: 'Synthwave',
+        })
+      },
+      (err: unknown) => (err as Error & { statusCode?: number })?.statusCode === 409,
+      'Duplicate DJ name on create must reject with 409',
+    )
+
+    // Duplicate name on update/rename must reject with statusCode 409 (#108)
+    await assert.rejects(
+      async () => {
+        await djRepo.update(dj3.id, account.id, {
+          name: 'Synth Roxy',
+        })
+      },
+      (err: unknown) => (err as Error & { statusCode?: number })?.statusCode === 409,
+      'Duplicate DJ name on rename must reject with 409',
+    )
+
+    // Scope-leak check at repository level (#107): other account sees zero DJs
+    const otherAccount = await repoCreateAccount(accountRepo, 'sp-other-repo-user', 'Other Repo User')
+    const otherList = await djRepo.listByAccount(otherAccount.id)
+    assert.equal(otherList.length, 0)
   } finally {
-    const acc = await db('accounts').where({ spotify_id: 'sp-dj-repo-user' }).first()
-    if (acc) {
-      await db('custom_djs').where({ account_id: acc.id }).delete()
-      await db('accounts').where({ id: acc.id }).delete()
+    for (const sp of ['sp-dj-repo-user', 'sp-other-repo-user']) {
+      const acc = await db('accounts').where({ spotify_id: sp }).first()
+      if (acc) {
+        await db('custom_djs').where({ account_id: acc.id }).delete()
+        await db('accounts').where({ id: acc.id }).delete()
+      }
     }
     await closeDb()
   }
