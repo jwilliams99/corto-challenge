@@ -121,19 +121,19 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 - PR #97 merged to `main` (commit `c8a6c38`).
 
-### 🔎 👤 MU2 · Profile generation & DJ management API
+### ✅ 👤 MU2 · Profile generation & DJ management API
 
 ### Status
 
-🔎 Under Review
+✅ Complete
 
 ### Implementation steps
 
 - Step: P4.2
-  Status: 🔎 Under Review
+  Status: ✅ Complete
   Implementation action: Implement `ProfileRepository` and `DjRepository`; add CRUD endpoints for managing custom DJs including arbitrary renaming; validate inputs with Zod schemas enforcing the 3-DJ cap and name validation. Taste fingerprints derive only from permitted sources.
   Verification action: Run `node --test api/src/api.test.ts` and `api/src/repositories/repositories.test.ts`.
-  Evidence: PR #104 (in review); `KnexProfileRepository` and `KnexDjRepository` implemented with in-memory parity, endpoints `GET /api/profile`, `GET /api/djs`, `POST /api/djs`, `PUT /api/djs/:id`, `DELETE /api/djs/:id` wired into `api.ts` and `server.ts`, arbitrary renaming and 3-DJ limit validation verified, 98 tests passing cleanly, Playwright e2e green.
+  Evidence: PR #104 merged to `main` (commit `2fe0b31`); `KnexProfileRepository` and `KnexDjRepository` implemented with in-memory parity, endpoints `GET /api/profile`, `GET /api/djs`, `POST /api/djs`, `PUT /api/djs/:id`, `DELETE /api/djs/:id` wired into `api.ts` and `server.ts`, arbitrary renaming and 3-DJ limit validation verified, scope-leak isolation, 409 Conflict duplicate name rejection, and centralized `MAX_CUSTOM_DJS_PER_ACCOUNT = 3` verified; 105 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
@@ -142,21 +142,21 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 ### Merge boundary
 
-- PR #104 merged to `main`.
+- PR #104 merged to `main` (commit `2fe0b31`).
 
-### 🟡 🎵 MU2b · Liked songs sync, DJ telemetry & track muting
+### ✅ 🎵 MU2b · Liked songs sync, DJ telemetry & track muting
 
 ### Status
 
-🟡 In Progress
+✅ Complete
 
 ### Implementation steps
 
 - Step: P4.2b
-  Status: ⏳ In Progress
+  Status: ✅ Complete
   Implementation action: Create migration `0005_liked_songs_telemetry_and_muted_tracks.ts`; update Spotify OAuth scopes to include `user-library-read`; add repositories and endpoints for syncing Spotify liked songs, capturing DJ curation telemetry (recommend, accept, skip), and muting/unmuting tracks; integrate mute filtering into DJ candidate selection (`recommendNext` and `fairRotation`).
   Verification action: Run `node --test api/src/db/migrations.test.ts`, `api/src/api.test.ts`, `api/src/repositories/repositories.test.ts`, and `api/src/dj/dj.test.ts`.
-  Evidence: pending
+  Evidence: PR #110 merged to `main` (commit `de1ada9`); migration `0005_liked_songs_telemetry_and_muted_tracks.ts`, Spotify OAuth `user-library-read` scope, `LikedSongRepository`, `DjTrackEventRepository`, `MutedTrackRepository` implemented with in-memory and Knex parity, endpoints `POST /api/library/spotify/sync`, `GET /api/library/liked`, `POST /api/party/telemetry`, `POST /api/library/muted`, `GET /api/library/muted`, `DELETE /api/library/muted/:trackId` wired into `api.ts` and `server.ts`, active muted tracks excluded from `recommendNext` and `fallbackRecommendation`; 100 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
@@ -168,8 +168,7 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 ### Merge boundary
 
-- PR merged to `main`.
-- Record PR number and merge commit hash upon completion.
+- PR #110 merged to `main` (commit `de1ada9`).
 
 ### 🔵 🧠 MU3 · Real-song proposals, genre continuity and prompt integration
 
@@ -264,14 +263,15 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 ## 📊 Verification matrix
 
-| Evidence required                            | Merge unit | Current state   |
-| -------------------------------------------- | ---------- | --------------- |
-| Max 3 DJs database constraint enforcement    | MU1        | ✅ Complete     |
-| DJ CRUD and rename endpoints with validation | MU2        | 🔎 Under Review |
-| Real-song proposals with genre continuity    | MU3        | 🔵 Not Started  |
-| Spotify resolution and Web Playback journey  | MU4        | 🔵 Not Started  |
-| Announcements with voice-off and labelling   | MU5        | 🔵 Not Started  |
-| Profile and DJ management UI flow            | MU6        | 🔵 Not Started  |
+| Evidence required                             | Merge unit | Current state  |
+| --------------------------------------------- | ---------- | -------------- |
+| Max 3 DJs database constraint enforcement     | MU1        | ✅ Complete    |
+| DJ CRUD and rename endpoints with validation  | MU2        | ✅ Complete    |
+| Liked songs sync, DJ telemetry & track muting | MU2b       | ✅ Complete    |
+| Real-song proposals with genre continuity     | MU3        | 🔵 Not Started |
+| Spotify resolution and Web Playback journey   | MU4        | 🔵 Not Started |
+| Announcements with voice-off and labelling    | MU5        | 🔵 Not Started |
+| Profile and DJ management UI flow             | MU6        | 🔵 Not Started |
 
 ## ⚠️ Risks and unresolved decisions
 
