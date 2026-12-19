@@ -1,0 +1,44 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { Server } from 'node:http'
+import { createDb, createDbConfig, getDb } from './db/connection.ts'
+import { startServer } from './server.ts'
+
+test('startServer executes pending database migrations before listening', async () => {
+  const rootDb = getDb()
+  const schemaName = 'server_boot_test_' + Date.now()
+  await rootDb.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+
+  let server: Server | undefined
+
+  try {
+    // Before server start, the schema is unmigrated
+    const beforeAccounts = await testDb.schema.hasTable('accounts')
+    assert.equal(beforeAccounts, false, 'accounts table should not exist before migration')
+
+    // startServer should run migrations and start listening on an ephemeral port
+    server = await startServer({ db: testDb, port: 0, host: '127.0.0.1' })
+
+    // After server start, migrations must have run
+    const afterAccounts = await testDb.schema.hasTable('accounts')
+    assert.equal(afterAccounts, true, 'accounts table must exist after startServer migration')
+    const afterSessions = await testDb.schema.hasTable('sessions')
+    assert.equal(afterSessions, true, 'sessions table must exist after startServer migration')
+    const afterConnections = await testDb.schema.hasTable('listening_connections')
+    assert.equal(afterConnections, true, 'listening_connections table must exist after startServer migration')
+
+    // Verify HTTP server is listening
+    assert.ok(server.listening, 'server must be listening')
+  } finally {
+    if (server?.listening) {
+      await new Promise<void>((resolve) => server!.close(() => resolve()))
+    }
+    await testDb.destroy()
+    await rootDb.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+  }
+})
