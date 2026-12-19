@@ -128,3 +128,83 @@ test('migration 0002 creates listening_items and track_plays tables reversibly',
     await closeDb()
   }
 })
+
+test('migration 0003 creates rooms, memberships, invitations and queue_items tables reversibly', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0003_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+
+  try {
+    await testDb.migrate.latest()
+
+    // Verify rooms exists with required columns
+    assert.equal(await testDb.schema.hasTable('rooms'), true, 'rooms table must exist')
+    for (const col of [
+      'id',
+      'owner_id',
+      'host_key',
+      'guest_key',
+      'dj',
+      'current_track',
+      'revision',
+      'expires_at',
+      'created_at',
+      'updated_at',
+    ]) {
+      assert.equal(await testDb.schema.hasColumn('rooms', col), true, `rooms.${col} must exist`)
+    }
+
+    // Verify memberships exists with required columns
+    assert.equal(await testDb.schema.hasTable('memberships'), true, 'memberships table must exist')
+    for (const col of ['id', 'room_id', 'account_id', 'role', 'joined_at']) {
+      assert.equal(
+        await testDb.schema.hasColumn('memberships', col),
+        true,
+        `memberships.${col} must exist`,
+      )
+    }
+
+    // Verify invitations exists with required columns
+    assert.equal(await testDb.schema.hasTable('invitations'), true, 'invitations table must exist')
+    for (const col of ['id', 'room_id', 'token', 'revoked', 'expires_at', 'created_at']) {
+      assert.equal(
+        await testDb.schema.hasColumn('invitations', col),
+        true,
+        `invitations.${col} must exist`,
+      )
+    }
+
+    // Verify queue_items exists with required columns
+    assert.equal(await testDb.schema.hasTable('queue_items'), true, 'queue_items table must exist')
+    for (const col of ['id', 'room_id', 'track_id', 'added_by', 'position', 'created_at']) {
+      assert.equal(
+        await testDb.schema.hasColumn('queue_items', col),
+        true,
+        `queue_items.${col} must exist`,
+      )
+    }
+
+    // Verify rollback drops tables in reverse order
+    await testDb.migrate.rollback()
+    assert.equal(await testDb.schema.hasTable('queue_items'), false)
+    assert.equal(await testDb.schema.hasTable('invitations'), false)
+    assert.equal(await testDb.schema.hasTable('memberships'), false)
+    assert.equal(await testDb.schema.hasTable('rooms'), false)
+
+    // Re-running migration recreates them
+    await testDb.migrate.latest()
+    assert.equal(await testDb.schema.hasTable('rooms'), true)
+    assert.equal(await testDb.schema.hasTable('memberships'), true)
+    assert.equal(await testDb.schema.hasTable('invitations'), true)
+    assert.equal(await testDb.schema.hasTable('queue_items'), true)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
