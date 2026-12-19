@@ -1176,6 +1176,22 @@ test('recommendation integrates custom DJ prompt, genre continuity, and real-son
           ],
         })
       }
+      if (url.startsWith('https://api.spotify.com/v1/search')) {
+        return json({
+          tracks: {
+            items: [
+              {
+                id: 'sp-kelly-1',
+                uri: 'spotify:track:sp-kelly-1',
+                name: 'Since U Been Gone',
+                artists: [{ name: 'Kelly Clarkson' }],
+                preview_url: 'https://p.scdn.co/mp3-preview/kelly',
+                duration_ms: 188960,
+              },
+            ],
+          },
+        })
+      }
       throw new Error('unexpected api fetch ' + url)
     },
   })
@@ -1212,7 +1228,7 @@ test('recommendation resolves real-song proposal to Spotify URI or falls back on
   let searchCalled = false
   const stack = setup({
     openRouter: { apiKey: 'test-key', model: 'test/model' },
-    handler: async (url, init) => {
+    handler: async (url) => {
       if (url.startsWith('https://api.listenbrainz.org/')) {
         return json({
           payload: {
@@ -1284,7 +1300,7 @@ test('recommendation resolves real-song proposal to Spotify URI or falls back on
 test('recommendation falls back cleanly when Spotify Search fails to resolve real song proposal', async () => {
   const stack = setup({
     openRouter: { apiKey: 'test-key', model: 'test/model' },
-    handler: async (url, init) => {
+    handler: async (url) => {
       if (url.startsWith('https://api.listenbrainz.org/')) {
         return json({
           payload: {
@@ -1333,6 +1349,83 @@ test('recommendation falls back cleanly when Spotify Search fails to resolve rea
   const data = await res.json()
   assert.equal(data.source, 'fallback')
   assert.match(data.reason, /fair rotation/i)
+})
+
+test('POST /api/spotify/resolve resolves track and artist to Spotify metadata', async () => {
+  const stack = setup({
+    handler: async (url) => {
+      if (url.startsWith('https://api.spotify.com/v1/search')) {
+        return json({
+          tracks: {
+            items: [
+              {
+                id: 'sp-123',
+                uri: 'spotify:track:sp-123',
+                name: 'Solar Echoes',
+                artists: [{ name: 'Nigel Stanford' }],
+                preview_url: 'https://p.scdn.co/preview/solar',
+                duration_ms: 300000,
+              },
+            ],
+          },
+        })
+      }
+      throw new Error('unexpected url: ' + url)
+    },
+  })
+  const user = await signIn(stack, 'resolve-user')
+  const res = await stack.api(
+    makeRequest('/api/spotify/resolve', {
+      method: 'POST',
+      cookie: user.sessionCookie,
+      body: { title: 'Solar Echoes', artist: 'Nigel Stanford' },
+    }),
+  )
+  assert.equal(res.status, 200)
+  const body = await res.json()
+  assert.equal(body.track.id, 'sp-123')
+  assert.equal(body.track.uri, 'spotify:track:sp-123')
+})
+
+test('POST /api/spotify/play triggers playback for Premium users or returns 403 fallback for non-Premium', async () => {
+  let playBody: unknown
+  const stack = setup({
+    handler: async (url, init) => {
+      if (url.includes('/api.spotify.com/v1/me/player/play')) {
+        playBody = JSON.parse(String(init?.body))
+        return json({ status: 'ok' })
+      }
+      throw new Error('unexpected url: ' + url)
+    },
+  })
+  const user = await signIn(stack, 'play-user')
+  const res = await stack.api(
+    makeRequest('/api/spotify/play', {
+      method: 'POST',
+      cookie: user.sessionCookie,
+      body: { uri: 'spotify:track:sp-123', deviceId: 'dev-456' },
+    }),
+  )
+  assert.equal(res.status, 200)
+  const body = await res.json()
+  assert.equal(body.played, true)
+  assert.deepEqual(playBody, { uris: ['spotify:track:sp-123'] })
+
+  const nonPremiumStack = setup({
+    handler: async () => json({ error: 'Player command failed: Premium required' }, 403),
+  })
+  const nonPremiumUser = await signIn(nonPremiumStack, 'non-prem-user')
+  const rejected = await nonPremiumStack.api(
+    makeRequest('/api/spotify/play', {
+      method: 'POST',
+      cookie: nonPremiumUser.sessionCookie,
+      body: { uri: 'spotify:track:sp-123' },
+    }),
+  )
+  assert.equal(rejected.status, 403)
+  const rejBody = await rejected.json()
+  assert.equal(rejBody.played, false)
+  assert.match(rejBody.error, /Premium/i)
 })
 
 test('scope leak: model inputs exclude imported Spotify listening_items', async () => {

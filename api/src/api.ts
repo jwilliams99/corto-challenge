@@ -18,6 +18,7 @@ import {
   modes,
   djTrackEventSchema,
   muteTrackInputSchema,
+  resolveTrackInputSchema,
   type Evidence,
 } from '@encore/contracts'
 import { programme } from './dj/index.ts'
@@ -28,6 +29,7 @@ import {
   isPlayable,
   listenbrainzRecent,
   providerPolicy,
+  resolveSpotifyTrack,
   spotifyRecent,
 } from './providers/index.ts'
 import {
@@ -354,6 +356,50 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         const deleted = await djRepo.delete(id, account.id)
         if (!deleted) return missing()
         return Response.json({ deleted: true })
+      }
+    }
+    if (path === '/api/spotify/resolve' && req.method === 'POST') {
+      if (!isJson(req)) return error(415, 'Send JSON')
+      const parsed = resolveTrackInputSchema.safeParse(await readJson(req))
+      if (!parsed.success) return error(400, 'Invalid track input')
+      const accessToken = await auth.accessToken(req)
+      if (!accessToken) return error(502, 'Spotify access unavailable')
+      const track = await resolveSpotifyTrack(
+        accessToken,
+        parsed.data.title,
+        parsed.data.artist,
+        fetcher,
+      )
+      return Response.json({ track })
+    }
+    if (path === '/api/spotify/play' && req.method === 'POST') {
+      if (!isJson(req)) return error(415, 'Send JSON')
+      const body = (await readJson(req)) as { uri?: string; deviceId?: string } | null
+      if (!body?.uri || typeof body.uri !== 'string') return error(400, 'Spotify URI required')
+      const accessToken = await auth.accessToken(req)
+      if (!accessToken) return error(502, 'Spotify access unavailable')
+      try {
+        const playUrl = body.deviceId
+          ? `https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(body.deviceId)}`
+          : 'https://api.spotify.com/v1/me/player/play'
+        const playRes = await fetcher(playUrl, {
+          method: 'PUT',
+          headers: {
+            authorization: `Bearer ${accessToken}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ uris: [body.uri] }),
+          signal: AbortSignal.timeout(10000),
+        })
+        if (!playRes.ok) {
+          return Response.json(
+            { played: false, error: 'Spotify playback requires Premium' },
+            { status: 403 },
+          )
+        }
+        return Response.json({ played: true })
+      } catch {
+        return error(502, 'Failed to trigger Spotify playback')
       }
     }
     if (path.startsWith('/api/library')) {
@@ -694,7 +740,35 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           return Response.json(recommendationSchema.parse(fallback))
         }
       }
-      const recommendation = await recommendNext({ ...input, evidence }, openRouter, fetcher)
+      let recommendation = await recommendNext({ ...input, evidence }, openRouter, fetcher)
+      if (recommendation.source === 'model' && recommendation.title && recommendation.artist) {
+        const accessToken = await auth.accessToken(req)
+        if (accessToken) {
+          const resolved = await resolveSpotifyTrack(
+            accessToken,
+            recommendation.title,
+            recommendation.artist,
+            fetcher,
+          )
+          if (resolved) {
+            recommendation = {
+              ...recommendation,
+              spotifyUri: resolved.uri,
+              previewUrl: resolved.previewUrl,
+            }
+          } else {
+            recommendation = fallbackRecommendation(
+              input,
+              'Could not resolve proposed real song on Spotify; fair rotation chose the next track.',
+            )
+          }
+        } else {
+          recommendation = fallbackRecommendation(
+            input,
+            'Spotify access unavailable; fair rotation chose the next track without model inference.',
+          )
+        }
+      }
       const latest = await roomRepo.findById(room.id, now)
       if (!latest) return missing()
       if (latest.revision !== snapshot.revision) {
