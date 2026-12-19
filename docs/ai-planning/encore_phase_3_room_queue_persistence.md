@@ -71,19 +71,19 @@ Persistent party rooms, invitations, and race-safe queue mutations backed by Pos
 
 Execution order: **MU1 → MU2 → MU3 → MU4**.
 
-### 🔎 🗄️ MU1 · Room and queue schema migration
+### ✅ 🗄️ MU1 · Room and queue schema migration
 
 ### Status
 
-🔎 Under Review
+✅ Complete
 
 ### Implementation steps
 
 - Step: P3.1
-  Status: 🔎 Under Review
+  Status: ✅ Complete
   Implementation action: Create reversible migration `0003_rooms_invitations_queue.ts` creating `rooms`, `memberships`, `invitations`, and `queue_items` tables with proper foreign keys, constraints, indexes, and idempotent `hasTable` guards.
   Verification action: Run `node --test api/src/db/migrations.test.ts` to assert table and column creation, rollback drop, and clean re-run in isolated test schema.
-  Evidence: Migration `0003_rooms_invitations_queue.ts`, test in `api/src/db/migrations.test.ts` passing up/down/re-run in isolated test schema, 73 tests passing.
+  Evidence: PR #73, merge commit `e796c4b`; migration `0003_rooms_invitations_queue.ts`, test in `api/src/db/migrations.test.ts` passing up/down/re-run in isolated test schema, 73 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
@@ -93,19 +93,18 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 
 ### Merge boundary
 
-- PR merged to `main`.
-- Record PR number and merge commit hash upon completion.
+- PR #73 merged to `main` (commit `e796c4b`).
 
-### 📝 🏠 MU2 · Room repository & reload authority recovery
+### ⏳ 🏠 MU2 · Room repository & reload authority recovery
 
 ### Status
 
-🔵 Not Started
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P3.2
-  Status: ⚪ Not Started
+  Status: ⏳ In Progress
   Implementation action: Implement `RoomRepository` with Knex parameterised queries; refactor `api/src/api.ts` room endpoints to persist rooms in PostgreSQL; enable host authority recovery upon page reload via session account ID.
   Verification action: Run `node --test api/src/api.test.ts` and `api/src/repositories/repositories.test.ts`.
   Evidence: pending
@@ -170,8 +169,8 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
 
 | Evidence required                            | Merge unit | Current state       |
 | -------------------------------------------- | ---------- | ------------------- |
-| Room and queue Knex migrations with rollback | MU1        | 🔎 Under Review     |
-| Host authority recovery across reload        | MU2        | 📝 Pending Approval |
+| Room and queue Knex migrations with rollback | MU1        | ✅ Complete         |
+| Host authority recovery across reload        | MU2        | ⏳ In Progress      |
 | Invitation revocation and expiry rejection   | MU3        | 📝 Pending Approval |
 | Concurrent duplicate request suppression     | MU4        | 📝 Pending Approval |
 
