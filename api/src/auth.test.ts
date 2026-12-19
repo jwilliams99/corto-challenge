@@ -353,6 +353,18 @@ test('demo mode creates authenticated session and redirects to root', async () =
   assert.equal(getInfo.user.name, 'Evaluator Demo')
 })
 
+test('start does not lock out sign-in after 200 requests (no DoS cap)', async () => {
+  const auth = createAuth({
+    clientId: 'client-1',
+    redirectUri: base + '/api/auth/spotify/callback',
+    clock: () => 1000,
+  })
+  for (let i = 0; i < 205; i++) {
+    const response = await handle(auth, new Request(base + '/api/auth/spotify/start'))
+    assert.equal(response.status, 302, `Request ${i + 1} should succeed and redirect without 429 DoS`)
+  }
+})
+
 test('session response exposes only id and name, never spotifyId', async () => {
   const fetcher = (async (input: RequestInfo | URL) => {
     if (String(input) === 'https://accounts.spotify.com/api/token') {
