@@ -248,10 +248,22 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     const now = clock()
     for (const [key, room] of rooms) if (room.expires <= now) rooms.delete(key)
     if (path === '/api/party' && req.method === 'POST') {
-      if (rooms.size >= 100) return error(429, 'Party limit reached')
       const parsed = roomSchema.safeParse(await readJson(req))
       if (!parsed.success || !isPlayable(parsed.data.current))
         return error(400, 'Invalid programme')
+
+      // Evict oldest rooms owned by this account if quota (2) is reached
+      const maxRoomsPerOwner = 2
+      const ownerRoomKeys: string[] = []
+      for (const [key, r] of rooms) {
+        if (r.ownerId === account.id) ownerRoomKeys.push(key)
+      }
+      while (ownerRoomKeys.length >= maxRoomsPerOwner) {
+        const oldestKey = ownerRoomKeys.shift()!
+        rooms.delete(oldestKey)
+      }
+
+      if (rooms.size >= 100) return error(429, 'Party limit reached')
       const guest = token()
       const host = token()
       rooms.set(guest, {

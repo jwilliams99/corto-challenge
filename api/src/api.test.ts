@@ -630,19 +630,21 @@ test('room expiry and the hundred-room cap are enforced', async () => {
   )
   assert.equal(expired.status, 404)
   for (let index = 0; index < 100; index++) {
+    const user = await signIn(stack, `user-${index}`)
     const response = await stack.api(
       makeRequest('/api/party', {
         method: 'POST',
-        cookie: renewed.sessionCookie,
+        cookie: user.sessionCookie,
         body: { dj: 'Roxy', current: 'lights' },
       }),
     )
     assert.equal(response.status, 201)
   }
+  const extraUser = await signIn(stack, 'extra-user')
   const overLimit = await stack.api(
     makeRequest('/api/party', {
       method: 'POST',
-      cookie: renewed.sessionCookie,
+      cookie: extraUser.sessionCookie,
       body: { dj: 'Roxy', current: 'lights' },
     }),
   )
@@ -770,6 +772,59 @@ test('MetaBrainz OAuth connection, consent states, recent listens and disconnect
     makeRequest('/api/listening/listenbrainz', { cookie: sessionCookie }),
   )
   assert.equal(missing.status, 409)
+})
+
+test('per-owner room quota prevents single account from exhausting global room capacity', async () => {
+  const stack = setup()
+  const attacker = await signIn(stack, 'attacker')
+  const legitimate = await signIn(stack, 'legitimate')
+
+  // Attacker creates 10 rooms sequentially
+  const attackerRooms: string[] = []
+  for (let i = 0; i < 10; i++) {
+    const res = await stack.api(
+      makeRequest('/api/party', {
+        method: 'POST',
+        cookie: attacker.sessionCookie,
+        body: { dj: 'Roxy', current: 'lights' },
+      }),
+    )
+    assert.equal(res.status, 201)
+    const data = (await res.json()) as { guest: string; host: string }
+    attackerRooms.push(data.guest)
+  }
+
+  // Legitimate user can still create a room without hitting global limit
+  const legitRes = await stack.api(
+    makeRequest('/api/party', {
+      method: 'POST',
+      cookie: legitimate.sessionCookie,
+      body: { dj: 'Roxy', current: 'lights' },
+    }),
+  )
+  assert.equal(legitRes.status, 201)
+
+  // Verify attacker's oldest rooms were evicted beyond quota (max 2 active rooms per owner)
+  const oldestAttackerRoom = await stack.api(
+    makeRequest('/api/party', {
+      cookie: attacker.sessionCookie,
+      token: attackerRooms[0],
+    }),
+  )
+  assert.equal(
+    oldestAttackerRoom.status,
+    404,
+    'Oldest attacker room should be evicted when quota exceeded',
+  )
+
+  // Most recent attacker room remains valid
+  const newestAttackerRoom = await stack.api(
+    makeRequest('/api/party', {
+      cookie: attacker.sessionCookie,
+      token: attackerRooms[attackerRooms.length - 1],
+    }),
+  )
+  assert.equal(newestAttackerRoom.status, 200, 'Newest attacker room should remain active')
 })
 
 test('MetaBrainz OAuth rejects unconfigured, denied, invalid, expired, failed and cross-account callbacks', async () => {
