@@ -630,12 +630,40 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         (track) => track.id !== snapshot.current && !mutedTrackIds.has(track.id),
       )
       if (candidates.length === 0) return error(409, 'No playable track available')
+      let djPrompt: string | null = null
+      try {
+        const djs = await djRepo.listByAccount(room.ownerId)
+        const customDj = djs.find((d) => d.name === room.dj || d.id === room.dj)
+        if (customDj?.prompt) {
+          djPrompt = customDj.prompt
+        }
+      } catch {
+        // Isolate custom DJ prompt lookup
+      }
+      let genreHistory: string[] = []
+      try {
+        const recentPlays = await trackPlayRepo.findByAccount(account.id, 20)
+        genreHistory = recentPlays.map((p) => p.genre).filter((g): g is string => !!g)
+      } catch {
+        // Isolate play history lookup
+      }
+      const currentTrack = catalogue.find((t) => t.id === snapshot.current)
       const input = {
-        dj: room.dj as 'Roxy' | 'Luna' | 'Frankie',
+        dj: room.dj,
+        djPrompt,
         candidates,
         requests: snapshot.requests,
         currentId: snapshot.current,
+        currentTrack: currentTrack
+          ? {
+              id: currentTrack.id,
+              title: currentTrack.title,
+              artist: currentTrack.artist,
+              style: currentTrack.style,
+            }
+          : undefined,
         evidence: [] as Evidence[],
+        genreHistory,
         revision: snapshot.revision,
       }
       const connection = listening.get(account.id)
@@ -671,11 +699,20 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (!latest) return missing()
       if (latest.revision !== snapshot.revision) {
         const freshRequests = await queueRepo.getRequests(room.id)
+        const freshCurrent = catalogue.find((t) => t.id === latest.currentTrack)
         const fresh = {
           ...input,
-          dj: latest.dj as 'Roxy' | 'Luna' | 'Frankie',
+          dj: latest.dj,
           requests: [...freshRequests],
           currentId: latest.currentTrack,
+          currentTrack: freshCurrent
+            ? {
+                id: freshCurrent.id,
+                title: freshCurrent.title,
+                artist: freshCurrent.artist,
+                style: freshCurrent.style,
+              }
+            : undefined,
           revision: latest.revision,
           candidates: catalogue.filter(
             (track) => track.id !== latest.currentTrack && !mutedTrackIds.has(track.id),

@@ -1144,6 +1144,70 @@ test('recommendation validates and returns grounded model output', async () => {
   assert.equal(String(modelRequest.init?.body).includes('test-key'), false)
 })
 
+test('recommendation integrates custom DJ prompt, genre continuity, and real-song proposals', async () => {
+  let modelRequest: { url: string; init?: RequestInit } | undefined
+  const stack = setup({
+    openRouter: { apiKey: 'test-key', model: 'test/model' },
+    handler: async (url, init) => {
+      if (url.startsWith('https://api.listenbrainz.org/')) {
+        return json({
+          payload: {
+            listens: [
+              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+            ],
+          },
+        })
+      }
+      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
+        modelRequest = { url, init }
+        return json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  title: 'Since U Been Gone',
+                  artist: 'Kelly Clarkson',
+                  evidenceIds: ['lb-1'],
+                  reason:
+                    'Red Lights shares energetic pop-rock power and tempo with Since U Been Gone.',
+                }),
+              },
+            },
+          ],
+        })
+      }
+      throw new Error('unexpected api fetch ' + url)
+    },
+  })
+  const owner = await signIn(stack, 'custom-dj-owner')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  await connectListenBrainz(stack, owner.sessionCookie, true)
+
+  const response = await stack.api(
+    makeRequest('/api/party/recommendation', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+      body: {},
+    }),
+  )
+  assert.equal(response.status, 200)
+  const data = await response.json()
+  assert.equal(data.source, 'model')
+  assert.equal(data.title, 'Since U Been Gone')
+  assert.equal(data.artist, 'Kelly Clarkson')
+  assert.deepEqual(data.evidenceIds, ['lb-1'])
+
+  assert.ok(modelRequest)
+  const body = JSON.parse(String(modelRequest.init?.body))
+  const systemPrompt = body.messages[0].content
+  assert.match(systemPrompt, /genre.*continuity/i)
+  assert.match(systemPrompt, /untrusted data/i)
+  const userPayload = JSON.parse(body.messages[1].content)
+  assert.match(userPayload.genreContinuity, /genre and musical continuity/i)
+})
+
 test('scope leak: model inputs exclude imported Spotify listening_items', async () => {
   let modelRequest: { url: string; init?: RequestInit } | undefined
   const spotifyTrackTitle = 'Exclusive Spotify Secret'
