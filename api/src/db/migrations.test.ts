@@ -285,6 +285,46 @@ test('migration 0004 creates user_profiles and custom_djs tables and enforces ma
       'Database must enforce max 3 custom DJs per account',
     )
 
+    // Concurrency test: race two concurrent inserts for the 3rd slot across multiple rounds
+    for (let round = 1; round <= 5; round++) {
+      const accountId = `acc-dj-race-${round}`
+      await testDb('accounts').insert({ id: accountId, name: `Race Account ${round}` })
+      // Seed exactly 2 existing DJs
+      await testDb('custom_djs').insert([
+        { id: `dj-${round}-a`, account_id: accountId, name: 'DJ A', style: 'House' },
+        { id: `dj-${round}-b`, account_id: accountId, name: 'DJ B', style: 'Disco' },
+      ])
+      // Race two concurrent inserts for the remaining 3rd slot
+      const results = await Promise.allSettled([
+        testDb('custom_djs').insert({
+          id: `dj-${round}-c1`,
+          account_id: accountId,
+          name: 'DJ C1',
+          style: 'Electro',
+        }),
+        testDb('custom_djs').insert({
+          id: `dj-${round}-c2`,
+          account_id: accountId,
+          name: 'DJ C2',
+          style: 'Techno',
+        }),
+      ])
+      const fulfilled = results.filter((r) => r.status === 'fulfilled')
+      const rejected = results.filter((r) => r.status === 'rejected')
+      assert.equal(
+        fulfilled.length,
+        1,
+        `Round ${round}: exactly one concurrent insert must succeed`,
+      )
+      assert.equal(
+        rejected.length,
+        1,
+        `Round ${round}: the other concurrent insert must be rejected`,
+      )
+      const rows = await testDb('custom_djs').where({ account_id: accountId })
+      assert.equal(rows.length, 3, `Round ${round}: total custom DJs must never exceed 3`)
+    }
+
     // Rollback drops tables cleanly
     await testDb.migrate.rollback()
     assert.equal(await testDb.schema.hasTable('custom_djs'), false)
