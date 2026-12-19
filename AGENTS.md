@@ -13,7 +13,7 @@ Read `Encore-Handoff.md`, `README.md`, `docs/README.md` and the active plan in `
 
 - `ui`: browser views and playback. It consumes shared contracts and calls the API. It never holds provider or OpenRouter secrets.
 - `api`: sessions, membership, room permissions, queue revisions and the authoritative API. Keep API-only provider adapters and DJ logic in this app.
-- `shared`: schemas and types used by both UI and API, independent of application and provider code.
+- `shared`: schemas, types, and centralized domain/protocol constants (`MAX_DJ_REASON_LENGTH = 500`, `MAX_HTTP_BODY_BYTES = 4096`, `PARTY_TTL_MS`, `MAX_PENDING_OAUTH_STATES = 1000`, `MAX_ACTIVE_ROOMS_PER_OWNER = 2`, `MAX_TOTAL_ACTIVE_ROOMS = 100`, `MAX_PROVIDER_RECENT_ITEMS = 20`, `PROVIDER_TIMEOUT_MS = 10000`, `OPENROUTER_TIMEOUT_MS = 15000`) consumed by UI and API. Never hardcode scattered inline magic numbers across routes or handlers.
 - `api/src/providers`: policy boundaries for display data, AI-eligible data and playable audio.
 - `api/src/dj`: candidate ordering, OpenRouter request and response handling, evidence checks and deterministic fallback. Personality prompts do not change permissions.
 - `tests/e2e`: host and guest journeys in separate browser contexts.
