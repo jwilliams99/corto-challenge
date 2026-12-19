@@ -134,7 +134,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4**.
   Status: 🔎 Under Review
   Implementation action: Implement invitation repository and API endpoints to issue, verify, expire, and revoke party invitations with membership tracking.
   Verification action: Run `node --test api/src/api.test.ts`.
-  Evidence: `KnexInvitationRepository` and `InMemoryInvitationRepository` in `api/src/repositories/invitation-repository.ts` with SHA-256 token hashing at rest, membership tracking in `memberships` table, endpoints `POST /api/party/invitations`, `DELETE /api/party/invitations`, `GET /api/party/members` wired in `api.ts`, integration tests in `api/src/repositories/repositories.test.ts` and `api/src/api.test.ts`, 80 tests passing cleanly, Playwright e2e green.
+  Evidence: `KnexInvitationRepository` and `InMemoryInvitationRepository` in `api/src/repositories/invitation-repository.ts` with SHA-256 token hashing at rest, membership tracking in `memberships` table, endpoints `POST /api/party/invitations`, `DELETE /api/party/invitations`, `GET /api/party/members` wired in `api.ts`, strict revocation invalidation with `guest_key` rotation, negative authorisation and cross-room scope-leak tests passing, 82 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 

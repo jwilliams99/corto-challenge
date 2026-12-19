@@ -1337,7 +1337,7 @@ test('invitation lifecycle: issue, join records membership, expiry and revocatio
   const membersRes = await stack.api(
     makeRequest('/api/party/members', {
       cookie: host.sessionCookie,
-      token: roomKeys.guest,
+      token: inviteData.token,
     }),
   )
   assert.equal(membersRes.status, 200)
@@ -1352,7 +1352,7 @@ test('invitation lifecycle: issue, join records membership, expiry and revocatio
     makeRequest('/api/party/invitations', {
       method: 'DELETE',
       cookie: host.sessionCookie,
-      token: roomKeys.guest,
+      token: inviteData.token,
     }),
   )
   assert.equal(revokeRes.status, 200)

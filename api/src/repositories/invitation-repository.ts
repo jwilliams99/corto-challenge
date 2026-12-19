@@ -1,9 +1,8 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import type { Knex } from 'knex'
+import { hashSecret } from './crypto.ts'
 
-export function hashInvitationToken(token: string): string {
-  return createHash('sha256').update(token).digest('hex')
-}
+export const hashInvitationToken = hashSecret
 
 export type InvitationRecord = {
   id: string

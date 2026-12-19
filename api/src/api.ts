@@ -297,7 +297,12 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (validInvitation) {
         room = await roomRepo.findById(validInvitation.roomId, now)
       } else {
-        room = await roomRepo.findByGuestKey(capability, now)
+        // Only the verified room owner may recover their own room via guest_key fallback;
+        // guests must present a valid, unrevoked invitation.
+        const ownerRoom = await roomRepo.findByGuestKey(capability, now)
+        if (ownerRoom && ownerRoom.ownerId === account.id) {
+          room = ownerRoom
+        }
       }
     }
     if (!room && !capability) {
@@ -324,11 +329,13 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       await invitationRepo.revokeByRoom(room.id)
       const newInvite = token()
       await invitationRepo.createInvitation(room.id, newInvite, now + ttl)
+      await roomRepo.rotateGuestKey(room.id, newInvite)
       return Response.json({ token: newInvite, expiresAt: now + ttl }, { status: 201 })
     }
     if (path === '/api/party/invitations' && req.method === 'DELETE') {
       if (!isHost) return error(403, 'Host access required')
       await invitationRepo.revokeByRoom(room.id)
+      await roomRepo.rotateGuestKey(room.id, token())
       return Response.json({ revoked: true })
     }
     if (path === '/api/party/members' && req.method === 'GET') {

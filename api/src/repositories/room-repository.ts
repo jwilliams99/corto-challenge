@@ -1,9 +1,8 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import type { Knex } from 'knex'
+import { hashSecret } from './crypto.ts'
 
-export function hashRoomKey(key: string): string {
-  return createHash('sha256').update(key).digest('hex')
-}
+export const hashRoomKey = hashSecret
 
 export type RoomRecord = {
   id: string
@@ -42,6 +41,7 @@ export interface RoomRepository {
   findActiveByOwner(ownerId: string, now: number): Promise<RoomRecord[]>
   updateCurrentTrack(id: string, currentTrack: string, dj?: string): Promise<RoomRecord | null>
   incrementRevision(id: string): Promise<number | null>
+  rotateGuestKey(id: string, newGuestKey: string): Promise<void>
   delete(id: string): Promise<boolean>
   sweepExpired(now: number): Promise<number>
   countActive(now: number): Promise<number>
@@ -173,6 +173,15 @@ export class KnexRoomRepository implements RoomRepository {
     return row ? Number(row.revision) : null
   }
 
+  async rotateGuestKey(id: string, newGuestKey: string): Promise<void> {
+    await this.db('rooms')
+      .where({ id })
+      .update({
+        guest_key: hashRoomKey(newGuestKey),
+        updated_at: this.db.fn.now(),
+      })
+  }
+
   async delete(id: string): Promise<boolean> {
     const count = await this.db('rooms').where({ id }).delete()
     return count > 0
@@ -290,6 +299,14 @@ export class InMemoryRoomRepository implements RoomRepository {
     r.revision += 1
     r.updatedAt = new Date().toISOString()
     return r.revision
+  }
+
+  async rotateGuestKey(id: string, newGuestKey: string): Promise<void> {
+    const r = this.rooms.get(id)
+    if (r) {
+      r.guestKey = hashRoomKey(newGuestKey)
+      r.updatedAt = new Date().toISOString()
+    }
   }
 
   async delete(id: string): Promise<boolean> {
