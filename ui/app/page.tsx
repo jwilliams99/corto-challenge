@@ -14,7 +14,12 @@ import {
 } from '@encore/contracts'
 import { playLoop } from './player'
 import { initiateTrackPlayback } from './spotify-player'
-import { formatAnnouncement, playAnnouncement, cancelAnnouncement } from './announcements'
+import {
+  formatAnnouncement,
+  playAnnouncement,
+  cancelAnnouncement,
+  executeQueueTransition,
+} from './announcements'
 import {
   authMessage,
   connectedMessage,
@@ -761,49 +766,55 @@ export default function Home() {
                             setIsAnnouncing(true)
                             setPlaybackStatus(`Announcing next track with ${recommendation.dj}…`)
 
-                            // 0. Silence any prior track playback so previous audio does not overlap speech
-                            stop.current?.()
-                            stop.current = null
-                            trackPlaybackStop.current?.()
-                            trackPlaybackStop.current = null
-                            setPlaying(false)
+                            try {
+                              const result = await executeQueueTransition({
+                                announcementText: formatted,
+                                voiceEnabled,
+                                stopPriorAudio: () => {
+                                  stop.current?.()
+                                  stop.current = null
+                                  trackPlaybackStop.current?.()
+                                  trackPlaybackStop.current = null
+                                  setPlaying(false)
+                                },
+                                playAnnouncement: (opts) => playAnnouncement(opts),
+                                isStale: () => queueGeneration.current !== gen,
+                                changeTrack: async () => {
+                                  setRecommendation(undefined)
+                                  setTrack(recommendedTrack.id)
+                                  if (keys?.host) {
+                                    try {
+                                      update(
+                                        await call<Party>('party/current', keys, {
+                                          current: recommendedTrack.id,
+                                          dj: shows[index].dj,
+                                        }),
+                                      )
+                                    } catch {
+                                      tell('Could not update this party.')
+                                    }
+                                  }
+                                },
+                                initiatePlayback: async () => {
+                                  if (recommendation.previewUrl || recommendation.spotifyUri) {
+                                    return initiateTrackPlayback({
+                                      uri: recommendation.spotifyUri,
+                                      previewUrl: recommendation.previewUrl,
+                                    })
+                                  }
+                                  play(recommendedTrack)
+                                  return { label: 'Playing Encore Synth Loop Fallback' }
+                                },
+                                onStatus: (status) => setPlaybackStatus(status),
+                              })
 
-                            // 1. Await announcement speech; speech completes before audio playback starts without overlapping
-                            const announcementResult = await playAnnouncement({
-                              text: formatted,
-                              voiceEnabled,
-                            })
-
-                            // Check if cancelled, signed out, or superseded by navigation/manual action
-                            if (queueGeneration.current !== gen || announcementResult.cancelled) {
+                              if (result.success && result.stopHandle) {
+                                trackPlaybackStop.current = result.stopHandle
+                              }
+                            } finally {
                               setIsAnnouncing(false)
                               setIsQueuing(false)
-                              return
                             }
-
-                            setIsAnnouncing(false)
-
-                            // 2. Initiate audio playback only after announcement finishes
-                            if (recommendation.previewUrl || recommendation.spotifyUri) {
-                              const res = await initiateTrackPlayback({
-                                uri: recommendation.spotifyUri,
-                                previewUrl: recommendation.previewUrl,
-                              })
-                              if (queueGeneration.current !== gen) {
-                                res.stop?.()
-                                setIsQueuing(false)
-                                return
-                              }
-                              if (res.stop) {
-                                trackPlaybackStop.current = res.stop
-                              }
-                              setPlaybackStatus(res.label)
-                            } else {
-                              setPlaybackStatus('Playing Encore Synth Loop Fallback')
-                            }
-
-                            setIsQueuing(false)
-                            await change(recommendedTrack)
                           }}
                         >
                           {isAnnouncing ? 'Announcing…' : `Queue ${recommendedTrack.title}`}

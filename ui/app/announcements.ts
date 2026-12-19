@@ -125,3 +125,66 @@ export async function playAnnouncement(
     }
   })
 }
+
+export type QueueTransitionOptions = {
+  announcementText: string
+  voiceEnabled: boolean
+  stopPriorAudio: () => void
+  playAnnouncement: (opts: {
+    text: string
+    voiceEnabled: boolean
+  }) => Promise<{ cancelled: boolean }>
+  changeTrack: () => Promise<void>
+  initiatePlayback: () => Promise<{ label: string; stop?: () => void }>
+  isStale: () => boolean
+  onStatus: (status: string) => void
+}
+
+export type QueueTransitionResult = {
+  success: boolean
+  playbackLabel?: string
+  stopHandle?: (() => void) | null
+}
+
+export async function executeQueueTransition(
+  options: QueueTransitionOptions,
+): Promise<QueueTransitionResult> {
+  // 0. Silence any prior track playback before announcement speech begins
+  options.stopPriorAudio()
+
+  // 1. Await announcement speech (finishes or cancels before track playback starts)
+  const announcementResult = await options.playAnnouncement({
+    text: options.announcementText,
+    voiceEnabled: options.voiceEnabled,
+  })
+
+  // Guard against stale state, navigation, sign-out, or cancellation
+  if (options.isStale() || announcementResult.cancelled) {
+    options.onStatus('')
+    return { success: false }
+  }
+
+  // 2. Perform track change in room state BEFORE starting new audio playback,
+  // so track change cleanup does not silence the newly started playback audio
+  await options.changeTrack()
+
+  if (options.isStale()) {
+    options.onStatus('')
+    return { success: false }
+  }
+
+  // 3. Initiate playback for the newly queued track
+  const playback = await options.initiatePlayback()
+  if (options.isStale()) {
+    playback.stop?.()
+    options.onStatus('')
+    return { success: false }
+  }
+
+  options.onStatus(playback.label)
+  return {
+    success: true,
+    playbackLabel: playback.label,
+    stopHandle: playback.stop ?? null,
+  }
+}
