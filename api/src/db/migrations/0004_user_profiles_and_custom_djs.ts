@@ -43,6 +43,9 @@ export async function up(knex: Knex): Promise<void> {
     CREATE OR REPLACE FUNCTION check_max_djs_per_account()
     RETURNS TRIGGER AS $$
     BEGIN
+      -- Serialise concurrent inserts for the same account using parent-row lock
+      PERFORM 1 FROM accounts WHERE id = NEW.account_id FOR UPDATE;
+
       IF (SELECT count(*) FROM custom_djs WHERE account_id = NEW.account_id) >= 3 THEN
         RAISE EXCEPTION 'Maximum of 3 custom DJs per account exceeded' USING ERRCODE = 'check_violation';
       END IF;

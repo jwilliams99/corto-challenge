@@ -18,9 +18,9 @@ a heavy-metal persona that announces each song with interesting facts); maximum 
 arbitrary name; song history is saved per user (delivered by Phase 2 MU6). The design constraints below follow the fresh
 Spotify terms review of 18 December 2026 (Developer Policy III.3, III.7, III.13–III.14, IV.1 and the access tiers).
 
-## 🟡 Phase status
+## 🔎 Phase status
 
-🟡 In Progress
+🔎 Under Review
 
 Phase 4 was approved by Jason Williams on 19 December 2026 Australia/Sydney.
 Phase 4 follows the merged completion of Phase 3 ([`complete/encore_phase_3_room_queue_persistence.md`](complete/encore_phase_3_room_queue_persistence.md)).
@@ -109,7 +109,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6**.
   Status: 🔎 Under Review
   Implementation action: Create reversible migration `0004_user_profiles_and_custom_djs.ts` creating `user_profiles` and `custom_djs` tables with foreign key cascades, unique indexes, and a database-level trigger or check constraint guaranteeing at most 3 active custom DJs per account.
   Verification action: Run `node --test api/src/db/migrations.test.ts` asserting table and column creation, 4th-insert constraint rejection in PostgreSQL, and clean rollback.
-  Evidence: Migration `0004_user_profiles_and_custom_djs.ts`, database trigger `check_max_djs_per_account` rejecting 4th insert in `api/src/db/migrations.test.ts`, 93 tests passing cleanly, Playwright e2e green.
+  Evidence: Migration `0004_user_profiles_and_custom_djs.ts`, database trigger `check_max_djs_per_account` with parent-row locking rejecting 4th insert and concurrent race bypass in `api/src/db/migrations.test.ts`, 93 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
@@ -122,7 +122,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6**.
 - PR merged to `main`.
 - Record PR number and merge commit hash upon completion.
 
-### 📝 👤 MU2 · Profile generation & DJ management API
+### 🔵 👤 MU2 · Profile generation & DJ management API
 
 ### Status
 
@@ -145,7 +145,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6**.
 
 - PR merged to `main`.
 
-### 📝 🧠 MU3 · Real-song proposals, genre continuity and prompt integration
+### 🔵 🧠 MU3 · Real-song proposals, genre continuity and prompt integration
 
 ### Status
 
@@ -168,7 +168,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6**.
 
 - PR merged to `main`.
 
-### 📝 🔎 MU4 · Spotify resolution and Web Playback engine
+### 🔵 🔎 MU4 · Spotify resolution and Web Playback engine
 
 ### Status
 
@@ -191,7 +191,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6**.
 
 - PR merged to `main`.
 
-### 📝 📣 MU5 · Announcements and presentation
+### 🔵 📣 MU5 · Announcements and presentation
 
 ### Status
 
@@ -214,7 +214,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6**.
 
 - PR merged to `main`.
 
-### 📝 🖥️ MU6 · Profile & DJ management UI
+### 🔵 🖥️ MU6 · Profile & DJ management UI
 
 ### Status
 
@@ -238,14 +238,14 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6**.
 
 ## 📊 Verification matrix
 
-| Evidence required                            | Merge unit | Current state       |
-| -------------------------------------------- | ---------- | ------------------- |
-| Max 3 DJs database constraint enforcement    | MU1        | 🔎 Under Review     |
-| DJ CRUD and rename endpoints with validation | MU2        | 📝 Pending Approval |
-| Real-song proposals with genre continuity    | MU3        | 📝 Pending Approval |
-| Spotify resolution and Web Playback journey  | MU4        | 📝 Pending Approval |
-| Announcements with voice-off and labelling   | MU5        | 📝 Pending Approval |
-| Profile and DJ management UI flow            | MU6        | 📝 Pending Approval |
+| Evidence required                            | Merge unit | Current state   |
+| -------------------------------------------- | ---------- | --------------- |
+| Max 3 DJs database constraint enforcement    | MU1        | 🔎 Under Review |
+| DJ CRUD and rename endpoints with validation | MU2        | 🔵 Not Started  |
+| Real-song proposals with genre continuity    | MU3        | 🔵 Not Started  |
+| Spotify resolution and Web Playback journey  | MU4        | 🔵 Not Started  |
+| Announcements with voice-off and labelling   | MU5        | 🔵 Not Started  |
+| Profile and DJ management UI flow            | MU6        | 🔵 Not Started  |
 
 ## ⚠️ Risks and unresolved decisions
 
