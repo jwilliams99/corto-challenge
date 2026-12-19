@@ -121,19 +121,19 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6**.
 
 - PR #97 merged to `main` (commit `c8a6c38`).
 
-### ⏳ 👤 MU2 · Profile generation & DJ management API
+### 🔎 👤 MU2 · Profile generation & DJ management API
 
 ### Status
 
-🟡 In Progress
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P4.2
-  Status: ⏳ In Progress
+  Status: 🔎 Under Review
   Implementation action: Implement `ProfileRepository` and `DjRepository`; add CRUD endpoints for managing custom DJs including arbitrary renaming; validate inputs with Zod schemas enforcing the 3-DJ cap and name validation. Taste fingerprints derive only from permitted sources.
   Verification action: Run `node --test api/src/api.test.ts` and `api/src/repositories/repositories.test.ts`.
-  Evidence: pending
+  Evidence: `KnexProfileRepository` and `KnexDjRepository` implemented with in-memory parity, endpoints `GET /api/profile`, `GET /api/djs`, `POST /api/djs`, `PUT /api/djs/:id`, `DELETE /api/djs/:id` wired into `api.ts` and `server.ts`, arbitrary renaming and 3-DJ limit validation verified, 98 tests passing cleanly, Playwright e2e green.
 
 ### Validation boundary
 
@@ -237,14 +237,14 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU6**.
 
 ## 📊 Verification matrix
 
-| Evidence required                            | Merge unit | Current state  |
-| -------------------------------------------- | ---------- | -------------- |
-| Max 3 DJs database constraint enforcement    | MU1        | ✅ Complete    |
-| DJ CRUD and rename endpoints with validation | MU2        | ⏳ In Progress |
-| Real-song proposals with genre continuity    | MU3        | 🔵 Not Started |
-| Spotify resolution and Web Playback journey  | MU4        | 🔵 Not Started |
-| Announcements with voice-off and labelling   | MU5        | 🔵 Not Started |
-| Profile and DJ management UI flow            | MU6        | 🔵 Not Started |
+| Evidence required                            | Merge unit | Current state   |
+| -------------------------------------------- | ---------- | --------------- |
+| Max 3 DJs database constraint enforcement    | MU1        | ✅ Complete     |
+| DJ CRUD and rename endpoints with validation | MU2        | 🔎 Under Review |
+| Real-song proposals with genre continuity    | MU3        | 🔵 Not Started  |
+| Spotify resolution and Web Playback journey  | MU4        | 🔵 Not Started  |
+| Announcements with voice-off and labelling   | MU5        | 🔵 Not Started  |
+| Profile and DJ management UI flow            | MU6        | 🔵 Not Started  |
 
 ## ⚠️ Risks and unresolved decisions
 

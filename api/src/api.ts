@@ -4,6 +4,7 @@ import {
   changeSchema,
   changeSchemaWithRevision,
   connectionStatusSchema,
+  createDjInputSchema,
   features,
   listenbrainzConsentSchema,
   listeningResponseSchema,
@@ -11,6 +12,7 @@ import {
   recommendationSchema,
   roomSchema,
   updateCurrentSchema,
+  updateDjInputSchema,
   modes,
   type Evidence,
   type Party,
@@ -44,6 +46,11 @@ import {
   InMemoryInvitationRepository,
 } from './repositories/invitation-repository.ts'
 import { type QueueRepository, InMemoryQueueRepository } from './repositories/queue-repository.ts'
+import { type DjRepository, InMemoryDjRepository } from './repositories/dj-repository.ts'
+import {
+  type ProfileRepository,
+  InMemoryProfileRepository,
+} from './repositories/profile-repository.ts'
 import type { Auth } from './auth.ts'
 import { isTrustedOrigin } from './auth.ts'
 
@@ -58,6 +65,8 @@ export type ApiOptions = {
   roomRepo?: RoomRepository
   invitationRepo?: InvitationRepository
   queueRepo?: QueueRepository
+  djRepo?: DjRepository
+  profileRepo?: ProfileRepository
 }
 
 const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
@@ -97,6 +106,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const roomRepo = options.roomRepo ?? new InMemoryRoomRepository()
   const invitationRepo = options.invitationRepo ?? new InMemoryInvitationRepository()
   const queueRepo = options.queueRepo ?? new InMemoryQueueRepository(roomRepo)
+  const djRepo = options.djRepo ?? new InMemoryDjRepository()
+  const profileRepo = options.profileRepo ?? new InMemoryProfileRepository(trackPlayRepo)
   const listening = new Map<string, ListeningConnection>()
   const initializedDemoAccounts = new Set<string>()
   const metaBrainz = createMetaBrainz({
@@ -269,6 +280,48 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         }
       }
       return missing()
+    }
+    if (path === '/api/profile' && req.method === 'GET') {
+      const profile = await profileRepo.synthesiseAndSave(account.id)
+      return Response.json({ profile })
+    }
+    const djMatch = path.match(/^\/api\/djs(?:\/([\w-]+))?$/)
+    if (djMatch) {
+      const id = djMatch[1]
+      if (!id && req.method === 'GET') {
+        const djs = await djRepo.listByAccount(account.id)
+        return Response.json({ djs, total: djs.length, maxAllowed: 3 })
+      }
+      if (!id && req.method === 'POST') {
+        if (!isJson(req)) return error(415, 'Send JSON')
+        const parsed = createDjInputSchema.safeParse(await readJson(req))
+        if (!parsed.success) return error(400, 'Invalid DJ details')
+        try {
+          const dj = await djRepo.create(account.id, parsed.data)
+          return Response.json(dj, { status: 201 })
+        } catch (err: unknown) {
+          if (
+            (err as Error & { statusCode?: number }).statusCode === 400 ||
+            (err as Error).message?.includes('Maximum of 3 custom DJs')
+          ) {
+            return error(400, 'Maximum of 3 custom DJs per account reached')
+          }
+          throw err
+        }
+      }
+      if (id && req.method === 'PUT') {
+        if (!isJson(req)) return error(415, 'Send JSON')
+        const parsed = updateDjInputSchema.safeParse(await readJson(req))
+        if (!parsed.success) return error(400, 'Invalid DJ update')
+        const updated = await djRepo.update(id, account.id, parsed.data)
+        if (!updated) return missing()
+        return Response.json(updated)
+      }
+      if (id && req.method === 'DELETE') {
+        const deleted = await djRepo.delete(id, account.id)
+        if (!deleted) return missing()
+        return Response.json({ deleted: true })
+      }
     }
     if (!path.startsWith('/api/party')) return missing()
     if (req.method === 'POST' && !isJson(req)) return error(415, 'Send JSON')

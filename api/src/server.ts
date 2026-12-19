@@ -13,6 +13,8 @@ import { KnexTrackPlayRepository } from './repositories/track-play-repository.ts
 import { KnexRoomRepository } from './repositories/room-repository.ts'
 import { KnexInvitationRepository } from './repositories/invitation-repository.ts'
 import { KnexQueueRepository } from './repositories/queue-repository.ts'
+import { KnexDjRepository } from './repositories/dj-repository.ts'
+import { KnexProfileRepository } from './repositories/profile-repository.ts'
 
 export type ServerOptions = {
   db?: Knex
@@ -39,6 +41,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   const roomRepo = new KnexRoomRepository(db)
   const invitationRepo = new KnexInvitationRepository(db)
   const queueRepo = new KnexQueueRepository(db)
+  const djRepo = new KnexDjRepository(db)
+  const profileRepo = new KnexProfileRepository(db, trackPlayRepo)
 
   const auth = createAuth({
     clientId: process.env.SPOTIFY_CLIENT_ID ?? '',
@@ -52,6 +56,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     roomRepo,
     invitationRepo,
     queueRepo,
+    djRepo,
+    profileRepo,
     openRouter: {
       apiKey: process.env.OPENROUTER_API_KEY ?? '',
       model: process.env.OPENROUTER_MODEL ?? '',
