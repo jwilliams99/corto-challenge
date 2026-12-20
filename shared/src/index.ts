@@ -1,8 +1,9 @@
 import { z } from 'zod'
 
 export const MAX_CUSTOM_DJS_PER_ACCOUNT = 3
+export const MAX_CUSTOM_DJ_PROMPT_LENGTH = 4000
 export const MAX_DJ_REASON_LENGTH = 500
-export const MAX_HTTP_BODY_BYTES = 4096
+export const MAX_HTTP_BODY_BYTES = 16384
 export const PARTY_TTL_MS = 4 * 60 * 60 * 1000
 export const MAX_PENDING_OAUTH_STATES = 1000
 export const MAX_ACTIVE_ROOMS_PER_OWNER = 2
@@ -175,7 +176,7 @@ export const customDjSchema = z.object({
   id: z.string().min(1).max(64),
   accountId: z.string().min(1).max(64),
   name: z.string().trim().min(1).max(64),
-  prompt: z.string().trim().max(1000).nullable(),
+  prompt: z.string().trim().max(MAX_CUSTOM_DJ_PROMPT_LENGTH).nullable(),
   style: z.string().trim().min(1).max(64),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -185,7 +186,7 @@ export type CustomDj = z.infer<typeof customDjSchema>
 export const createDjInputSchema = z
   .object({
     name: z.string().trim().min(1).max(64),
-    prompt: z.string().trim().max(1000).optional(),
+    prompt: z.string().trim().max(MAX_CUSTOM_DJ_PROMPT_LENGTH).optional(),
     style: z.string().trim().min(1).max(64).optional(),
   })
   .strict()
@@ -194,7 +195,7 @@ export type CreateDjInput = z.infer<typeof createDjInputSchema>
 export const updateDjInputSchema = z
   .object({
     name: z.string().trim().min(1).max(64).optional(),
-    prompt: z.string().trim().max(1000).optional(),
+    prompt: z.string().trim().max(MAX_CUSTOM_DJ_PROMPT_LENGTH).optional(),
     style: z.string().trim().min(1).max(64).optional(),
   })
   .strict()

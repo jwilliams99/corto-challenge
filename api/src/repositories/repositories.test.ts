@@ -974,14 +974,19 @@ test('DjRepository creates up to 3 custom DJs, allows renaming, and rejects 4th 
       'Duplicate DJ name on rename must reject with 409',
     )
 
-    // Now 3rd slot can be filled again
+    // Now 3rd slot can be filled again with a 4000-character prompt
+    const prompt4000 = 'x'.repeat(4000)
     const djNew = await djRepo.create(account.id, {
       name: 'Synth Roxy',
-      prompt: 'Fresh synth persona',
+      prompt: prompt4000,
       style: 'Synthwave',
     })
     assert.ok(djNew.id)
+    assert.equal(djNew.prompt?.length, 4000)
     assert.equal((await djRepo.listByAccount(account.id)).length, 3)
+
+    const updated4000 = await djRepo.update(djNew.id, account.id, { prompt: prompt4000 })
+    assert.equal(updated4000?.prompt?.length, 4000)
 
     // Scope-leak check at repository level (#107): other account sees zero DJs
     const otherAccount = await repoCreateAccount(
