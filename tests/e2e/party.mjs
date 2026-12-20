@@ -6,6 +6,15 @@ import { fileURLToPath } from 'node:url'
 import { createAuth } from '../../api/src/auth.ts'
 import { createApi } from '../../api/src/api.ts'
 import { createEncoreServer } from '../../api/src/http.ts'
+import { createPartyChat } from '../../api/src/chat.ts'
+import { createConversationalDjEngine } from '../../api/src/dj/conversational.ts'
+import { InMemoryRoomRepository } from '../../api/src/repositories/room-repository.ts'
+import { InMemoryInvitationRepository } from '../../api/src/repositories/invitation-repository.ts'
+import { InMemoryQueueRepository } from '../../api/src/repositories/queue-repository.ts'
+import { InMemoryRoomTrackRepository } from '../../api/src/repositories/room-track-repository.ts'
+import { InMemoryDjRepository } from '../../api/src/repositories/dj-repository.ts'
+import { InMemoryChatMessageRepository } from '../../api/src/repositories/chat-message-repository.ts'
+import { presetDjs } from '../../shared/src/index.ts'
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -149,6 +158,33 @@ const apiFetcher = async (input, init) => {
   }
   if (url === 'https://openrouter.ai/api/v1/chat/completions') {
     modelBody = String(init?.body)
+    try {
+      const parsedBody = JSON.parse(modelBody)
+      const userContent = parsedBody.messages?.find((m) => m.role === 'user')?.content ?? ''
+      const systemContent = parsedBody.messages?.find((m) => m.role === 'system')?.content ?? ''
+      if (
+        systemContent.includes('Encore Platform Governance') ||
+        userContent.includes('userMessage')
+      ) {
+        return json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  reply: 'Smooth sounds coming right up! Check out this track.',
+                  adaptation: {
+                    type: 'queue_suggestion',
+                    title: 'Sun Room',
+                    artist: 'Mira Lane',
+                    reason: 'Matches the afternoon groove',
+                  },
+                }),
+              },
+            },
+          ],
+        })
+      }
+    } catch {}
     return json({
       choices: [
         {
@@ -167,9 +203,18 @@ const apiFetcher = async (input, init) => {
   throw new Error('unexpected api fetch ' + url)
 }
 
+const roomRepo = new InMemoryRoomRepository()
+const invitationRepo = new InMemoryInvitationRepository()
+const queueRepo = new InMemoryQueueRepository(roomRepo)
+const roomTrackRepo = new InMemoryRoomTrackRepository()
+const djRepo = new InMemoryDjRepository()
+const chatMessageRepo = new InMemoryChatMessageRepository(roomRepo, invitationRepo)
+
 let apiHandler = async () => new Response('not ready', { status: 503 })
+let partyChat = null
 const server = createEncoreServer((request) => apiHandler(request), {
   root: fileURLToPath(new URL('../../ui/out', import.meta.url)),
+  onUpgrade: (req, socket, head) => partyChat?.handleUpgrade(req, socket, head),
 })
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const port = server.address().port
@@ -189,6 +234,84 @@ const encoreApi = createApi(auth, {
     redirectUri: base + '/api/auth/musicbrainz/callback',
     authorizeUrl: base + '/api/auth/mock/meta-authorize',
   },
+  roomRepo,
+  invitationRepo,
+  queueRepo,
+  roomTrackRepo,
+  djRepo,
+  chatMessageRepo,
+})
+
+const resolveTrackForDj = async (title, artist) => {
+  const q = encodeURIComponent(`${title} ${artist}`)
+  const res = await apiFetcher(`https://api.spotify.com/v1/search?q=${q}&type=track&limit=1`)
+  const data = await res.json()
+  const item = data.tracks?.items?.[0]
+  if (!item) return null
+  return {
+    id: item.id,
+    provider: 'spotify',
+    uri: item.uri,
+    title: item.name,
+    artist: item.artists[0]?.name ?? artist,
+    previewUrl: item.preview_url ?? null,
+    durationMs: item.duration_ms,
+  }
+}
+
+const conversationalDj = createConversationalDjEngine({
+  openRouter: { apiKey: 'test-key', model: 'test/model' },
+  fetcher: apiFetcher,
+  resolveTrack: resolveTrackForDj,
+})
+
+const djPipeline = {
+  async onHumanMessage(message) {
+    try {
+      const room = await roomRepo.findById(message.roomId)
+      if (!room) return
+      let djPrompt = null
+      let djStyle = presetDjs.find((p) => p.dj === room.dj)?.style ?? ''
+      try {
+        const djs = await djRepo.listByAccount(room.ownerId)
+        const custom = djs.find((d) => d.name === room.dj || d.id === room.dj)
+        if (custom?.prompt) djPrompt = custom.prompt
+        if (custom?.style) djStyle = custom.style
+      } catch {}
+      const candidates = await roomTrackRepo.findByRoom(room.id)
+      const requests = await queueRepo.getRequests(room.id)
+      const currentRecord = candidates.find((r) => r.id === room.currentTrack)
+      const chatHistory = await chatMessageRepo.findByRoom(room.id, { limit: 10 })
+      const humansPresent = partyChat ? partyChat.humansPresent(room.id) : 1
+      const reply = await conversationalDj.handleMessage({
+        message,
+        djName: room.dj,
+        djStyle,
+        djPrompt,
+        humansPresent,
+        candidates,
+        requests,
+        currentTrack: currentRecord ?? null,
+        chatHistory,
+      })
+      if (reply && partyChat) {
+        await partyChat.sendDjMessage(room.id, {
+          text: reply.text,
+          actionCard: reply.actionCard,
+        })
+      }
+    } catch (err) {
+      console.error('E2E DJ pipeline error:', err)
+    }
+  },
+}
+
+partyChat = createPartyChat({
+  auth,
+  roomRepo,
+  invitationRepo,
+  chatMessageRepo,
+  djPipeline,
 })
 apiHandler = async (request) => {
   const url = new URL(request.url)
@@ -672,6 +795,66 @@ try {
   await guestPage.getByText('Request sent to the host.').waitFor()
   await guestPage.getByText('Requested').waitFor()
   await hostPage.locator('.queue').getByText('Red Lights').waitFor()
+
+  // MU4: Interactive room chat pane UI
+  // 1. Host and guest both see the live chat pane beside the player
+  await hostPage.locator('.chat-pane').waitFor()
+  await guestPage.locator('.chat-pane').waitFor()
+
+  // 2. Host sends a greeting
+  await hostPage.getByLabel('Chat message').fill('Hello room!')
+  await hostPage.getByRole('button', { name: 'Send' }).click()
+  await hostPage.locator('.chat-message-human').getByText('Hello room!').waitFor()
+  await guestPage.locator('.chat-message-human').getByText('Hello room!').waitFor()
+  await guestPage.locator('.chat-message-header').getByText('Host Account').waitFor()
+
+  // 3. Guest uses the @Steel DJ mention affordance to address the DJ
+  await guestPage.getByRole('button', { name: 'Mention @Steel DJ' }).click()
+  assert.equal(await guestPage.getByLabel('Chat message').inputValue(), '@Steel DJ ')
+  await guestPage.getByLabel('Chat message').fill('@Steel DJ play something smooth')
+  await guestPage.getByRole('button', { name: 'Send' }).click()
+
+  // 4. Typing indicator appears while DJ is responding
+  await guestPage.getByText('Steel DJ is typing…').waitFor()
+
+  // 5. DJ replies with action card
+  await guestPage
+    .locator('.chat-message-dj')
+    .getByText('Smooth sounds coming right up! Check out this track.')
+    .waitFor()
+  await guestPage.locator('.dj-badge').getByText('DJ').waitFor()
+  await hostPage
+    .locator('.chat-message-dj')
+    .getByText('Smooth sounds coming right up! Check out this track.')
+    .waitFor()
+
+  // 6. Action card: Queue suggestion queues through user-confirmed flow
+  await hostPage.locator('.chat-action-card').waitFor()
+  await hostPage.locator('.chat-action-card').getByText('Sun Room').waitFor()
+  await hostPage.locator('.chat-action-card').getByText('Mira Lane').waitFor()
+  await hostPage.getByRole('button', { name: 'Queue suggestion' }).click()
+  await hostPage.getByRole('button', { name: 'Queued' }).waitFor()
+  await hostPage.locator('.queue').getByText('Sun Room').waitFor()
+
+  // 7. Socket-drop recovery: guest socket drops, reconnects, history is replayed and deduplicated
+  await guestPage.evaluate(() => {
+    window.__encoreChatClose?.()
+  })
+  // After socket drop, guest reconnects and history survives without duplicates
+  await guestPage
+    .locator('.chat-message-dj')
+    .getByText('Smooth sounds coming right up! Check out this track.')
+    .waitFor()
+  const humanMsgCount = await guestPage
+    .locator('.chat-message-human')
+    .getByText('Hello room!')
+    .count()
+  assert.equal(humanMsgCount, 1, 'replayed history must be deduplicated by id')
+
+  // Guest can send another message after recovery
+  await guestPage.getByLabel('Chat message').fill('Reconnected and ready!')
+  await guestPage.getByRole('button', { name: 'Send' }).click()
+  await hostPage.locator('.chat-message-human').getByText('Reconnected and ready!').waitFor()
 
   // Phase 8 MU7: guest opts into room taste sharing; host reads consensus and queues.
   // MetaBrainz OAuth redirects away from the invite hash, so rejoin after connecting.

@@ -525,16 +525,16 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 
 - PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### ⚪ 💬 MU4 · Interactive room chat pane UI
+### 🟡 💬 MU4 · Interactive room chat pane UI
 
 ### Status
 
-⚪ Not Started
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P5.4
-  Status: ⚪ Not Started
+  Status: ⏳ In Progress
   Implementation action: Implement the live chat pane beside the player in `ui/app/`: WebSocket client with reconnection handling and persisted-history replay; party message stream with sender attribution (human or DJ); `@<dj name>` mention input affordance; typing indicator; one-click action cards ("Queue suggestion" queuing through the user-confirmed flow, "Accept running order"); the player manipulation controls from MU0c remain visible per role alongside the chat pane.
   Verification action: Component tests; Playwright browser journeys with host and guest in separate contexts (`tests/e2e`) covering chat, mentions, action-card queuing and socket-drop recovery; `npm run check` and `npm run test:e2e`.
   Evidence: pending
@@ -583,7 +583,7 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 | Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | 🟢 Complete     |
 | Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | 🔎 Under Review |
 | Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started  |
-| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started  |
+| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | 🟡 In Progress  |
 | Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started  |
 
 ## ⚠️ Risks and unresolved decisions

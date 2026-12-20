@@ -1,0 +1,227 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { DjChatMessage, DjChatActionCard, RoomTrack } from '@encore/contracts'
+import {
+  mergeChatMessages,
+  getSenderAttribution,
+  appendDjMention,
+  queueSuggestionAction,
+  acceptRunningOrderAction,
+  ChatClient,
+} from './chat.ts'
+
+const sampleTrack: RoomTrack = {
+  id: 'sp-sun-1',
+  provider: 'spotify',
+  uri: 'spotify:track:spsun1',
+  title: 'Sun Room',
+  artist: 'Mira Lane',
+  previewUrl: 'https://p.scdn.co/mp3-preview/sun',
+  genre: 'disco',
+}
+
+const sampleTrack2: RoomTrack = {
+  id: 'sp-night-1',
+  provider: 'spotify',
+  uri: 'spotify:track:spnight1',
+  title: 'Two Past Midnight',
+  artist: 'The Afterhours',
+  previewUrl: null,
+  genre: 'house',
+}
+
+const sampleHumanMsg: DjChatMessage = {
+  id: 'msg-1',
+  roomId: 'room-1',
+  sender: 'human',
+  senderId: 'user-1',
+  senderName: 'Alice',
+  text: 'Hey @Roxy play something upbeat',
+  mentions: ['Roxy'],
+  createdAt: '2026-12-20T10:00:00.000Z',
+}
+
+const sampleDjMsg: DjChatMessage = {
+  id: 'msg-2',
+  roomId: 'room-1',
+  sender: 'dj',
+  senderId: 'dj-roxy',
+  senderName: 'Roxy',
+  text: 'Right on! Spinning this upbeat classic for you.',
+  mentions: [],
+  actionCard: {
+    type: 'queue_suggestion',
+    track: sampleTrack,
+    reason: 'Upbeat groove for the room',
+  },
+  createdAt: '2026-12-20T10:00:02.000Z',
+}
+
+test('mergeChatMessages deduplicates by id and maintains chronological order', () => {
+  const existing = [sampleHumanMsg]
+  const replayed = [
+    sampleHumanMsg,
+    sampleDjMsg,
+    {
+      id: 'msg-0',
+      roomId: 'room-1',
+      sender: 'human' as const,
+      senderId: 'user-2',
+      senderName: 'Bob',
+      text: 'Hello room',
+      mentions: [],
+      createdAt: '2026-12-20T09:59:00.000Z',
+    },
+  ]
+
+  const merged = mergeChatMessages(existing, replayed)
+  assert.equal(merged.length, 3)
+  assert.equal(merged[0].id, 'msg-0')
+  assert.equal(merged[1].id, 'msg-1')
+  assert.equal(merged[2].id, 'msg-2')
+})
+
+test('getSenderAttribution clearly distinguishes humans from DJs with Australian/UK labelling', () => {
+  const humanAttr = getSenderAttribution(sampleHumanMsg)
+  assert.equal(humanAttr.isDj, false)
+  assert.equal(humanAttr.displayName, 'Alice')
+  assert.equal(humanAttr.badge, null)
+
+  const djAttr = getSenderAttribution(sampleDjMsg)
+  assert.equal(djAttr.isDj, true)
+  assert.equal(djAttr.displayName, 'Roxy')
+  assert.equal(djAttr.badge, 'DJ')
+})
+
+test('appendDjMention inserts @<djName> affordance cleanly into input text', () => {
+  assert.equal(appendDjMention('', 'Roxy'), '@Roxy ')
+  assert.equal(appendDjMention('   ', 'Roxy'), '@Roxy ')
+  assert.equal(appendDjMention('Hello', 'Roxy'), 'Hello @Roxy ')
+  assert.equal(appendDjMention('Hello ', 'Roxy'), 'Hello @Roxy ')
+  assert.equal(appendDjMention('Hey @Steel DJ', 'Steel DJ'), 'Hey @Steel DJ ')
+})
+
+test('queueSuggestionAction queues track through user-confirmed flow via party/requests', async () => {
+  let calledPath = ''
+  let calledBody: unknown = null
+  const mockCall = async (path: string, _keys: unknown, body: unknown) => {
+    calledPath = path
+    calledBody = body
+    return { id: 'room-1', current: 'sp-red-1', requests: ['sp-sun-1'], revision: 2 }
+  }
+
+  const card: DjChatActionCard = {
+    type: 'queue_suggestion',
+    track: sampleTrack,
+    reason: 'Perfect vibe',
+  }
+
+  const result = await queueSuggestionAction(mockCall as never, { host: 'key' }, card)
+  assert.equal(calledPath, 'party/requests')
+  assert.deepEqual(calledBody, { track: sampleTrack })
+  assert.equal(result.requests[0], 'sp-sun-1')
+})
+
+test('acceptRunningOrderAction queues all tracks through user-confirmed flow', async () => {
+  const queuedTracks: string[] = []
+  const mockCall = async (path: string, _keys: unknown, body: { track: RoomTrack }) => {
+    assert.equal(path, 'party/requests')
+    queuedTracks.push(body.track.id)
+    return { id: 'room-1', current: 'sp-red-1', requests: [...queuedTracks], revision: queuedTracks.length }
+  }
+
+  const card: DjChatActionCard = {
+    type: 'running_order',
+    tracks: [sampleTrack, sampleTrack2],
+    reason: 'Curated flow',
+  }
+
+  const result = await acceptRunningOrderAction(mockCall as never, { host: 'key' }, card)
+  assert.deepEqual(queuedTracks, ['sp-sun-1', 'sp-night-1'])
+  assert.equal(result.requests.length, 2)
+})
+
+test('ChatClient lifecycle: connection, messages, typing indicator and presence', async () => {
+  class MockWebSocket {
+    static OPEN = 1
+    static CLOSED = 3
+    readyState = 1
+    sent: string[] = []
+    listeners: Record<string, ((...args: unknown[]) => void)[]> = {}
+
+    addEventListener(event: string, cb: (...args: unknown[]) => void) {
+      ;(this.listeners[event] ??= []).push(cb)
+    }
+    removeEventListener(event: string, cb: (...args: unknown[]) => void) {
+      this.listeners[event] = (this.listeners[event] ?? []).filter((l) => l !== cb)
+    }
+    send(data: string) {
+      this.sent.push(data)
+    }
+    close() {
+      this.readyState = 3
+      this.emit('close', {})
+    }
+    emit(event: string, data: unknown) {
+      for (const cb of this.listeners[event] ?? []) cb(data)
+    }
+  }
+
+  const messages: DjChatMessage[] = []
+  let typingState = false
+  let presenceCount = 0
+  let connectionStatus = ''
+
+  let mockWs: MockWebSocket | null = null
+  const client = new ChatClient({
+    url: 'ws://127.0.0.1:3000/api/party/chat?room=room-1',
+    djName: 'Roxy',
+    WebSocketClass: class extends MockWebSocket {
+      constructor() {
+        super()
+        mockWs = this
+      }
+    } as unknown as typeof WebSocket,
+    onMessage: (msg) => messages.push(msg),
+    onTypingChange: (typing) => {
+      typingState = typing
+    },
+    onPresence: (count) => {
+      presenceCount = count
+    },
+    onStatusChange: (status) => {
+      connectionStatus = status
+    },
+  })
+
+  client.connect()
+  assert.ok(mockWs)
+  assert.equal(connectionStatus, 'connecting')
+
+  // Simulate socket open
+  mockWs!.emit('open', {})
+  assert.equal(connectionStatus, 'connected')
+
+  // Inbound presence frame
+  mockWs!.emit('message', {
+    data: JSON.stringify({ type: 'presence', roomId: 'room-1', humans: 2 }),
+  })
+  assert.equal(presenceCount, 2)
+
+  // Send message addressing DJ -> typing indicator activates
+  client.send('Hey @Roxy play disco')
+  assert.equal(typingState, true)
+  assert.equal(mockWs!.sent.length, 1)
+  assert.deepEqual(JSON.parse(mockWs!.sent[0]), { type: 'send', text: 'Hey @Roxy play disco' })
+
+  // DJ replies -> typing indicator clears
+  mockWs!.emit('message', {
+    data: JSON.stringify({ type: 'message', message: sampleDjMsg }),
+  })
+  assert.equal(typingState, false)
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].id, 'msg-2')
+
+  client.disconnect()
+  assert.equal(connectionStatus, 'disconnected')
+})
