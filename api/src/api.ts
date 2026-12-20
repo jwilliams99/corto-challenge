@@ -50,6 +50,11 @@ import {
   type RoomTrack,
 } from '@encore/contracts'
 import {
+  isPlaylistEvidenceEnabled,
+  extractPlaylistPreferenceSignals,
+  auditEvidenceCategories,
+} from './dj/playlist-evidence.ts'
+import {
   fallbackRecommendation,
   recommendNext,
   type OpenRouterConfig,
@@ -157,6 +162,7 @@ export type ApiOptions = {
   // (#159, #162); production callers use the defaults.
   playerTokenBuckets?: Map<string, PlayerTokenBucket>
   pendingRecommendations?: Map<string, PendingRecommendation>
+  playlistEvidenceEnabled?: boolean
 }
 
 const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
@@ -1401,36 +1407,56 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         genreHistory,
         revision: snapshot.revision,
       }
-      const connection = listening.get(account.id)
-      if (!connection || !connection.shareForAi) {
-        const consentFallback = safeFallback(
-          input,
-          'No permitted listening evidence is shared; fair rotation chose the next track without model inference.',
-        )
-        if (!consentFallback) return noCandidates()
-        return respondRecommendation(room.id, consentFallback, now)
-      }
-      let evidence: Evidence[]
-      if (connection.username === 'evaluator-demo') {
-        evidence = demoListenbrainzRecent.map((item) => ({
-          ...item,
-          source: 'listenbrainz' as const,
-        }))
-      } else {
+      // Decision B: Playlist preference evidence ingestion behind kill-switch
+      const playlistEnabled = isPlaylistEvidenceEnabled(options.playlistEvidenceEnabled)
+      let playlistEvidence: Evidence[] = []
+      if (playlistEnabled && playlistRepo) {
         try {
-          evidence = (await listenbrainzRecent(connection.username, fetcher)).map((item) => ({
+          const playlists = await playlistRepo.findByAccount(account.id)
+          const signals = extractPlaylistPreferenceSignals(playlists)
+          playlistEvidence = signals.evidence
+          if (signals.genreAffinities.length > 0) {
+            genreHistory = [...new Set([...genreHistory, ...signals.genreAffinities])]
+          }
+        } catch {
+          // Isolate playlist evidence extraction failure
+        }
+      }
+
+      const connection = listening.get(account.id)
+      let listenbrainzEvidence: Evidence[] = []
+      let listenbrainzFailed = false
+      if (connection && connection.shareForAi) {
+        if (connection.username === 'evaluator-demo') {
+          listenbrainzEvidence = demoListenbrainzRecent.map((item) => ({
             ...item,
             source: 'listenbrainz' as const,
           }))
-        } catch {
-          const providerFallback = safeFallback(
-            input,
-            'ListenBrainz listening data was unavailable; fair rotation chose the next track without model inference.',
-          )
-          if (!providerFallback) return noCandidates()
-          return respondRecommendation(room.id, providerFallback, now)
+        } else {
+          try {
+            listenbrainzEvidence = (await listenbrainzRecent(connection.username, fetcher)).map(
+              (item) => ({
+                ...item,
+                source: 'listenbrainz' as const,
+              }),
+            )
+          } catch {
+            listenbrainzFailed = true
+          }
         }
       }
+
+      const evidence: Evidence[] = [...listenbrainzEvidence, ...playlistEvidence]
+      if (evidence.length === 0) {
+        const fallbackMsg = listenbrainzFailed
+          ? 'ListenBrainz listening data was unavailable; fair rotation chose the next track without model inference.'
+          : 'No permitted listening evidence is shared; fair rotation chose the next track without model inference.'
+        const consentFallback = safeFallback(input, fallbackMsg)
+        if (!consentFallback) return noCandidates()
+        return respondRecommendation(room.id, consentFallback, now)
+      }
+
+      auditEvidenceCategories(evidence)
       let recommendation: Recommendation
       try {
         recommendation = await recommendNext({ ...input, evidence }, openRouter, fetcher)

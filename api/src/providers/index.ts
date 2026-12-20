@@ -17,6 +17,7 @@ export type ProviderPolicy = {
 export const providerPolicy = {
   spotify: { usage: 'display_only', aiEligible: false, playable: false },
   spotifyPlayback: { usage: 'playable_audio', aiEligible: false, playable: true },
+  spotifyPlaylistDerived: { usage: 'ai_eligible', aiEligible: true, playable: false },
   listenbrainz: { usage: 'ai_eligible', aiEligible: true, playable: false },
 } as const satisfies Record<string, ProviderPolicy>
 

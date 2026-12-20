@@ -27,6 +27,10 @@ test('provider policy keeps display, AI and playable boundaries separate', () =>
   assert.equal(isPlayableRoomTrack({ provider: 'spotify' }), true)
   assert.equal(isPlayableRoomTrack({ provider: 'deezer' }), false)
   assert.equal(isPlayableRoomTrack({ provider: 'catalogue' }), false)
+  // MU2b: playlist-derived sources become aiEligible within narrow scope; every other Spotify surface stays display-only
+  assert.equal(providerPolicy.spotifyPlaylistDerived.usage, 'ai_eligible')
+  assert.equal(providerPolicy.spotifyPlaylistDerived.aiEligible, true)
+  assert.equal(providerPolicy.spotifyPlaylistDerived.playable, false)
 })
 
 test('spotifyRecent maps, trims and deduplicates recent tracks', async () => {

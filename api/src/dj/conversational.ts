@@ -4,14 +4,17 @@ import {
   DJ_INFERENCE_RATE_LIMIT_PER_USER_PER_MINUTE,
   GENRE_CONTINUITY_PROMPT,
   MAX_OPERATOR_PROMPT_LENGTH,
+  MAX_PLAYLIST_EVIDENCE_SIGNALS,
   OPENROUTER_TIMEOUT_MS,
   isDjAddressed,
   normalizeDjMention,
   type DjChatActionCard,
   type DjChatMessage,
+  type Evidence,
   type PlaybackEventKind,
   type RoomTrack,
 } from '@encore/contracts'
+import { isPlaylistEvidenceEnabled, auditEvidenceCategories } from './playlist-evidence.ts'
 import { fallbackRotation } from './index.ts'
 import type { OpenRouterConfig } from './openrouter.ts'
 import type {
@@ -33,6 +36,7 @@ export type ConversationalDjOptions = {
   maxInferencePerRoomPerMinute?: number
   resolveTrack?: (title: string, artist: string) => Promise<RoomTrack | null>
   playbackEventRepo?: PlaybackEventRepository
+  playlistEvidenceEnabled?: boolean
 }
 
 export type ConversationalDjInput = {
@@ -45,6 +49,7 @@ export type ConversationalDjInput = {
   requests?: readonly string[]
   currentTrack?: RoomTrack | null
   chatHistory?: readonly DjChatMessage[]
+  playlistEvidence?: readonly Evidence[]
 }
 
 export type ConversationalDjReply = {
@@ -260,8 +265,28 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
       djPrompt: input.djPrompt,
     })
 
+    const playlistEnabled = isPlaylistEvidenceEnabled(options.playlistEvidenceEnabled)
+    const validPlaylistEvidence =
+      playlistEnabled && input.playlistEvidence && input.playlistEvidence.length > 0
+        ? input.playlistEvidence.slice(0, MAX_PLAYLIST_EVIDENCE_SIGNALS)
+        : undefined
+
+    if (validPlaylistEvidence && validPlaylistEvidence.length > 0) {
+      auditEvidenceCategories(validPlaylistEvidence)
+    }
+
     const payload = {
       userContext,
+      ...(validPlaylistEvidence && validPlaylistEvidence.length > 0
+        ? {
+            playlistEvidence: validPlaylistEvidence.map((e) => ({
+              id: e.id,
+              title: e.title,
+              artist: e.artist,
+              source: e.source,
+            })),
+          }
+        : {}),
       currentTrack: input.currentTrack
         ? {
             title: input.currentTrack.title,

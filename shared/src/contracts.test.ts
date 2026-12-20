@@ -202,6 +202,10 @@ test('listening and evidence schemas match provider policy shapes', () => {
     'ai_eligible',
   )
   assert.equal(evidenceSchema.parse({ ...item, source: 'listenbrainz' }).source, 'listenbrainz')
+  assert.equal(
+    evidenceSchema.parse({ ...item, source: 'spotify_playlist' }).source,
+    'spotify_playlist',
+  )
   assert.equal(evidenceSchema.safeParse({ ...item, source: 'spotify' }).success, false)
   assert.equal(
     listeningResponseSchema.safeParse({ provider: 'spotify', usage: 'ai_eligible', items: [] })
@@ -508,6 +512,10 @@ test('playlist contracts are bounded, strict and display-only', async () => {
   assert.equal(shared.playlistSyncResponseSchema.safeParse({ synced: -1 }).success, false)
   assert.deepEqual(shared.playlistDeleteResponseSchema.parse({ deleted: 1 }), { deleted: 1 })
   assert.equal(shared.playlistDeleteResponseSchema.safeParse({ deleted: -1 }).success, false)
+
+  // MU2b: playlist preference evidence bounds constants
+  assert.equal(shared.MAX_PLAYLIST_EVIDENCE_SIGNALS, 10)
+  assert.equal(shared.MAX_PLAYLIST_GENRE_SIGNALS, 5)
 })
 
 // MU1 surfaces: the WebSocket party chat transport contracts — a bounded

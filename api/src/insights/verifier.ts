@@ -32,6 +32,7 @@ export function extractFacts(
     if (candidateArtistNorm === itemArtistNorm) {
       matchingArtistCount++
       factCounter++
+      const origin = item.source === 'spotify_playlist' ? 'playlist track' : 'recent listen'
       facts.push({
         id: `f-${candidate.id}-${factCounter}`,
         kind: 'artist_credit_match',
@@ -39,7 +40,7 @@ export function extractFacts(
         evidenceId: item.id,
         artist: candidate.artist,
         trackTitle: item.title,
-        summary: `Shares artist credit "${candidate.artist}" with recent listen "${item.title}".`,
+        summary: `Shares artist credit "${candidate.artist}" with ${origin} "${item.title}".`,
       })
     }
   }
