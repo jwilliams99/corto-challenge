@@ -1638,6 +1638,16 @@ export default function Home() {
                                 playAnnouncement: (opts) => playAnnouncement(opts),
                                 isStale: () => queueGeneration.current !== gen,
                                 changeTrack: async () => {
+                                  // Moving off the current track is a host
+                                  // 'skip' manipulation, matching the change()
+                                  // path; 'accept' stays server-recorded. Emitted
+                                  // here so it only fires when the transition
+                                  // actually proceeds past the staleness and
+                                  // announcement guards (review HIGH 2, #172).
+                                  const previous = partyRef.current?.currentTrack
+                                  if (keysRef.current?.host && previous) {
+                                    emitManipulation('skip', previous.id)
+                                  }
                                   setRecommendation(undefined)
                                   const activeKeys = keysRef.current
                                   if (activeKeys?.host) {
