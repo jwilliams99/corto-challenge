@@ -25,8 +25,9 @@ import {
 import { KnexPlaybackEventRepository } from './repositories/playback-event-repository.ts'
 import { KnexPlaylistRepository } from './repositories/playlist-repository.ts'
 import { KnexChatMessageRepository } from './repositories/chat-message-repository.ts'
-import { presetDjs, type DjChatMessage, type RoomTrack } from '@encore/contracts'
+import { presetDjs, type DjChatMessage, type Evidence, type RoomTrack } from '@encore/contracts'
 import { createConversationalDjEngine } from './dj/conversational.ts'
+import { extractPlaylistPreferenceSignals } from './dj/playlist-evidence.ts'
 import { resolveSpotifyTrack } from './providers/index.ts'
 
 export type ServerOptions = {
@@ -162,6 +163,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     },
     operatorPrompt: process.env.ENCORE_OPERATOR_PROMPT,
     resolveTrack,
+    playlistEvidenceEnabled: process.env.ENCORE_PLAYLIST_EVIDENCE_ENABLED === 'true',
   })
 
   let chatRef: PartyChat | null = null
@@ -187,6 +189,16 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
           ? await chatMessageRepo.findByRoom(room.id, { limit: 10 })
           : []
         const humansPresent = chatRef ? chatRef.humansPresent(room.id) : 1
+        let playlistEvidence: Evidence[] | undefined
+        if (playlistRepo && process.env.ENCORE_PLAYLIST_EVIDENCE_ENABLED === 'true') {
+          try {
+            const playlists = await playlistRepo.findByAccount(room.ownerId)
+            const signals = extractPlaylistPreferenceSignals(playlists)
+            playlistEvidence = signals.evidence
+          } catch {
+            // Isolate playlist evidence extraction
+          }
+        }
         const reply = await conversationalDj.handleMessage({
           message,
           djName: room.dj,
@@ -197,6 +209,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
           requests,
           currentTrack: currentRecord ?? null,
           chatHistory,
+          playlistEvidence,
         })
         if (reply && chatRef) {
           await chatRef.sendDjMessage(room.id, {

@@ -202,7 +202,10 @@ test('listening and evidence schemas match provider policy shapes', () => {
     'ai_eligible',
   )
   assert.equal(evidenceSchema.parse({ ...item, source: 'listenbrainz' }).source, 'listenbrainz')
-  assert.equal(evidenceSchema.parse({ ...item, source: 'spotify_playlist' }).source, 'spotify_playlist')
+  assert.equal(
+    evidenceSchema.parse({ ...item, source: 'spotify_playlist' }).source,
+    'spotify_playlist',
+  )
   assert.equal(evidenceSchema.safeParse({ ...item, source: 'spotify' }).success, false)
   assert.equal(
     listeningResponseSchema.safeParse({ provider: 'spotify', usage: 'ai_eligible', items: [] })

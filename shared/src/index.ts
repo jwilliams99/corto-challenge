@@ -107,11 +107,14 @@ export const listeningResponseSchema = z
   })
 export type ListeningResponse = z.infer<typeof listeningResponseSchema>
 
+export const evidenceSources = ['listenbrainz', 'spotify_playlist'] as const
+export type EvidenceSource = (typeof evidenceSources)[number]
+
 export const evidenceSchema = z.object({
   id: z.string().min(1).max(40),
   title: z.string().min(1).max(200),
   artist: z.string().min(1).max(200),
-  source: z.literal('listenbrainz'),
+  source: z.enum(evidenceSources),
 })
 export type Evidence = z.infer<typeof evidenceSchema>
 
@@ -179,11 +182,14 @@ export const playSpotifyInputSchema = z
 export type PlaySpotifyInput = z.infer<typeof playSpotifyInputSchema>
 
 // MU0d: synced Spotify playlists are bounded display-and-seed snapshots.
-// Playlist content is never AI-eligible in this merge unit (Decision B
-// ingestion lands in MU2b behind a kill-switch).
+// Playlist content is display-and-seed by default; under owner-accepted
+// Decision B, playlist metadata becomes model-eligible preference signals in MU2b
+// behind a server-side kill-switch, with strict bounds via shared constants.
 export const MAX_SYNCED_PLAYLISTS = 20
 export const MAX_TRACKS_PER_PLAYLIST = 100
 export const PLAYLIST_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+export const MAX_PLAYLIST_EVIDENCE_SIGNALS = 10
+export const MAX_PLAYLIST_GENRE_SIGNALS = 5
 export const playlistTrackSchema = z
   .object({
     id: z.string().min(1).max(64),

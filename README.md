@@ -16,10 +16,10 @@ A sample/fallback result is clearly labelled separately from a connected model r
 
 ## Data, model and playback boundaries
 
-- **Spotify** provides Encore registration and display-only recent plays. Spotify content is never sent to the model or marked AI-eligible.
+- **Spotify** provides Encore registration, display-only recent plays, display-only liked songs, and playlist browsing/room seeding. Under owner-accepted Decision B, synced Spotify playlist metadata can be converted into bounded preference signals (genre affinities, artist signals) supplied as model-eligible evidence behind a server-side kill-switch (`ENCORE_PLAYLIST_EVIDENCE_ENABLED`) with aggregate-only audit logging. All other Spotify surfaces (recently-played history, liked songs, and search metadata) remain strictly display-only and never enter model input.
 - **MetaBrainz OAuth** verifies the listener's MusicBrainz identity, mapped to ListenBrainz recent listens, which are published under CC0 and used as DJ evidence only when the listener enables sharing.
 - **OpenRouter** is called server-side with bounded candidate track IDs and minimal consented evidence. API keys stay server-side. Model output must contain a candidate track ID, unique non-empty evidence IDs from the allowed evidence set and a bounded reason; invalid, timed-out, errored or stale-revision output falls back to deterministic fair rotation.
-- **Audio** uses original synthesised loops in the browser. Commercial recording rights and remote synchronised playback require separate decisions.
+- **Audio** plays resolved real Spotify tracks via the Web Playback SDK for Premium allowlisted listeners, with Audio Preview Clips and honest labelled states for other tiers. Commercial recording rights and playback policies remain strictly enforced.
 
 ## Architecture
 

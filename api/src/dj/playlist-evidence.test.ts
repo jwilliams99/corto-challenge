@@ -16,7 +16,10 @@ import {
 import { createApi } from '../api.ts'
 import { createAuth } from '../auth.ts'
 import { json } from '../test-utils.ts'
-import { InMemoryPlaylistRepository, type PlaylistRecord } from '../repositories/playlist-repository.ts'
+import {
+  InMemoryPlaylistRepository,
+  type PlaylistRecord,
+} from '../repositories/playlist-repository.ts'
 import { InMemoryListeningItemRepository } from '../repositories/listening-item-repository.ts'
 import { InMemoryLikedSongRepository } from '../repositories/library-telemetry-repository.ts'
 import { InMemoryRoomRepository } from '../repositories/room-repository.ts'
@@ -56,7 +59,16 @@ function candidateTrack(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function makeRequest(path: string, options: { method?: string; cookie?: string; token?: string; hostKey?: string; body?: unknown } = {}) {
+function makeRequest(
+  path: string,
+  options: {
+    method?: string
+    cookie?: string
+    token?: string
+    hostKey?: string
+    body?: unknown
+  } = {},
+) {
   const headers: Record<string, string> = {}
   if (options.cookie) headers.cookie = options.cookie
   if (options.token) headers.authorization = 'Bearer ' + options.token
@@ -77,12 +89,17 @@ async function signInUser(api: (req: Request) => Promise<Response>, code: string
   const state = new URL(start.headers.get('location')!).searchParams.get('state')!
   const stateCookie = readCookie(start, 'encore_oauth_state')!
   const callback = await api(
-    new Request(`${base}/api/auth/spotify/callback?state=${encodeURIComponent(state)}&code=${encodeURIComponent(code)}`, {
-      headers: { cookie: stateCookie },
-    }),
+    new Request(
+      `${base}/api/auth/spotify/callback?state=${encodeURIComponent(state)}&code=${encodeURIComponent(code)}`,
+      {
+        headers: { cookie: stateCookie },
+      },
+    ),
   )
   const sessionCookie = readCookie(callback, 'encore_session')!
-  const info = await (await api(new Request(base + '/api/auth/session', { headers: { cookie: sessionCookie } }))).json()
+  const info = await (
+    await api(new Request(base + '/api/auth/session', { headers: { cookie: sessionCookie } }))
+  ).json()
   return { sessionCookie, account: info.user as { id: string; name: string } }
 }
 
@@ -109,6 +126,9 @@ test('1. ProviderPolicy reconciles narrow playlist AI eligibility while other Sp
 })
 
 test('2. Evidence schema accepts spotify_playlist source and enforces bounds', () => {
+  assert.equal(isPlaylistEvidenceEnabled(true), true)
+  assert.equal(isPlaylistEvidenceEnabled(false), false)
+
   const validPlaylistEvidence = {
     id: 'pl-ev-1',
     title: 'Two Past Midnight',
@@ -188,7 +208,16 @@ test('3. extractPlaylistPreferenceSignals extracts bounded, sanitized preference
 
   // Genre affinities derived from playlist names
   assert.ok(result.genreAffinities.length <= MAX_PLAYLIST_GENRE_SIGNALS)
-  assert.ok(result.genreAffinities.some((g) => g.includes('house') || g.includes('indie') || g.includes('dance') || g.includes('disco') || g.includes('funk')))
+  assert.ok(
+    result.genreAffinities.some(
+      (g) =>
+        g.includes('house') ||
+        g.includes('indie') ||
+        g.includes('dance') ||
+        g.includes('disco') ||
+        g.includes('funk'),
+    ),
+  )
 })
 
 test('4. extractPlaylistPreferenceSignals strictly clamps to MAX_PLAYLIST_EVIDENCE_SIGNALS', () => {
@@ -272,7 +301,9 @@ test('5. Kill-switch off reverts to pre-ingestion evidence set (zero playlist da
       if (url.startsWith('https://api.listenbrainz.org/')) {
         return json({
           payload: {
-            listens: [{ track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } }],
+            listens: [
+              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+            ],
           },
         })
       }
@@ -327,7 +358,11 @@ test('5. Kill-switch off reverts to pre-ingestion evidence set (zero playlist da
   assert.equal(resFallback.status, 200)
   const dataFallback = await resFallback.json()
   assert.equal(dataFallback.source, 'fallback')
-  assert.equal(modelBody, null, 'model must not be called when kill-switch is off and no listenbrainz is shared')
+  assert.equal(
+    modelBody,
+    null,
+    'model must not be called when kill-switch is off and no listenbrainz is shared',
+  )
 })
 
 test('6. Red-first forbidden-surface marker tests: recently-played, liked-songs, and search metadata NEVER enter model input', async () => {
@@ -472,7 +507,11 @@ test('6. Red-first forbidden-surface marker tests: recently-played, liked-songs,
   const parsedBody = modelBody as string
 
   // Permitted playlist evidence should be in model input
-  assert.equal(parsedBody.includes('The Afterhours'), true, 'playlist artist evidence should reach model')
+  assert.equal(
+    parsedBody.includes('The Afterhours'),
+    true,
+    'playlist artist evidence should reach model',
+  )
 
   // FORBIDDEN SURFACES: recently-played, liked-songs, and search metadata must NEVER appear in model input
   assert.equal(
@@ -543,9 +582,24 @@ test('8. Audit-log tests assert aggregate-only output (NO raw playlist content i
   }
 
   const testEvidence: Evidence[] = [
-    { id: 'lb-1', title: 'Top Secret Listen', artist: 'Confidential Artist', source: 'listenbrainz' },
-    { id: 'pl-ev-1', title: 'Private Playlist Song', artist: 'Hostile Artist Injection', source: 'spotify_playlist' },
-    { id: 'pl-ev-2', title: 'Another Private Song', artist: 'Another Artist', source: 'spotify_playlist' },
+    {
+      id: 'lb-1',
+      title: 'Top Secret Listen',
+      artist: 'Confidential Artist',
+      source: 'listenbrainz',
+    },
+    {
+      id: 'pl-ev-1',
+      title: 'Private Playlist Song',
+      artist: 'Hostile Artist Injection',
+      source: 'spotify_playlist',
+    },
+    {
+      id: 'pl-ev-2',
+      title: 'Another Private Song',
+      artist: 'Another Artist',
+      source: 'spotify_playlist',
+    },
   ]
 
   const summary = auditEvidenceCategories(testEvidence, mockLogger)
