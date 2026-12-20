@@ -178,3 +178,62 @@ test('8. Multiple matching tracks extract both credit matches and track count', 
   const rendered = renderVerifiedReason(facts)
   assert.ok(rendered.length <= MAX_DJ_REASON_LENGTH)
 })
+
+test('9. Fact IDs are scoped to candidate track to prevent collisions across pool candidates', () => {
+  const candidateA: RoomTrack = { ...afterhoursCandidate, id: 'track-a' }
+  const candidateB: RoomTrack = { ...afterhoursCandidate, id: 'track-b' }
+  const factsA = extractFacts(candidateA, permittedEvidence)
+  const factsB = extractFacts(candidateB, permittedEvidence)
+
+  assert.equal(factsA[0].id.startsWith('f-track-a-'), true)
+  assert.equal(factsB[0].id.startsWith('f-track-b-'), true)
+  assert.notEqual(factsA[0].id, factsB[0].id)
+})
+
+test('10. Genre bridge facts are extracted when candidate genre connects with current track genre', () => {
+  const currentIndieDance: RoomTrack = {
+    id: 'sp-current',
+    provider: 'spotify',
+    uri: 'spotify:track:sp-current',
+    title: 'Red Lights',
+    artist: 'The Afterhours',
+    genre: 'indie dance',
+  }
+  const facts = extractFacts(afterhoursCandidate, [], { currentTrack: currentIndieDance })
+  const genreFact = facts.find((f) => f.kind === 'genre_bridge')
+  assert.ok(genreFact)
+  assert.equal(genreFact.genre, 'indie dance')
+  assert.match(genreFact.summary ?? '', /indie dance/i)
+
+  const proposal: ModelProposal = {
+    candidateId: afterhoursCandidate.id,
+    factIds: [genreFact.id],
+    kind: 'genre_bridge',
+  }
+  const result = verifyClaims(proposal, facts)
+  assert.equal(result.verified, true)
+  assert.match(result.reason ?? '', /indie dance/i)
+})
+
+test('11. Reversed or ungrounded genre bridge proposals are rejected', () => {
+  const currentIndieDance: RoomTrack = {
+    id: 'sp-current',
+    provider: 'spotify',
+    uri: 'spotify:track:sp-current',
+    title: 'Red Lights',
+    artist: 'The Afterhours',
+    genre: 'indie dance',
+  }
+  // miraCandidate has genre 'disco', which does not match 'indie dance'
+  const facts = extractFacts(miraCandidate, [], { currentTrack: currentIndieDance })
+  const genreFact = facts.find((f) => f.kind === 'genre_bridge')
+  assert.equal(genreFact, undefined)
+
+  const ungroundedProposal: ModelProposal = {
+    candidateId: miraCandidate.id,
+    factIds: ['f-sp-mira-1-genre-1'],
+    kind: 'genre_bridge',
+  }
+  const result = verifyClaims(ungroundedProposal, facts)
+  assert.equal(result.verified, false)
+})
