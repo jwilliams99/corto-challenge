@@ -110,12 +110,12 @@ interactive conversational DJ over a WebSocket chat pane beside a manipulable pl
 - Real-track room UI: queue action for resolved recommendations, attribution, artwork independent of catalogue
   fields, player transport controls for host and joined guests, guest playback tiers, guest-context e2e (closes
   issue #139).
-- Spotify playlist sync (`playlist-read-private` scope, migration `0006_spotify_playlists`), browse UI, user-driven
+- Spotify playlist sync (`playlist-read-private` scope, migration `0009_spotify_playlists`), browse UI, user-driven
   room/queue seeding from playlists.
 - Playlist-derived preference evidence as model input (Decision B) with kill-switch, aggregate-only audit,
   `providerPolicy` and README data-boundaries reconciliation, and forbidden-surface red-first tests.
 - Party chat: WebSocket transport with presence and rate limits (the app's first WebSocket surface), persistence
-  (migration `0008_chat_messages`), membership-scoped reads, retention and deletion controls.
+  (migration `0010_chat_messages`), membership-scoped reads, retention and deletion controls.
 - Conversational DJ engine: layered operator/standard/user prompts, addressing policy, dynamic music adaptation,
   injection mitigations, inference budgets, deterministic fallback.
 - Unexpected connection discovery over party-permitted evidence.
@@ -191,8 +191,11 @@ Verified against `main` at `558aa81` on 20 December 2026:
   `playlist-read-private` in MU0d); bounded shared schemas and canonical constants (`shared/src/index.ts`); Phase 3
   room/membership/queue repositories with revision-conflict handling; the two-context e2e harness
   (`tests/e2e/party.mjs`).
-- **New abstractions introduced:** migrations `0006_spotify_playlists`, `0007_playback_events`, `0008_chat_messages`
-  (next free numbers after `0005`, verified against `api/src/db/migrations/`); `PlaylistRepository`,
+- **New abstractions introduced:** migrations for playlists, playback events and chat messages (numbered at plan
+  time `0006_spotify_playlists`, `0007_playback_events`, `0008_chat_messages` — next free after `0005`, verified
+  against `api/src/db/migrations/`; since re-assigned by actual consumption on the shared catalogue, corrected in
+  the parallel merge-unit deviation below: playback events shipped as `0008_playback_events`, playlists take
+  `0009_spotify_playlists` and chat messages take `0010_chat_messages`); `PlaylistRepository`,
   `PlaybackEventRepository`, `ChatMessageRepository`; `GET /api/spotify/player-token`; the WebSocket chat surface in
   `api` (the app's first); the Web Playback SDK `Player` device wrapper in `ui`; the operator-prompt config layer;
   the playlist-evidence pipeline in `api/src/dj`.
@@ -257,19 +260,19 @@ Migration numbers `0006`–`0008` named below are the expected next free numbers
 `api/src/db/migrations/` at `558aa81`); if MU0a requires a schema migration it takes `0006` and each subsequent MU
 takes the next free number, recording the actual name in its evidence.
 
-### 🔎 🗄️ MU0a · Real-track room contract, synth removal and DJ-genre fallback
+### 🟢 🗄️ MU0a · Real-track room contract, synth removal and DJ-genre fallback
 
 ### Status
 
-🔎 Under Review
+🟢 Complete
 
 ### Implementation steps
 
 - Step: P5.0a
-  Status: 🔎 Under Review
+  Status: ✅ Complete
   Implementation action: Extend `shared/src/index.ts` so room state, queues and requests carry resolved real tracks (Spotify URI, preview URL, display metadata, attribution) instead of catalogue IDs; replace the catalogue-only `isPlayable` gate on `POST /api/party/current` and `POST /api/party/requests` with a policy gate over resolved tracks; persist real-track identifiers in room and queue state (migration where the existing schema does not accommodate them); record real plays in `track_plays` with provider source; remove the fictional catalogue and synth programme construction from `api/src/providers` and `api/src/dj`, keeping demo-mode simulated resolution; implement the resolved fallback design decision — deterministic fair rotation selects from in-app pools (recently resolved tracks, queued requests, play history) filtered and ranked by the active DJ's genre affinities and personality style, never fictional content (owner direction 20 December 2026); state the replacement room-entry and queue-seeding flow in this plan before implementation, and opportunistically reconcile the `Party.dj` contract type (issue #138) if the contract work allows.
   Verification action: Red-first API integration tests for real-track current/requests (positive authorisation, negative authorisation, room scope-leak); contract tests for the extended schemas; fallback-determinism unit tests asserting DJ genre/personality alignment; migration reversibility tests where migrations are added; `npm run check` plus a synth-free grep of the tree. `npm run test:e2e` is additionally required because the room-entry browser behaviour changes (per `AGENTS.md`).
-  Evidence: Red-first commit `a99507b`; green commit `d96ce28` on branch `plan/encore/p5-mu0a-real-track-room`. Observed at `d96ce28` on 20 December 2026: `npm run check` green (Prettier, ESLint, typecheck, 140/140 tests, production build); `npm run test:e2e` green (host/guest journeys through resolve-based room entry, guest request resolution and honest playback tiers); synth-free grep of `api/src` clean — remaining `catalogue`/`bpm` matches are negative assertions and the migration's no-backfill comment. PR number and merge commit hash recorded after merge.
+  Evidence: Red-first commit `a99507b`; green commit `d96ce28` on branch `plan/encore/p5-mu0a-real-track-room`. Observed at `d96ce28` on 20 December 2026: `npm run check` green (Prettier, ESLint, typecheck, 140/140 tests, production build); `npm run test:e2e` green (host/guest journeys through resolve-based room entry, guest request resolution and honest playback tiers); synth-free grep of `api/src` clean — remaining `catalogue`/`bpm` matches are negative assertions and the migration's no-backfill comment. Independent review verdict and minor findings #145–#149 recorded on PR #143; PR #143 merged to `main` as commit `9172b0e` on 20 December 2026; issue #138 closed by the merge trailer.
 
 **MU0a design note — replacement room-entry and queue-seeding flow (recorded before implementation,
 20 December 2026; satisfies the risk-register item "Room-model redesign breadth"):**
@@ -319,21 +322,21 @@ takes the next free number, recording the actual name in its evidence.
 
 ### Merge boundary
 
-- PR merged to `main`. Record PR number and merge commit hash at completion.
+- PR merged to `main`: PR #143, merge commit `9172b0e` (20 December 2026).
 
-### 🔎 🔊 MU0b · Player token exchange, SDK device lifecycle and re-consent
+### 🟢 🔊 MU0b · Player token exchange, SDK device lifecycle and re-consent
 
 ### Status
 
-🔎 Under Review
+🟢 Complete
 
 ### Implementation steps
 
 - Step: P5.0b
-  Status: 🔎 Under Review
+  Status: ✅ Complete
   Implementation action: Add a session-authenticated `GET /api/spotify/player-token` endpoint issuing short-lived player tokens so `ui` never holds provider secrets; instantiate the Web Playback SDK `Player` with the full device lifecycle (connect, ready, player-state and error listeners, volume, disconnect and cleanup on sign-out and room exit) replacing the Connect-to-external-device tier in `ui/app/spotify-player.ts`; wire the SDK `device_id` into `POST /api/spotify/play`; deliver a generic OAuth re-consent path for sessions created before any scope expansion (covering the MU0d playlist scope); discriminate playback failures — 404 no-active-device, 429 rate-limit, 403 insufficient-scope/Premium, upstream 5xx — closing issue #120.
   Verification action: Red-first security tests for the token endpoint (positive authorisation, negative authorisation, cross-account scope-leak); error-contract discrimination unit tests; re-consent integration tests; demo-mode e2e coverage with a mocked SDK; `npm run check`.
-  Evidence: Red-first commit `f787bb8`; green commit `a94cb7a` on branch `plan/encore/p5-mu0b-player-token` (base `cde3299`). Observed at `a94cb7a` on 20 December 2026: `npm run check` exit 0 (163/163 unit and integration tests, production build) and `npm run test:e2e` exit 0, DB-touching suites run against a scratch database (`POSTGRES_DB` override) because the shared compose migration catalogue was diverged (tracked on issue #50). Branch refreshed onto `origin/main` `10657dc` (PR #153 merged) via merge commit `8d19c83`: the `shared/src/contracts.test.ts` conflict was resolved preserving both sides' tests, and `playerTokenResponseSchema` was decoupled from the raised `MAX_HTTP_BODY_BYTES` via a canonical `MAX_PLAYER_TOKEN_LENGTH = 4096` so the token response stays data-minimal. Observed at `8d19c83` on 20 December 2026: `npm run check` exit 0 (Prettier, ESLint, typecheck, duplication scan, 165/165 unit and integration tests, production build) with DB-touching suites against a scratch database; `npm run test:e2e` exit 0 (host/guest journeys plus mocked-SDK coverage: device-id play targeting, session-bound token feed, insufficient-scope re-consent prompt with honest preview labelling, device cleanup on room exit and sign-out, and demo-mode player-token refusal with the SDK never loaded). Independent review of `3e9a4a1` on PR #157 returned one HIGH finding: the CSP omitted `frame-src`, so `default-src 'self'` blocked the SDK's embedded-player iframe (`sdk.scdn.co`) in a real browser — invisible to the mocked-SDK e2e. Remediated red-first (red commit `395f73b`, green commit `f23bbb7`): added `frame-src https://sdk.scdn.co` and narrowed `connect-src` back to `'self'` after auditing parent-page network calls — no parent-page code contacts Spotify directly (token and playback calls go through the same-origin API; Spotify traffic originates inside the SDK iframe), satisfying least privilege. Gates re-run at the remediation head: `npm run check` exit 0 (165/165 unit and integration tests, production build) and `npm run test:e2e` exit 0, DB-touching suites against a scratch database. Branch refreshed onto `origin/main` `3cb859d` (PR #158 MU0e merged) via merge commit `c70e4a7`: the `api/src/api.ts` conflicts were resolved keeping both feature sets — MU0b player-token rate limiting and play-failure discrimination alongside MU0e playback-event wiring and the server-derived `pendingRecommendations` attribution — and the verification matrix keeps both the MU0b and MU0e rows at Under Review; `shared/src/index.ts` auto-merged with the MU0b and MU0e contracts composing without collisions. Semantic interaction check: `POST /api/spotify/play` emits no telemetry and its failure paths return before any party-state mutation, so playback-failure discrimination cannot bypass or corrupt MU0e attribution (whose emission points are the party endpoints with server-derived actor classes); one test-interaction fix was required — commit `152d13d` isolates the new Postgres playback-event suite in its own `searchPath` schema because two suites concurrently calling `migrate.latest()` on the shared public schema race on a fresh database (duplicate `pg_type` key failing every PostgreSQL repository test). Observed at the refresh head (code identical to `152d13d`; the head adds only this evidence line): `npm run check` exit 0 (175/175 unit and integration tests, production build) against a pristine scratch database (the shared compose catalogue sits at 0001–0007 while the merged tree carries `0008_playback_events`; divergence tracked on issue #50) and `npm run test:e2e` exit 0. PR number and merge commit hash recorded after merge.
+  Evidence: Red-first commit `f787bb8`; green commit `a94cb7a` on branch `plan/encore/p5-mu0b-player-token` (base `cde3299`). Observed at `a94cb7a` on 20 December 2026: `npm run check` exit 0 (163/163 unit and integration tests, production build) and `npm run test:e2e` exit 0, DB-touching suites run against a scratch database (`POSTGRES_DB` override) because the shared compose migration catalogue was diverged (tracked on issue #50). Branch refreshed onto `origin/main` `10657dc` (PR #153 merged) via merge commit `8d19c83`: the `shared/src/contracts.test.ts` conflict was resolved preserving both sides' tests, and `playerTokenResponseSchema` was decoupled from the raised `MAX_HTTP_BODY_BYTES` via a canonical `MAX_PLAYER_TOKEN_LENGTH = 4096` so the token response stays data-minimal. Observed at `8d19c83` on 20 December 2026: `npm run check` exit 0 (Prettier, ESLint, typecheck, duplication scan, 165/165 unit and integration tests, production build) with DB-touching suites against a scratch database; `npm run test:e2e` exit 0 (host/guest journeys plus mocked-SDK coverage: device-id play targeting, session-bound token feed, insufficient-scope re-consent prompt with honest preview labelling, device cleanup on room exit and sign-out, and demo-mode player-token refusal with the SDK never loaded). Independent review of `3e9a4a1` on PR #157 returned one HIGH finding: the CSP omitted `frame-src`, so `default-src 'self'` blocked the SDK's embedded-player iframe (`sdk.scdn.co`) in a real browser — invisible to the mocked-SDK e2e. Remediated red-first (red commit `395f73b`, green commit `f23bbb7`): added `frame-src https://sdk.scdn.co` and narrowed `connect-src` back to `'self'` after auditing parent-page network calls — no parent-page code contacts Spotify directly (token and playback calls go through the same-origin API; Spotify traffic originates inside the SDK iframe), satisfying least privilege. Gates re-run at the remediation head: `npm run check` exit 0 (165/165 unit and integration tests, production build) and `npm run test:e2e` exit 0, DB-touching suites against a scratch database. Branch refreshed onto `origin/main` `3cb859d` (PR #158 MU0e merged) via merge commit `c70e4a7`: the `api/src/api.ts` conflicts were resolved keeping both feature sets — MU0b player-token rate limiting and play-failure discrimination alongside MU0e playback-event wiring and the server-derived `pendingRecommendations` attribution — and the verification matrix keeps both the MU0b and MU0e rows at Under Review; `shared/src/index.ts` auto-merged with the MU0b and MU0e contracts composing without collisions. Semantic interaction check: `POST /api/spotify/play` emits no telemetry and its failure paths return before any party-state mutation, so playback-failure discrimination cannot bypass or corrupt MU0e attribution (whose emission points are the party endpoints with server-derived actor classes); one test-interaction fix was required — commit `152d13d` isolates the new Postgres playback-event suite in its own `searchPath` schema because two suites concurrently calling `migrate.latest()` on the shared public schema race on a fresh database (duplicate `pg_type` key failing every PostgreSQL repository test). Observed at the refresh head (code identical to `152d13d`; the head adds only this evidence line): `npm run check` exit 0 (175/175 unit and integration tests, production build) against a pristine scratch database (the shared compose catalogue sits at 0001–0007 while the merged tree carries `0008_playback_events`; divergence tracked on issue #50) and `npm run test:e2e` exit 0. Delta confirmation conditionally approved the remediation at `c3da3bd`; owner approval at `048b07b` (PR comment 2026-12-20T06:18:34Z) waived the outstanding final-delta condition at the refresh head (reviewer unavailable — platform usage limit), recorded in the merge-record comment on PR #157 and the waiver deviation below. PR #157 merged to `main` as commit `51dd291` on 20 December 2026; issue #120 closed by the merge trailer.
 
 ### Validation boundary
 
@@ -341,21 +344,21 @@ takes the next free number, recording the actual name in its evidence.
 
 ### Merge boundary
 
-- PR merged to `main`. Record PR number and merge commit hash at completion.
+- PR merged to `main`: PR #157, merge commit `51dd291` (20 December 2026).
 
-### 🔎 📈 MU0e · Actor-attributed playback telemetry
+### 🟢 📈 MU0e · Actor-attributed playback telemetry
 
 ### Status
 
-🔎 Under Review
+🟢 Complete
 
 ### Implementation steps
 
 - Step: P5.0e
-  Status: 🔎 Under Review
-  Implementation action: Create reversible migration `0007_playback_events` and `PlaybackEventRepository` implementing one canonical playback-event schema extending the `dj_track_events` pattern: event kind (play, pause, resume, skip, volume, queue-add, request, accept, skip-suggestion), acting account, server-derived actor class (host, guest, DJ), room binding, track reference and timestamp; add the telemetry API surface; retention limits and deletion controls consistent with the privacy invariant (user-facing deletion plus room-scoped purge on party close); keep party telemetry separate from private listening history; DJ-actor emission points are wired in MU2, manipulation emission points in MU0c.
+  Status: ✅ Complete
+  Implementation action: Create reversible migration `0008_playback_events` (pre-assigned `0007`; renumbered by owner decision — see Evidence) and `PlaybackEventRepository` implementing one canonical playback-event schema extending the `dj_track_events` pattern: event kind (play, pause, resume, skip, volume, queue-add, request, accept, skip-suggestion), acting account, server-derived actor class (host, guest, DJ), room binding, track reference and timestamp; add the telemetry API surface; retention limits and deletion controls consistent with the privacy invariant (user-facing deletion plus room-scoped purge on party close); keep party telemetry separate from private listening history; DJ-actor emission points are wired in MU2, manipulation emission points in MU0c.
   Verification action: Migration reversibility tests (up, rollback, re-run in an isolated schema); actor-attribution tests asserting the actor class is server-derived (client-asserted classes rejected); scope-leak tests (users read/delete only their own events); retention/deletion unit tests; `npm run check`.
-  Evidence: Red-first commit `5b74d54`; green commit `86a59d3` on branch `plan/encore/p5-mu0e-playback-telemetry`; refreshed onto `origin/main` `10657dc` (PR #153 merged) via merge commit `9115fd3` plus test-interaction fix `e4b140d`. Observed on 20 December 2026: the red run failed for the specified reasons (`playback_events` table absent, `PLAYBACK_EVENT_RETENTION_MS` not exported from `@encore/contracts`, repository module not found); the green run of the three new suites passed 16/16; `npm run check` against a scratch database (shared catalogue diverged at the time — see issue #50) exited 0 at `1bc20a8` (Prettier, ESLint, typecheck, duplication scan, 150/150 tests, production build) and again at the refreshed head `e4b140d` (152/152 tests). The refresh conflict in `migrations.test.ts` was resolved preserving both sides' intent: PR #153's 0007 rollback test now rolls back `0008_playback_events` first, since 0008 is applied after 0007. The migration is actually named `0008_playback_events`: the pre-assigned `0007` was consumed on the shared migration catalogue by an in-flight feature migration, and the number was reassigned by owner decision (20 December 2026), superseding the pre-assignment in the parallel merge-unit deviation entry. `npm run test:e2e` not run — no browser behaviour changed. PR number and merge commit hash recorded after merge.
+  Evidence: Red-first commit `5b74d54`; green commit `86a59d3` on branch `plan/encore/p5-mu0e-playback-telemetry`; refreshed onto `origin/main` `10657dc` (PR #153 merged) via merge commit `9115fd3` plus test-interaction fix `e4b140d`. Observed on 20 December 2026: the red run failed for the specified reasons (`playback_events` table absent, `PLAYBACK_EVENT_RETENTION_MS` not exported from `@encore/contracts`, repository module not found); the green run of the three new suites passed 16/16; `npm run check` against a scratch database (shared catalogue diverged at the time — see issue #50) exited 0 at `1bc20a8` (Prettier, ESLint, typecheck, duplication scan, 150/150 tests, production build) and again at the refreshed head `e4b140d` (152/152 tests). The refresh conflict in `migrations.test.ts` was resolved preserving both sides' intent: PR #153's 0007 rollback test now rolls back `0008_playback_events` first, since 0008 is applied after 0007. The migration is actually named `0008_playback_events`: the pre-assigned `0007` was consumed on the shared migration catalogue by an in-flight feature migration, and the number was reassigned by owner decision (20 December 2026), superseding the pre-assignment in the parallel merge-unit deviation entry. `npm run test:e2e` not run — no browser behaviour changed. Independent review conditionally approved at `e345756` (red-first verified; gates observed on a scratch database; migration verified on empty and populated databases; minor findings #159 and #16 recorded); owner approval comment 2026-12-20T05:51:49Z. PR #158 merged to `main` as commit `3cb859d` on 20 December 2026; issue #147 closed by the merge trailer.
 
 ### Validation boundary
 
@@ -363,7 +366,7 @@ takes the next free number, recording the actual name in its evidence.
 
 ### Merge boundary
 
-- PR merged to `main`. Record PR number and merge commit hash at completion.
+- PR merged to `main`: PR #158, merge commit `3cb859d` (20 December 2026).
 
 ### ⚪ 🎛️ MU0c · Real-track room UI, player controls and synth excision
 
@@ -397,7 +400,7 @@ takes the next free number, recording the actual name in its evidence.
 
 - Step: P5.0d
   Status: ⚪ Not Started
-  Implementation action: Add `playlist-read-private` to the OAuth scope list (`api/src/auth.ts:199-200`) with the MU0b re-consent path; create reversible migration `0006_spotify_playlists` persisting synced playlists and their track metadata per account (bounded by new shared constants for maximum synced playlists and tracks per playlist); implement `PlaylistRepository` following the Knex and isolated-test-schema patterns; playlist browse UI (the user's playlists and tracks with Spotify attribution); user-driven room and queue seeding from playlist tracks entering the MU0a real-track contract; playlist retention and deletion controls; playlist sync stays display-and-seed only in this MU — model ingestion lands in MU2b behind the kill-switch. Re-present the Decision B terms risk to the owner at this merge-unit gate.
+  Implementation action: Add `playlist-read-private` to the OAuth scope list (`api/src/auth.ts:199-200`) with the MU0b re-consent path; create reversible migration `0009_spotify_playlists` persisting synced playlists and their track metadata per account (bounded by new shared constants for maximum synced playlists and tracks per playlist); implement `PlaylistRepository` following the Knex and isolated-test-schema patterns; playlist browse UI (the user's playlists and tracks with Spotify attribution); user-driven room and queue seeding from playlist tracks entering the MU0a real-track contract; playlist retention and deletion controls; playlist sync stays display-and-seed only in this MU — model ingestion lands in MU2b behind the kill-switch. Re-present the Decision B terms risk to the owner at this merge-unit gate.
   Verification action: Migration reversibility tests; scope-leak tests (users read only their own playlists); seeding integration tests against the real-track contract; e2e browse-and-seed journey; demo-mode zero-external-call assertion; `npm run check`.
   Evidence: pending
 
@@ -441,7 +444,7 @@ takes the next free number, recording the actual name in its evidence.
 
 - Step: P5.1b
   Status: ⚪ Not Started
-  Implementation action: Persist party chat messages per owner direction (20 December 2026): reversible migration `0008_chat_messages` for a room-scoped chat-messages table; `ChatMessageRepository` following the Knex parameterised-query and isolated-test-schema patterns; retention limits; deletion controls (room-scoped purge on party close plus user-facing deletion of own messages); message reads remain room-membership scoped; reconnection continuity replays persisted history within the retention window.
+  Implementation action: Persist party chat messages per owner direction (20 December 2026): reversible migration `0010_chat_messages` for a room-scoped chat-messages table; `ChatMessageRepository` following the Knex parameterised-query and isolated-test-schema patterns; retention limits; deletion controls (room-scoped purge on party close plus user-facing deletion of own messages); message reads remain room-membership scoped; reconnection continuity replays persisted history within the retention window.
   Verification action: Migration reversibility tests; repository scope-leak tests (cross-room and non-member reads rejected); retention and deletion unit tests; reconnection continuity integration test; `npm run check`.
   Evidence: pending
 
@@ -565,20 +568,20 @@ takes the next free number, recording the actual name in its evidence.
 
 ## 📊 Verification matrix
 
-| Evidence required                                                                 | Merge unit | Current state   |
-| --------------------------------------------------------------------------------- | ---------- | --------------- |
-| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🔎 Under Review |
-| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🔎 Under Review |
-| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🔎 Under Review |
-| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | ⚪ Not Started  |
-| Playlist sync, browse and room seeding within bounds                              | MU0d       | ⚪ Not Started  |
-| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | ⚪ Not Started  |
-| Persisted party chat with retention and deletion controls                         | MU1b       | ⚪ Not Started  |
-| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started  |
-| Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started  |
-| Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started  |
-| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started  |
-| Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started  |
+| Evidence required                                                                 | Merge unit | Current state  |
+| --------------------------------------------------------------------------------- | ---------- | -------------- |
+| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🟢 Complete    |
+| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🟢 Complete    |
+| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🟢 Complete    |
+| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | ⚪ Not Started |
+| Playlist sync, browse and room seeding within bounds                              | MU0d       | ⚪ Not Started |
+| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | ⚪ Not Started |
+| Persisted party chat with retention and deletion controls                         | MU1b       | ⚪ Not Started |
+| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started |
+| Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started |
+| Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started |
+| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started |
+| Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started |
 
 ## ⚠️ Risks and unresolved decisions
 
@@ -667,8 +670,8 @@ takes the next free number, recording the actual name in its evidence.
   control (play/pause/skip/volume) over the shared room player while queue acceptance remains host-authoritative.
 - Reason: Owner expectation 2 (2026-12-20T01:04:57Z) and inclusions (2026-12-20T01:11:49Z); the recorded
   interpretation that guest-actor telemetry implies guest manipulation of transport controls.
-- Impact: New migration `0007_playback_events` and repository; privacy invariant (retention and deletion controls);
-  the parent-plan Phase 5 scope row.
+- Impact: New migration `0008_playback_events` (pre-assigned `0007`; renumbered by owner decision — see the P5.0e
+  evidence) and repository; privacy invariant (retention and deletion controls); the parent-plan Phase 5 scope row.
 - Requires approval: yes
 - Approved by: Jason Williams — as part of this plan's approval
 - Approved date: 2026-12-20 12:12 Australia/Sydney (2026-12-20T01:12:21Z UTC)
@@ -704,10 +707,12 @@ takes the next free number, recording the actual name in its evidence.
   branch cut from the updated main. PRs with overlapping files (notably `api/src/api.ts` and `api/src/server.ts`)
   merge staggered: the second branch must be rebased onto the new main and re-verified (`npm run check`, plus
   `npm run test:e2e` where browser behaviour changed) against the exact rebased commit before its own merge.
-  Migration numbers are pre-assigned to avoid collisions: MU0e takes `0007_playback_events`, MU0d takes
-  `0008_spotify_playlists` and MU1b takes `0009_chat_messages` (MU0a consumed `0006_room_tracks`). Implementers
-  whose trees diverge from the shared compose Postgres migration catalogue run their suites against a scratch
-  database per the AGENTS.md shared-development-database rule.
+  Migration numbers are pre-assigned to avoid collisions (corrected 2026-12-20 ~17:30 Australia/Sydney to record
+  actual consumption): MU0a consumed `0006_room_tracks`; an in-flight owner feature consumed
+  `0007_expand_custom_dj_prompt_length` (PR #153 — owner-directed renumbering, see the P5.0e evidence); MU0e
+  shipped `0008_playback_events` (PR #158); MU0d is pre-assigned `0009_spotify_playlists` and MU1b
+  `0010_chat_messages`. Implementers whose trees diverge from the shared compose Postgres migration catalogue run
+  their suites against a scratch database per the AGENTS.md shared-development-database rule.
 - Reason: Owner direction to accelerate Phase 5 delivery in conversation on 20 December 2026
   ("lets implemtn 1, 2, 4, 5", 2026-12-20T03:14:55Z; orchestration plan approved with "approved, proceed",
   2026-12-20T03:17:35Z). The development-process rules require parallelism within a phase to be explicitly
@@ -717,3 +722,21 @@ takes the next free number, recording the actual name in its evidence.
 - Requires approval: yes
 - Approved by: Jason Williams
 - Approved date: 2026-12-20 14:17 Australia/Sydney (2026-12-20T03:17:35Z UTC)
+
+### PR #157 merged without the final reviewer delta (owner waiver)
+
+- Date: 2026-12-20 17:18 Australia/Sydney (2026-12-20T06:18:34Z UTC)
+- Recorded by: Oz agent (Warp)
+- Deviation: PR #157 (MU0b) was merged at head `048b07b` without the final reviewer delta confirmation required by
+  the reviewer's conditional approval at `c3da3bd`. The reviewer agent was unavailable (platform usage limit) and
+  the owner explicitly authorised the merge at that head by PR comment ("approved to merge", 2026-12-20T06:18:34Z)
+  and in conversation, accepting the outstanding condition.
+- Reason: Reviewer unavailability under the platform usage limit; owner decision to proceed rather than hold the
+  merge.
+- Impact: The independent-verification trail for the refresh delta (the `api/src/api.ts` and plan-document conflict
+  resolutions and the test-isolation fix `152d13d`) rests on the author's observed gates at `048b07b`
+  (`npm run check` exit 0 with 175/175 tests on a pristine scratch database; `npm run test:e2e` exit 0) and the
+  merge-record comment posted on PR #157 before the merge.
+- Requires approval: yes
+- Approved by: Jason Williams
+- Approved date: 2026-12-20 17:18 Australia/Sydney (2026-12-20T06:18:34Z UTC)
