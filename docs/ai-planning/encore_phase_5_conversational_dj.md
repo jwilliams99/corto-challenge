@@ -255,19 +255,19 @@ Migration numbers `0006`–`0008` named below are the expected next free numbers
 `api/src/db/migrations/` at `558aa81`); if MU0a requires a schema migration it takes `0006` and each subsequent MU
 takes the next free number, recording the actual name in its evidence.
 
-### 🟡 🗄️ MU0a · Real-track room contract, synth removal and DJ-genre fallback
+### 🔎 🗄️ MU0a · Real-track room contract, synth removal and DJ-genre fallback
 
 ### Status
 
-🟡 In Progress
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P5.0a
-  Status: ⏳ In Progress
+  Status: 🔎 Under Review
   Implementation action: Extend `shared/src/index.ts` so room state, queues and requests carry resolved real tracks (Spotify URI, preview URL, display metadata, attribution) instead of catalogue IDs; replace the catalogue-only `isPlayable` gate on `POST /api/party/current` and `POST /api/party/requests` with a policy gate over resolved tracks; persist real-track identifiers in room and queue state (migration where the existing schema does not accommodate them); record real plays in `track_plays` with provider source; remove the fictional catalogue and synth programme construction from `api/src/providers` and `api/src/dj`, keeping demo-mode simulated resolution; implement the resolved fallback design decision — deterministic fair rotation selects from in-app pools (recently resolved tracks, queued requests, play history) filtered and ranked by the active DJ's genre affinities and personality style, never fictional content (owner direction 20 December 2026); state the replacement room-entry and queue-seeding flow in this plan before implementation, and opportunistically reconcile the `Party.dj` contract type (issue #138) if the contract work allows.
   Verification action: Red-first API integration tests for real-track current/requests (positive authorisation, negative authorisation, room scope-leak); contract tests for the extended schemas; fallback-determinism unit tests asserting DJ genre/personality alignment; migration reversibility tests where migrations are added; `npm run check` plus a synth-free grep of the tree. `npm run test:e2e` is additionally required because the room-entry browser behaviour changes (per `AGENTS.md`).
-  Evidence: pending
+  Evidence: Red-first commit `a99507b`; green commit `d96ce28` on branch `plan/encore/p5-mu0a-real-track-room`. Observed at `d96ce28` on 20 December 2026: `npm run check` green (Prettier, ESLint, typecheck, 140/140 tests, production build); `npm run test:e2e` green (host/guest journeys through resolve-based room entry, guest request resolution and honest playback tiers); synth-free grep of `api/src` clean — remaining `catalogue`/`bpm` matches are negative assertions and the migration's no-backfill comment. PR number and merge commit hash recorded after merge.
 
 **MU0a design note — replacement room-entry and queue-seeding flow (recorded before implementation,
 20 December 2026; satisfies the risk-register item "Room-model redesign breadth"):**
@@ -563,20 +563,20 @@ takes the next free number, recording the actual name in its evidence.
 
 ## 📊 Verification matrix
 
-| Evidence required                                                                 | Merge unit | Current state  |
-| --------------------------------------------------------------------------------- | ---------- | -------------- |
-| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | ⏳ In Progress |
-| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | ⚪ Not Started |
-| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | ⚪ Not Started |
-| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | ⚪ Not Started |
-| Playlist sync, browse and room seeding within bounds                              | MU0d       | ⚪ Not Started |
-| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | ⚪ Not Started |
-| Persisted party chat with retention and deletion controls                         | MU1b       | ⚪ Not Started |
-| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started |
-| Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started |
-| Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started |
-| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started |
-| Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started |
+| Evidence required                                                                 | Merge unit | Current state   |
+| --------------------------------------------------------------------------------- | ---------- | --------------- |
+| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🔎 Under Review |
+| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | ⚪ Not Started  |
+| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | ⚪ Not Started  |
+| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | ⚪ Not Started  |
+| Playlist sync, browse and room seeding within bounds                              | MU0d       | ⚪ Not Started  |
+| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | ⚪ Not Started  |
+| Persisted party chat with retention and deletion controls                         | MU1b       | ⚪ Not Started  |
+| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started  |
+| Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started  |
+| Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started  |
+| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started  |
+| Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started  |
 
 ## ⚠️ Risks and unresolved decisions
 
