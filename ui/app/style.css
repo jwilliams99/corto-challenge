@@ -546,6 +546,11 @@ small {
   .style {
     display: none;
   }
+  /* MU0c (issue #163): the honest playback-tier label is meaningful content,
+     not decoration — it stays visible on mobile viewports. */
+  .controls .playback-status small {
+    display: inline;
+  }
   .track {
     gap: 9px;
   }
