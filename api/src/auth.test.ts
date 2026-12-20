@@ -77,6 +77,93 @@ test('start is unavailable when Spotify sign-in is not configured', async () => 
   assert.deepEqual(await response.json(), { error: 'Spotify sign-in is not configured' })
 })
 
+// MU0b: generic OAuth re-consent path for sessions created before any scope expansion.
+// It re-runs the current full scope list with show_dialog so Spotify always prompts.
+test('reconsent redirects to Spotify with show_dialog and the full current scope list', async () => {
+  const auth = createAuth({
+    clientId: 'client-1',
+    redirectUri: base + '/api/auth/spotify/callback',
+    clock: () => 0,
+  })
+  const response = await handle(auth, new Request(base + '/api/auth/spotify/reconsent'))
+  assert.equal(response.status, 302)
+  const location = new URL(response.headers.get('location')!)
+  assert.equal(location.origin, 'https://accounts.spotify.com')
+  assert.equal(location.pathname, '/authorize')
+  assert.equal(location.searchParams.get('show_dialog'), 'true')
+  assert.equal(
+    location.searchParams.get('scope'),
+    'user-read-recently-played user-library-read streaming user-read-email user-read-private user-modify-playback-state user-read-playback-state',
+  )
+  assert.equal(location.searchParams.get('code_challenge_method'), 'S256')
+  assert.match(location.searchParams.get('code_challenge') ?? '', /^[\w-]{43}$/)
+  assert.match(location.searchParams.get('state') ?? '', /^[\w-]{32}$/)
+  assert.ok(cookies(response, 'encore_oauth_state'))
+  // Plain sign-in must not force the dialog.
+  const start = await handle(auth, new Request(base + '/api/auth/spotify/start'))
+  const startLocation = new URL(start.headers.get('location')!)
+  assert.equal(startLocation.searchParams.get('show_dialog'), null)
+})
+
+test('reconsent is unavailable when Spotify sign-in is not configured', async () => {
+  const auth = createAuth({ clientId: '', redirectUri: '', clock: () => 0 })
+  const response = await handle(auth, new Request(base + '/api/auth/spotify/reconsent'))
+  assert.equal(response.status, 503)
+  assert.deepEqual(await response.json(), { error: 'Spotify sign-in is not configured' })
+})
+
+test('reconsent completes through the callback and issues a fresh session for the same account', async () => {
+  let tokenCalls = 0
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === 'https://accounts.spotify.com/api/token') {
+      tokenCalls++
+      const body = new URLSearchParams(String(init?.body))
+      if (body.get('grant_type') === 'authorization_code') {
+        return json({
+          access_token: 'access-reconsented',
+          refresh_token: 'refresh-reconsented',
+          expires_in: 3600,
+        })
+      }
+      return json({ error: 'refresh failed' }, 400)
+    }
+    if (String(input) === 'https://api.spotify.com/v1/me') {
+      return json({ id: 'spotify-user-1', display_name: 'Alex' })
+    }
+    throw new Error('unexpected URL ' + String(input))
+  }) as typeof fetch
+  const auth = createAuth({
+    clientId: 'client-1',
+    redirectUri: base + '/api/auth/spotify/callback',
+    fetcher,
+    clock: () => 1000,
+  })
+  // An existing session created before the scope expansion.
+  const firstStart = await start(auth)
+  const firstCallback = await handle(auth, callbackRequest(firstStart.state, firstStart.stateCookie))
+  const oldCookie = cookies(firstCallback, 'encore_session')!
+  assert.ok(oldCookie)
+  // The account re-consents through the dedicated path.
+  const response = await handle(auth, new Request(base + '/api/auth/spotify/reconsent'))
+  const location = new URL(response.headers.get('location')!)
+  const state = location.searchParams.get('state')!
+  const stateCookie = cookies(response, 'encore_oauth_state')!
+  const callback = await handle(auth, callbackRequest(state, stateCookie))
+  assert.equal(callback.status, 302)
+  assert.equal(callback.headers.get('location'), '/')
+  const newCookie = cookies(callback, 'encore_session')!
+  assert.ok(newCookie)
+  assert.notEqual(newCookie, oldCookie, 're-consent issues a fresh session key')
+  // The fresh session resolves to the same account and carries the re-consented token.
+  const account = await auth.current(new Request(base + '/api/x', { headers: { cookie: newCookie } }))
+  assert.equal(account?.name, 'Alex')
+  assert.equal(
+    await auth.accessToken(new Request(base + '/api/x', { headers: { cookie: newCookie } })),
+    'access-reconsented',
+  )
+  assert.equal(tokenCalls, 2)
+})
+
 test('callback rejects missing, mismatched, expired and denied states', async () => {
   let now = 0
   let fetches = 0

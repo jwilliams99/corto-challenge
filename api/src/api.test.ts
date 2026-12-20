@@ -486,6 +486,7 @@ test('health is public and all app routes require a registered account', async (
     ['/api/auth/musicbrainz/callback', 'GET'],
     ['/api/spotify/resolve', 'POST'],
     ['/api/spotify/play', 'POST'],
+    ['/api/spotify/player-token', 'GET'],
     ['/api/party', 'POST'],
     ['/api/party', 'GET'],
   ] as const) {
@@ -1650,6 +1651,220 @@ test('POST /api/spotify/play triggers playback for Premium users or returns 403 
   const rejBody = await rejected.json()
   assert.equal(rejBody.played, false)
   assert.match(rejBody.error, /Premium/i)
+})
+
+// MU0b: GET /api/spotify/player-token is the session-authenticated exchange that feeds
+// the Web Playback SDK; the UI never holds provider secrets. Red-first security tests:
+// positive authorisation, negative authorisation and cross-account scope leak.
+test('GET /api/spotify/player-token issues the session token to its own account (positive authorisation)', async () => {
+  const stack = setup()
+  const user = await signIn(stack, 'token-user')
+  const res = await stack.api(
+    makeRequest('/api/spotify/player-token', { cookie: user.sessionCookie }),
+  )
+  assert.equal(res.status, 200)
+  // Data minimisation: the strict contract carries the short-lived access token only.
+  assert.deepEqual(await res.json(), { token: 'at-token-user' })
+})
+
+test('GET /api/spotify/player-token rejects unauthenticated and forged sessions (negative authorisation)', async () => {
+  const stack = setup()
+  const anonymous = await stack.api(makeRequest('/api/spotify/player-token'))
+  assert.equal(anonymous.status, 401)
+  const forged = await stack.api(
+    makeRequest('/api/spotify/player-token', { cookie: 'encore_session=forged-key' }),
+  )
+  assert.equal(forged.status, 401)
+})
+
+test('GET /api/spotify/player-token never leaks other accounts or refresh tokens (scope leak)', async () => {
+  const stack = setup()
+  const alice = await signIn(stack, 'leak-a')
+  await signIn(stack, 'leak-b')
+  const res = await stack.api(
+    makeRequest('/api/spotify/player-token', { cookie: alice.sessionCookie }),
+  )
+  assert.equal(res.status, 200)
+  const body = await res.text()
+  assert.deepEqual(JSON.parse(body), { token: 'at-leak-a' })
+  assert.equal(body.includes('at-leak-b'), false, "another account's token must never appear")
+  assert.equal(body.includes('rt-leak-a'), false, 'refresh tokens must never leave the server')
+  assert.equal(body.includes(alice.account.id), false, 'account identifiers are not token data')
+})
+
+test('GET /api/spotify/player-token refuses demo sessions without outbound calls', async () => {
+  let outboundCalled = false
+  const stack = setup({
+    handler: async (url) => {
+      outboundCalled = true
+      throw new Error('unexpected outbound call: ' + url)
+    },
+  })
+  const demoRes = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
+  const demoCookie = readCookie(demoRes, 'encore_session')!
+  const res = await stack.api(
+    makeRequest('/api/spotify/player-token', { cookie: demoCookie }),
+  )
+  assert.equal(res.status, 409)
+  assert.match((await res.json()).error, /Demo Mode/)
+  assert.equal(outboundCalled, false)
+})
+
+test('GET /api/spotify/player-token rate-limits per account per minute', async () => {
+  const { PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE } = await import('@encore/contracts')
+  const stack = setup()
+  const user = await signIn(stack, 'rate-user')
+  for (let i = 0; i < PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE; i++) {
+    const ok = await stack.api(
+      makeRequest('/api/spotify/player-token', { cookie: user.sessionCookie }),
+    )
+    assert.equal(ok.status, 200, `request ${i + 1} within the limit must succeed`)
+  }
+  const limited = await stack.api(
+    makeRequest('/api/spotify/player-token', { cookie: user.sessionCookie }),
+  )
+  assert.equal(limited.status, 429)
+  assert.equal(limited.headers.get('retry-after'), '60')
+  // The limit is per account: a different account is unaffected.
+  const other = await signIn(stack, 'rate-other')
+  const otherRes = await stack.api(
+    makeRequest('/api/spotify/player-token', { cookie: other.sessionCookie }),
+  )
+  assert.equal(otherRes.status, 200)
+  // The next minute bucket allows requests again.
+  stack.advance(60000)
+  const nextMinute = await stack.api(
+    makeRequest('/api/spotify/player-token', { cookie: user.sessionCookie }),
+  )
+  assert.equal(nextMinute.status, 200)
+})
+
+test('GET /api/spotify/player-token fails honestly when no Spotify access token is available', async () => {
+  const stack = setup()
+  const user = await signIn(stack, 'expired-user')
+  // Expire the provider token while the session stays alive; authFetcher rejects refreshes,
+  // so no token can be issued and the endpoint must fail honestly rather than fabricate one.
+  stack.advance(3600 * 1000 + 61000)
+  const res = await stack.api(
+    makeRequest('/api/spotify/player-token', { cookie: user.sessionCookie }),
+  )
+  assert.equal(res.status, 502)
+  assert.deepEqual(await res.json(), { error: 'Spotify playback token unavailable' })
+})
+
+test('POST /api/spotify/play discriminates upstream failures into the shared reason contract (issue #120)', async () => {
+  const scenarios: Array<{
+    name: string
+    upstream: () => Response
+    status: number
+    reason: string
+  }> = [
+    {
+      name: 'no active device',
+      upstream: () => json({ error: { reason: 'NO_ACTIVE_DEVICE' } }, 404),
+      status: 404,
+      reason: 'no_active_device',
+    },
+    {
+      name: 'rate limited',
+      upstream: () =>
+        new Response('{}', { status: 429, headers: { 'retry-after': '30' } }),
+      status: 429,
+      reason: 'rate_limited',
+    },
+    {
+      name: 'insufficient scope',
+      upstream: () => json({ error: { message: 'Insufficient client scope' } }, 403),
+      status: 403,
+      reason: 'insufficient_scope',
+    },
+    {
+      name: 'premium required',
+      upstream: () => json({ error: { reason: 'PREMIUM_REQUIRED' } }, 403),
+      status: 403,
+      reason: 'premium_required',
+    },
+    {
+      name: 'upstream 5xx',
+      upstream: () => json({ error: 'boom' }, 500),
+      status: 502,
+      reason: 'upstream_error',
+    },
+  ]
+  for (const scenario of scenarios) {
+    const stack = setup({
+      handler: async (url) => {
+        if (url.includes('api.spotify.com/v1/me/player/play')) return scenario.upstream()
+        throw new Error('unexpected url: ' + url)
+      },
+    })
+    const user = await signIn(stack, 'fail-user')
+    const res = await stack.api(
+      makeRequest('/api/spotify/play', {
+        method: 'POST',
+        cookie: user.sessionCookie,
+        body: { uri: 'spotify:track:sp-123' },
+      }),
+    )
+    assert.equal(res.status, scenario.status, scenario.name)
+    const body = await res.json()
+    assert.equal(body.played, false, scenario.name)
+    assert.equal(body.reason, scenario.reason, scenario.name)
+    assert.ok(typeof body.error === 'string' && body.error.length > 0, scenario.name)
+    if (scenario.reason === 'rate_limited') {
+      assert.equal(res.headers.get('retry-after'), '30', 'upstream Retry-After is propagated')
+    }
+    if (scenario.reason === 'premium_required') {
+      assert.match(body.error, /Premium/i, scenario.name)
+    }
+    if (scenario.reason === 'insufficient_scope') {
+      assert.doesNotMatch(body.error, /Premium/i, 'scope failures are not Premium failures')
+    }
+  }
+})
+
+test('POST /api/spotify/play maps network failures to the upstream_error reason', async () => {
+  const stack = setup({
+    handler: async (url) => {
+      if (url.includes('api.spotify.com/v1/me/player/play')) throw new Error('socket hang up')
+      throw new Error('unexpected url: ' + url)
+    },
+  })
+  const user = await signIn(stack, 'net-fail-user')
+  const res = await stack.api(
+    makeRequest('/api/spotify/play', {
+      method: 'POST',
+      cookie: user.sessionCookie,
+      body: { uri: 'spotify:track:sp-123' },
+    }),
+  )
+  assert.equal(res.status, 502)
+  const body = await res.json()
+  assert.equal(body.played, false)
+  assert.equal(body.reason, 'upstream_error')
+})
+
+test('POST /api/spotify/play targets the SDK device when deviceId is provided', async () => {
+  let playUrl = ''
+  const stack = setup({
+    handler: async (url) => {
+      if (url.includes('api.spotify.com/v1/me/player/play')) {
+        playUrl = url
+        return json({ status: 'ok' })
+      }
+      throw new Error('unexpected url: ' + url)
+    },
+  })
+  const user = await signIn(stack, 'device-user')
+  const res = await stack.api(
+    makeRequest('/api/spotify/play', {
+      method: 'POST',
+      cookie: user.sessionCookie,
+      body: { uri: 'spotify:track:sp-123', deviceId: 'sdk-device-1' },
+    }),
+  )
+  assert.equal(res.status, 200)
+  assert.equal(new URL(playUrl).searchParams.get('device_id'), 'sdk-device-1')
 })
 
 test('evaluator demo mode model recommendation retains model source without calling real Spotify Search API', async () => {

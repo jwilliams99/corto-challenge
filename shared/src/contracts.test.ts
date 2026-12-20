@@ -300,5 +300,62 @@ test('centralized domain and protocol constants are exported and match invariant
   assert.equal(shared.MAX_PROVIDER_RECENT_ITEMS, 20)
   assert.equal(shared.PROVIDER_TIMEOUT_MS, 10000)
   assert.equal(shared.OPENROUTER_TIMEOUT_MS, 15000)
+  assert.equal(shared.PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE, 12)
   assert.match(shared.GENRE_CONTINUITY_PROMPT, /genre and musical continuity/i)
+})
+
+// MU0b surfaces: the player-token exchange response and the discriminated
+// playback failure contract (issue #120) are bounded shared schemas.
+test('player token response schema is strict and data-minimal', async () => {
+  const shared = await import('./index.ts')
+  assert.deepEqual(shared.playerTokenResponseSchema.parse({ token: 'at-1' }), { token: 'at-1' })
+  assert.equal(shared.playerTokenResponseSchema.safeParse({ token: '' }).success, false)
+  assert.equal(shared.playerTokenResponseSchema.safeParse({}).success, false)
+  assert.equal(
+    shared.playerTokenResponseSchema.safeParse({ token: 'x'.repeat(4097) }).success,
+    false,
+  )
+  assert.equal(
+    shared.playerTokenResponseSchema.safeParse({ token: 'at-1', refreshToken: 'rt-1' }).success,
+    false,
+    'refresh tokens and any extra fields must never leave the server',
+  )
+})
+
+test('playback failure contract discriminates upstream Spotify failures', async () => {
+  const shared = await import('./index.ts')
+  assert.deepEqual(
+    [...shared.PLAYBACK_FAILURE_REASONS],
+    ['no_active_device', 'rate_limited', 'insufficient_scope', 'premium_required', 'upstream_error'],
+    'issue #120 requires every upstream failure class to be distinguishable',
+  )
+  const failure = { played: false, reason: 'rate_limited', error: 'Spotify is rate-limiting' }
+  assert.deepEqual(shared.playFailureResponseSchema.parse(failure), failure)
+  assert.equal(
+    shared.playFailureResponseSchema.safeParse({ played: false, reason: 'premium', error: 'x' })
+      .success,
+    false,
+  )
+  assert.equal(
+    shared.playFailureResponseSchema.safeParse({ played: true, reason: 'rate_limited', error: 'x' })
+      .success,
+    false,
+  )
+  assert.equal(
+    shared.playFailureResponseSchema.safeParse({ played: false, reason: 'rate_limited', error: '' })
+      .success,
+    false,
+  )
+  assert.equal(
+    shared.playFailureResponseSchema.safeParse({
+      played: false,
+      reason: 'rate_limited',
+      error: 'x'.repeat(201),
+    }).success,
+    false,
+  )
+  assert.equal(
+    shared.playFailureResponseSchema.safeParse({ ...failure, extra: true }).success,
+    false,
+  )
 })
