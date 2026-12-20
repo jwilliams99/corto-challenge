@@ -47,6 +47,7 @@ import {
   cancelAnnouncement,
   executeQueueTransition,
 } from './announcements'
+import { ChatPane } from './chat-pane'
 import {
   authMessage,
   connectedMessage,
@@ -264,7 +265,14 @@ export default function Home() {
           sessionStorage.removeItem('encore-invite')
         }
         call<{ djs: CustomDj[] }>('djs')
-          .then((res) => setCustomDjs(res.djs))
+          .then((res) => {
+            setCustomDjs(res.djs)
+            if (res.djs.length > 0) {
+              setSelectedDj((current) =>
+                res.djs.some((dj) => dj.name === current) ? current : res.djs[0].name,
+              )
+            }
+          })
           .catch(() => {})
       })
       .catch(() => {
@@ -1037,6 +1045,12 @@ export default function Home() {
         'PUT',
       )
       setCustomDjs((prev) => prev.map((d) => (d.id === id ? updated : d)))
+      // Keep room selection in sync when the active custom DJ is renamed.
+      setSelectedDj((current) => {
+        const previous = customDjs.find((d) => d.id === id)
+        if (previous && current === previous.name) return updated.name
+        return current
+      })
       setEditingDjId(null)
       setDjMessage(`Updated DJ ${updated.name}.`)
     } catch (err: unknown) {
@@ -1715,153 +1729,179 @@ export default function Home() {
         <>
           {!party && (keys || guest) ? (
             <p>Loading listening room…</p>
-          ) : party && currentTrack ? (
-            <section className="hero">
-              <div className="art large" aria-hidden="true">
-                <div />
-                <i />
-                <small>SPOTIFY</small>
-              </div>
-              <div className="now">
-                <span className="eyebrow">
-                  <i className={playing ? 'live' : ''} />{' '}
-                  {guest ? 'Host selection' : playing ? 'Playing now' : 'On deck'} · {party.dj}
-                </span>
-                <h1>{currentTrack.title}</h1>
-                <h2>{currentTrack.artist}</h2>
-                <p className="spotify-resolved-badge">
-                  <a
-                    href={spotifyTrackUrl(currentTrack.uri)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    Resolved on Spotify ↗
-                  </a>
-                </p>
-                <div className="controls">
-                  <button
-                    className="play"
-                    disabled={playing && !transportReady}
-                    onClick={() => void togglePlayPause(currentTrack)}
-                  >
-                    {!playing ? '▶  Play' : paused ? '▶  Resume' : 'Ⅱ  Pause'}
-                  </button>
-                  {playing && (
-                    <button className="pill" onClick={stopTransport}>
-                      ■ Stop
-                    </button>
-                  )}
-                  {!guest && (
-                    <button className="next" disabled={!next} onClick={() => next && change(next)}>
-                      Next ↠
-                    </button>
-                  )}
-                  {guest && (
-                    <button className="next" disabled={!playing} onClick={skipLocalPlayback}>
-                      Skip
-                    </button>
-                  )}
-                  <label className="volume">
-                    Volume
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={5}
-                      value={volume}
-                      aria-label="Player volume"
-                      disabled={!playing || !transportReady}
-                      onChange={(e) => onVolumeChange(Number(e.target.value))}
-                    />
-                  </label>
-                  {!guest && (
-                    <button
-                      type="button"
-                      className="pill voice-toggle"
-                      aria-pressed={voiceEnabled}
-                      onClick={() => {
-                        const nextVoice = !voiceEnabled
-                        setVoiceEnabled(nextVoice)
-                        if (!nextVoice) {
-                          cancelAnnouncement()
-                          setIsAnnouncing(false)
-                        }
-                      }}
-                    >
-                      DJ voice: {voiceEnabled ? 'On' : 'Off'}
-                    </button>
-                  )}
-                  {playbackStatus && (
-                    <span className="playback-status" role="status">
-                      <small>{playbackStatus}</small>
-                    </span>
-                  )}
-                  {needsReconsent && (
-                    <a className="reconsent" href={SPOTIFY_RECONSENT_PATH}>
-                      Update Spotify permissions <span aria-hidden="true">↗</span>
-                    </a>
-                  )}
-                  {guest && (
-                    <small>Previews play on your device · the host controls the room queue.</small>
-                  )}
-                </div>
-                {announcement && (
-                  <div className="announcement-banner" role="status" aria-live="polite">
-                    <span className="eyebrow">
-                      {isAnnouncing ? 'DJ Announcing…' : 'DJ Announcement'}
-                    </span>
-                    <p className="announcement-text">{announcement}</p>
+          ) : party ? (
+            <div className="player-stage">
+              {currentTrack ? (
+                <section className="hero">
+                  <div className="art large" aria-hidden="true">
+                    <div />
+                    <i />
+                    <small>SPOTIFY</small>
                   </div>
-                )}
-                {!guest && keys?.host && (
-                  <div className="track-connection">
-                    <button
-                      type="button"
-                      className="next"
-                      disabled={connectionBusy || !currentTrack}
-                      onClick={() => void findAnotherConnection({ reset: true })}
-                    >
-                      {connectionBusy ? 'Finding connection…' : 'Find another connection'}
-                    </button>
-                    {connectionStatus === 'exhausted' && (
-                      <p role="status" className="subtle">
-                        No more unvisited connections for this track.
-                      </p>
-                    )}
-                    {connectionError && (
-                      <p role="status" className="subtle">
-                        {connectionError}
-                      </p>
-                    )}
-                    {trackConnection && connectionStatus === 'ready' && (
-                      <div className="connection-card" data-testid="connection-card">
-                        <span className="eyebrow">
-                          {trackConnection.kind.replace(/_/g, ' ')} · verified link
-                        </span>
-                        <h3>{trackConnection.connectedTrack.title}</h3>
-                        <p className="connection-artist">{trackConnection.connectedTrack.artist}</p>
-                        {trackConnection.connectedTrack.genre && (
-                          <p className="connection-genre">
-                            Genre: {trackConnection.connectedTrack.genre}
-                          </p>
-                        )}
-                        <p className="connection-description">{trackConnection.description}</p>
+                  <div className="now">
+                    <span className="eyebrow">
+                      <i className={playing ? 'live' : ''} />{' '}
+                      {guest ? 'Host selection' : playing ? 'Playing now' : 'On deck'} · {party.dj}
+                    </span>
+                    <h1>{currentTrack.title}</h1>
+                    <h2>{currentTrack.artist}</h2>
+                    <p className="spotify-resolved-badge">
+                      <a
+                        href={spotifyTrackUrl(currentTrack.uri)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Resolved on Spotify ↗
+                      </a>
+                    </p>
+                    <div className="controls">
+                      <button
+                        className="play"
+                        disabled={playing && !transportReady}
+                        onClick={() => void togglePlayPause(currentTrack)}
+                      >
+                        {!playing ? '▶  Play' : paused ? '▶  Resume' : 'Ⅱ  Pause'}
+                      </button>
+                      {playing && (
+                        <button className="pill" onClick={stopTransport}>
+                          ■ Stop
+                        </button>
+                      )}
+                      {!guest && (
+                        <button
+                          className="next"
+                          disabled={!next}
+                          onClick={() => next && change(next)}
+                        >
+                          Next ↠
+                        </button>
+                      )}
+                      {guest && (
+                        <button className="next" disabled={!playing} onClick={skipLocalPlayback}>
+                          Skip
+                        </button>
+                      )}
+                      <label className="volume">
+                        Volume
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={5}
+                          value={volume}
+                          aria-label="Player volume"
+                          disabled={!playing || !transportReady}
+                          onChange={(e) => onVolumeChange(Number(e.target.value))}
+                        />
+                      </label>
+                      {!guest && (
                         <button
                           type="button"
-                          className="pill"
-                          disabled={connectionBusy}
-                          onClick={() => void findAnotherConnection()}
+                          className="pill voice-toggle"
+                          aria-pressed={voiceEnabled}
+                          onClick={() => {
+                            const nextVoice = !voiceEnabled
+                            setVoiceEnabled(nextVoice)
+                            if (!nextVoice) {
+                              cancelAnnouncement()
+                              setIsAnnouncing(false)
+                            }
+                          }}
                         >
-                          Next connection
+                          DJ voice: {voiceEnabled ? 'On' : 'Off'}
                         </button>
+                      )}
+                      {playbackStatus && (
+                        <span className="playback-status" role="status">
+                          <small>{playbackStatus}</small>
+                        </span>
+                      )}
+                      {needsReconsent && (
+                        <a className="reconsent" href={SPOTIFY_RECONSENT_PATH}>
+                          Update Spotify permissions <span aria-hidden="true">↗</span>
+                        </a>
+                      )}
+                      {guest && (
+                        <small>
+                          Previews play on your device · the host controls the room queue.
+                        </small>
+                      )}
+                    </div>
+                    {announcement && (
+                      <div className="announcement-banner" role="status" aria-live="polite">
+                        <span className="eyebrow">
+                          {isAnnouncing ? 'DJ Announcing…' : 'DJ Announcement'}
+                        </span>
+                        <p className="announcement-text">{announcement}</p>
+                      </div>
+                    )}
+                    {!guest && keys?.host && (
+                      <div className="track-connection">
+                        <button
+                          type="button"
+                          className="next"
+                          disabled={connectionBusy || !currentTrack}
+                          onClick={() => void findAnotherConnection({ reset: true })}
+                        >
+                          {connectionBusy ? 'Finding connection…' : 'Find another connection'}
+                        </button>
+                        {connectionStatus === 'exhausted' && (
+                          <p role="status" className="subtle">
+                            No more unvisited connections for this track.
+                          </p>
+                        )}
+                        {connectionError && (
+                          <p role="status" className="subtle">
+                            {connectionError}
+                          </p>
+                        )}
+                        {trackConnection && connectionStatus === 'ready' && (
+                          <div className="connection-card" data-testid="connection-card">
+                            <span className="eyebrow">
+                              {trackConnection.kind.replace(/_/g, ' ')} · verified link
+                            </span>
+                            <h3>{trackConnection.connectedTrack.title}</h3>
+                            <p className="connection-artist">
+                              {trackConnection.connectedTrack.artist}
+                            </p>
+                            {trackConnection.connectedTrack.genre && (
+                              <p className="connection-genre">
+                                Genre: {trackConnection.connectedTrack.genre}
+                              </p>
+                            )}
+                            <p className="connection-description">{trackConnection.description}</p>
+                            <button
+                              type="button"
+                              className="pill"
+                              disabled={connectionBusy}
+                              onClick={() => void findAnotherConnection()}
+                            >
+                              Next connection
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
-                )}
-              </div>
-            </section>
-          ) : party ? (
-            <p>The room has no track yet. Seed an opener below.</p>
+                </section>
+              ) : (
+                <section className="hero hero-placeholder">
+                  <div className="now">
+                    <p>The room has no track yet. Seed an opener below.</p>
+                  </div>
+                </section>
+              )}
+              <ChatPane
+                roomId={party.id}
+                djName={activeDj}
+                keys={keys}
+                callApi={call}
+                onPartyUpdated={(updated) => {
+                  update(updated)
+                  partyRef.current = updated
+                }}
+              />
+            </div>
           ) : (
             <section className="hero">
               <div className="now">
@@ -1900,29 +1940,32 @@ export default function Home() {
           )}
           <div className="columns">
             <section className="dj">
-              <span className="eyebrow">DJ presets</span>
+              <span className="eyebrow">{customDjs.length > 0 ? 'Your DJs' : 'DJ presets'}</span>
               <h3>{activeDj}’s mix</h3>
               <p>{resolveActiveDjReason(customDjs, activeDj)}</p>
               {!guest && (
                 <div className="presets">
-                  {presetDjs.map((preset) => (
-                    <button
-                      key={preset.dj}
-                      aria-pressed={activeDj === preset.dj}
-                      onClick={() => (keys ? selectRoomDj(preset.dj) : setSelectedDj(preset.dj))}
-                    >
-                      {preset.dj}
-                    </button>
-                  ))}
-                  {customDjs.map((dj) => (
-                    <button
-                      key={dj.id}
-                      aria-pressed={activeDj === dj.name}
-                      onClick={() => (keys ? selectRoomDj(dj.name) : setSelectedDj(dj.name))}
-                    >
-                      {dj.name}
-                    </button>
-                  ))}
+                  {customDjs.length > 0
+                    ? customDjs.map((dj) => (
+                        <button
+                          key={dj.id}
+                          aria-pressed={activeDj === dj.name}
+                          onClick={() => (keys ? selectRoomDj(dj.name) : setSelectedDj(dj.name))}
+                        >
+                          {dj.name}
+                        </button>
+                      ))
+                    : presetDjs.map((preset) => (
+                        <button
+                          key={preset.dj}
+                          aria-pressed={activeDj === preset.dj}
+                          onClick={() =>
+                            keys ? selectRoomDj(preset.dj) : setSelectedDj(preset.dj)
+                          }
+                        >
+                          {preset.dj}
+                        </button>
+                      ))}
                 </div>
               )}
               {keys && (

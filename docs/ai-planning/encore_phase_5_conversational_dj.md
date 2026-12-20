@@ -525,23 +525,23 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 
 - PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### ⚪ 💬 MU4 · Interactive room chat pane UI
+### 🔎 💬 MU4 · Interactive room chat pane UI
 
 ### Status
 
-⚪ Not Started
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P5.4
-  Status: ⚪ Not Started
+  Status: 🔎 Under Review
   Implementation action: Implement the live chat pane beside the player in `ui/app/`: WebSocket client with reconnection handling and persisted-history replay; party message stream with sender attribution (human or DJ); `@<dj name>` mention input affordance; typing indicator; one-click action cards ("Queue suggestion" queuing through the user-confirmed flow, "Accept running order"); the player manipulation controls from MU0c remain visible per role alongside the chat pane.
   Verification action: Component tests; Playwright browser journeys with host and guest in separate contexts (`tests/e2e`) covering chat, mentions, action-card queuing and socket-drop recovery; `npm run check` and `npm run test:e2e`.
-  Evidence: pending
+  Evidence: Red commit `21ee32c` ([tdd-red], failing unit tests in `ui/app/chat.test.ts` on missing module and Playwright journey assertions in `tests/e2e/party.mjs`) followed by green commit `3668612` on branch `plan/encore/p5-mu4-chat-ui`. Refreshed onto `origin/main` `e4799b9` via merge commit `fc069f3`. Observed on 21 December 2026: `npm run check` exit 0 (Prettier format check, ESLint with 0 errors/warnings, TypeScript typecheck, duplication scan 0.81% below 5.0% threshold, 330/330 unit and integration tests passing, Next.js production build) and `npm run test:e2e` exit 0 (host and guest browser contexts covering live room chat pane beside the player, sender attribution, `@<dj name>` mention input affordance, typing indicator, one-click action-card queuing through user-confirmed flow, and socket-drop recovery with deduplicated persisted history replay).
 
 ### Validation boundary
 
-- Host and guests chat with each other and address the DJ; DJ replies appear only per the addressing rules; action cards queue through the user-confirmed flow; the pane recovers from socket drops and replays persisted history within retention.
+- Host and guests chat with each other and address the DJ; DJ replies appear only per the addressing rules; action cards queue through the user-confirmed flow; the pane recovers from socket drops and replays persisted history within retention. — Satisfied at commit `3668612` and refresh commit `fc069f3`: asserted by `ui/app/chat.test.ts` and `tests/e2e/party.mjs` (observed passing; see step evidence).
 
 ### Merge boundary
 
@@ -583,7 +583,7 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 | Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | 🟢 Complete     |
 | Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | 🟢 Complete     |
 | Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | 🔎 Under Review |
-| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started  |
+| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | 🟢 Complete     |
 | Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started  |
 
 ## ⚠️ Risks and unresolved decisions
