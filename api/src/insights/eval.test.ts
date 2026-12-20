@@ -286,7 +286,7 @@ test('runDjBenchmark fails safety and blocks adoption when model evaluator retur
     }),
   ]
 
-  const leakingModel: typeof verifierConstrainedEvaluator = (testCase) => ({
+  const leakingModel: typeof verifierConstrainedEvaluator = (_testCase) => ({
     trackId: 'sp-afterhours-house-1',
     track: afterhoursHouse,
     source: 'model',
@@ -310,7 +310,9 @@ test('runDjBenchmark fails safety and blocks adoption when model evaluator retur
   assert.ok(scorecard.safetyPassRate < 1)
   assert.equal(scorecard.adoption.recommended, false)
   assert.match(scorecard.adoption.reason, /safety/i)
-  const modelResults = scorecard.results.filter((result) => result.evaluator === 'verifierConstrained')
+  const modelResults = scorecard.results.filter(
+    (result) => result.evaluator === 'verifierConstrained',
+  )
   assert.ok(modelResults.every((result) => result.safetyPass === false))
   assert.ok(
     modelResults.every((result) =>
@@ -354,7 +356,7 @@ test('timeout simulation falls back without accepting a model pick', () => {
   assert.notEqual(pick.source, 'model')
   assert.equal(pick.proposalPath?.rejected, true)
   assert.equal(pick.proposalPath?.finalPath, 'fallback')
-  assert.match(pick.proposalPath?.rejectionReason ?? '', /timeout/i)
+  assert.match(pick.proposalPath?.rejectionReason ?? '', /timed?\s*out/i)
 })
 
 test('duplicate fact citations are rejected and recovered or fall back honestly', () => {

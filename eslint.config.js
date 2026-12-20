@@ -10,6 +10,7 @@ export default tseslint.config(
       '**/dist/**',
       '**/.git/**',
       'tests/e2e/**',
+      'scripts/**',
     ],
   },
   js.configs.recommended,
