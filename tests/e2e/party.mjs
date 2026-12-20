@@ -591,6 +591,37 @@ try {
   await hostPage.getByRole('button', { name: '▶ Play' }).click()
   await hostPage.getByText('Playing via Spotify Web Playback (Premium)').waitFor()
 
+  // Phase 8 MU3: find another connection from the current room track without
+  // mutating the queue. Next connection excludes the visited linkKey.
+  const heroBeforeConnection = await hostPage.locator('.hero h1').innerText()
+  const queueBeforeConnection = await hostPage.locator('.queue').innerText()
+  await hostPage.getByRole('button', { name: 'Find another connection' }).click()
+  await hostPage.locator('.connection-card').waitFor()
+  await hostPage.locator('.connection-card h3').getByText('Red Lights').waitFor()
+  await hostPage
+    .locator('.connection-card .connection-artist')
+    .getByText('The Afterhours')
+    .waitFor()
+  await hostPage
+    .locator('.connection-card')
+    .getByText(/Shares artist credit "The Afterhours"/)
+    .waitFor()
+  await hostPage.getByRole('button', { name: 'Next connection' }).click()
+  await hostPage
+    .locator('.message')
+    .getByText('No more unvisited connections for this track.')
+    .waitFor()
+  assert.equal(
+    await hostPage.locator('.hero h1').innerText(),
+    heroBeforeConnection,
+    'viewing a connection must not change the current room track',
+  )
+  assert.equal(
+    await hostPage.locator('.queue').innerText(),
+    queueBeforeConnection,
+    'viewing a connection must not mutate the room queue',
+  )
+
   await hostPage.getByRole('button', { name: /Copy invite|Invite friends/ }).click()
   const inviteValue = await hostPage.locator('.invite input').inputValue()
   const invite = new URL(inviteValue).hash.replace(/^#invite=/, '')
@@ -841,7 +872,7 @@ try {
   )
 
   console.log(
-    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, host and guest transport controls with actor-attributed telemetry, verified guest preview clips, honest preview degradation, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, playlist browse-and-seed with deletion controls, evaluator demo mode',
+    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, host and guest transport controls with actor-attributed telemetry, verified guest preview clips, honest preview degradation, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, playlist browse-and-seed with deletion controls, evaluator demo mode, find another connection',
   )
   await Promise.all([
     hostContext.close(),

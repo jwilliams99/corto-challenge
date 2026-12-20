@@ -19,6 +19,7 @@ import {
   listenbrainzConsentSchema,
   listeningResponseSchema,
   musicalDnaSchema,
+  trackConnectionSchema,
   partySchema,
   playFailureResponseSchema,
   playbackEventInputSchema,
@@ -39,6 +40,7 @@ import {
   playerTokenResponseSchema,
   type Evidence,
   type MusicalDna,
+  type TrackConnection,
   type PlaybackActorClass,
   type PlaybackFailureReason,
   type PlayFailureResponse,
@@ -54,6 +56,7 @@ import {
 import { extractFacts, verifyClaims } from './insights/verifier.ts'
 import { renderVerifiedReason } from './insights/renderer.ts'
 import { computeMusicalDna } from './insights/dna.ts'
+import { findTrackConnections } from './insights/connections.ts'
 import { createMetaBrainz, type MetaBrainzOptions } from './musicbrainz.ts'
 import {
   isPlayableRoomTrack,
@@ -371,6 +374,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     const byId = new Map(records.map((record) => [record.id, record]))
     const currentRecord = byId.get(currentRoom.currentTrack)
     return partySchema.parse({
+      id: currentRoom.id,
       current: currentRoom.currentTrack,
       currentTrack: currentRecord ? toRoomTrack(currentRecord) : null,
       dj: currentRoom.dj,
@@ -381,6 +385,46 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         .map(toRoomTrack),
       revision: currentRoom.revision,
     })
+  }
+  // Resolve the room being viewed for connection discovery. Prefer party auth
+  // capability and/or an explicit roomId; never pick an arbitrary owner room.
+  const resolvePartyRoom = async (
+    req: Request,
+    accountId: string,
+    roomId?: string,
+  ): Promise<RoomRecord | null> => {
+    const nowMs = clock()
+    await roomRepo.sweepExpired(nowMs)
+    const capability = req.headers.get('authorization')?.match(/^Bearer ([\w-]{32})$/)?.[1]
+    let room: RoomRecord | null = null
+
+    if (capability) {
+      const validInvitation = await invitationRepo.findValidInvitation(capability, nowMs)
+      if (validInvitation) {
+        room = await roomRepo.findById(validInvitation.roomId, nowMs)
+      } else {
+        const ownerRoom = await roomRepo.findByGuestKey(capability, nowMs)
+        if (ownerRoom && ownerRoom.ownerId === accountId) room = ownerRoom
+      }
+    }
+
+    if (roomId) {
+      const byId = await roomRepo.findById(roomId, nowMs)
+      if (!byId) return null
+      if (room && room.id !== byId.id) return null
+      room = room ?? byId
+    }
+
+    if (!room) return null
+
+    if (room.ownerId === accountId) return room
+    const members = await invitationRepo.findMembershipsByRoom(room.id)
+    if (members.some((member) => member.accountId === accountId)) return room
+    if (capability) {
+      const invitation = await invitationRepo.findValidInvitation(capability, nowMs)
+      if (invitation && invitation.roomId === room.id) return room
+    }
+    return null
   }
   // Recommendation responses are recorded as pending acceptances for the room
   // before they are returned, so POST /api/party/current can attribute them.
@@ -860,18 +904,105 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       }
       return missing()
     }
-    // Phase 8 MU2: private Musical DNA insight. Identity and permitted evidence
-    // are resolved server-side; the body carries only the insight kind.
+    // Phase 8 insights: Musical DNA (MU2) and unexpected connections (MU3).
+    // Identity is session-derived; connection discovery never mutates the queue.
     if (path === '/api/insights' && req.method === 'POST') {
       if (!isJson(req)) return error(415, 'Send JSON')
       const parsed = insightRequestSchema.safeParse(await readJson(req))
       if (!parsed.success) return error(400, 'Invalid insight request')
-      if (parsed.data.kind !== 'dna') return error(400, 'Unsupported insight kind')
 
       const demoAccount = isDemoAccount(account)
       const origin = demoAccount ? 'demo' : 'connected'
-      const connection = listening.get(account.id)
-      if (!connection || !connection.shareForAi) {
+
+      if (parsed.data.kind === 'connection') {
+        // Capture the narrowed request before awaits (TS control-flow widening).
+        const connectionRequest = parsed.data
+        const excludeKeys = connectionRequest.excludeKeys ?? []
+        if (demoAccount) {
+          const demoTarget: RoomTrack = {
+            id: connectionRequest.currentTrackId || 'demo-sp-1',
+            provider: 'spotify',
+            uri: 'spotify:track:demosp1',
+            title: 'Solar Echoes',
+            artist: 'Nigel Stanford',
+            previewUrl: null,
+            durationMs: 214000,
+            genre: 'indie dance',
+          }
+          const demoLinked: RoomTrack = {
+            id: 'demo-night-1',
+            provider: 'spotify',
+            uri: 'spotify:track:demonight1',
+            title: 'Two Past Midnight',
+            artist: 'The Afterhours',
+            previewUrl: null,
+            durationMs: 228000,
+            genre: 'house',
+          }
+          // Prefer a credit match fixture when the requested id is the night track.
+          const demoCurrent =
+            connectionRequest.currentTrackId === demoLinked.id
+              ? demoLinked
+              : {
+                  ...demoTarget,
+                  id: connectionRequest.currentTrackId,
+                  uri: `spotify:track:${connectionRequest.currentTrackId.replace(/[^A-Za-z0-9_-]/g, '') || 'demosp1'}`,
+                  artist: 'The Afterhours',
+                  title: 'Red Lights',
+                  genre: 'indie dance',
+                }
+          const demoPool = [demoLinked, demoTarget].filter((track) => track.id !== demoCurrent.id)
+          const demoConnections = findTrackConnections(demoCurrent, demoPool, excludeKeys)
+          if (demoConnections.length === 0) {
+            return Response.json({
+              status: 'exhausted',
+              origin: 'demo',
+              method: 'rules',
+              connection: null,
+            })
+          }
+          return Response.json({
+            status: 'ready',
+            origin: 'demo',
+            method: 'rules',
+            connection: trackConnectionSchema.parse(demoConnections[0]),
+          })
+        }
+
+        const room = await resolvePartyRoom(req, account.id, connectionRequest.roomId)
+        if (!room) return missing()
+
+        const records = await roomTrackRepo.findByRoom(room.id)
+        const currentRecord = records.find(
+          (record) => record.id === connectionRequest.currentTrackId,
+        )
+        if (!currentRecord) return error(404, 'Current track is not in this room')
+        const currentTrack = toRoomTrack(currentRecord)
+        const candidates = records
+          .filter((record) => record.id !== currentTrack.id)
+          .map(toRoomTrack)
+        const connections = findTrackConnections(currentTrack, candidates, excludeKeys)
+        if (connections.length === 0) {
+          return Response.json({
+            status: 'exhausted',
+            origin,
+            method: 'rules',
+            connection: null,
+          })
+        }
+        const connection: TrackConnection = trackConnectionSchema.parse(connections[0])
+        return Response.json({
+          status: 'ready',
+          origin,
+          method: 'rules',
+          connection,
+        })
+      }
+
+      if (parsed.data.kind !== 'dna') return error(400, 'Unsupported insight kind')
+
+      const listeningConnection = listening.get(account.id)
+      if (!listeningConnection || !listeningConnection.shareForAi) {
         return Response.json({
           status: 'consent_required',
           origin,
@@ -888,7 +1019,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         genre?: string
       }[] = []
 
-      if (demoAccount || connection.username === 'evaluator-demo') {
+      if (demoAccount || listeningConnection.username === 'evaluator-demo') {
         evidence = demoListenbrainzRecent.map((item) => ({
           ...item,
           source: 'listenbrainz' as const,
@@ -896,10 +1027,12 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         trackPlays = demoMusicalDnaPlays
       } else {
         try {
-          evidence = (await listenbrainzRecent(connection.username, fetcher)).map((item) => ({
-            ...item,
-            source: 'listenbrainz' as const,
-          }))
+          evidence = (await listenbrainzRecent(listeningConnection.username, fetcher)).map(
+            (item) => ({
+              ...item,
+              source: 'listenbrainz' as const,
+            }),
+          )
         } catch {
           return Response.json({
             status: 'unavailable',

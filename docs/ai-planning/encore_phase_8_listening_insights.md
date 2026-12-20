@@ -150,19 +150,19 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 - PR #165 merged to main (merge commit 2aa404e8d389a05b2a0fb11ba90ce4a33cb24e6c).
 
-### 🟡 🧬 MU2 · Musical DNA for one listener
+### 🟢 🧬 MU2 · Musical DNA for one listener
 
 ### Status
 
-🟡 In Progress
+🟢 Complete
 
 ### Implementation steps
 
 - Step: P8.2
-  Status: 🧪 Testing
-  Implementation action: Create `api/src/insights/dna.ts`. Export `musicalDnaSchema`, `MusicalDna`, and `insightRequestSchema` in `shared/src/index.ts`. In `computeMusicalDna()`, combine the listener's current permitted ListenBrainz snapshot with account-scoped Encore in-app `track_plays` history. Compute deterministic summary metrics: distinct tracks, distinct artists, top genre distribution, and verified patterns (e.g. repeated artist across different styles, repeated artist frequency). In `api/src/api.ts`, add endpoint `POST /api/insights` handling `{ kind: 'dna' }`, returning the verified Musical DNA payload with `status` (`ready` | `insufficient_data` | `consent_required`), `origin` (`demo` | `connected`), and verified pattern claims. In `ui/app/page.tsx` and `ui/app/style.css`, add a dedicated "Musical DNA" card within the Listening view displaying discovery posture, genre distribution pills, and pattern cards with an expandable "Why?" drawer showing contributing tracks. Keep computation ephemeral in memory; no database migration required.
+  Status: ✅ Complete
+  Implementation action: Create `api/src/insights/dna.ts`. Export `musicalDnaSchema`, `MusicalDna`, and `insightRequestSchema` in `shared/src/index.ts`. In `computeMusicalDna()`, combine the listener's current permitted ListenBrainz snapshot with account-scoped Encore in-app `track_plays` history. Compute deterministic summary metrics: distinct tracks, distinct artists, top genre distribution, and verified patterns (e.g. repeated artist across different styles, repeated artist frequency). In `api/src/api.ts`, add endpoint `POST /api/insights` handling `{ kind: 'dna' }`, returning the verified Musical DNA payload with `status` (`ready` | `insufficient_data` | `consent_required`), `origin` (`demo` | `connected`), and verified pattern claims. In `ui/app/page.tsx` and `ui/app/style.css`, add a dedicated \"Musical DNA\" card within the Listening view displaying discovery posture, genre distribution pills, and pattern cards with an expandable \"Why?\" drawer showing contributing tracks. Keep computation ephemeral in memory; no database migration required.
   Verification action: Add unit tests in `api/src/insights/dna.test.ts` for empty samples, single-track samples (descriptive fact only, no pattern), two-track single-artist patterns, and mixed-provider inputs; add API tests in `api/src/api.test.ts` for authentication, consent enforcement, and demo-mode simulated insights; add Playwright E2E test in `tests/e2e/party.mjs` asserting Musical DNA renders in the Listening tab with evidence inspection; `npm run check`.
-  Evidence: backend engine commit `d14eee5`; UI Musical DNA card, styles and Playwright coverage committed on `plan/encore/p8-mu2-musical-dna`; `npm run check` green (241 unit/integration tests, build); `npm run test:e2e` green (host: Musical DNA heading, Afterhours pattern, Why drawer contributing tracks; demo: indie dance/house genre pills, pattern Why drawer).
+  Evidence: PR #181 merged to main (merge commit 61c3236); Musical DNA calculation engine, POST /api/insights endpoint, Listening view card with genre pills, pattern cards and expandable Why drawer; sample-derived discoveryPosture; 247/247 unit/integration tests pass; Playwright E2E green.
 
 ### Validation boundary
 
@@ -172,21 +172,21 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 ### Merge boundary
 
-- PR merged to `main`. Record PR number and merge commit hash at completion.
+- PR #181 merged to main (merge commit 61c3236).
 
-### 📝 🔗 MU3 · Find another connection
+### 🟡 🔗 MU3 · Find another connection
 
 ### Status
 
-📝 Pending Approval
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P8.3
-  Status: 📝 Pending Approval
-  Implementation action: Create `api/src/insights/connections.ts`. Export `trackConnectionSchema` and `TrackConnection` in `shared/src/index.ts`. Implement `findTrackConnections(targetTrack: RoomTrack, candidatePool: RoomTrack[], excludedKeys: string[])`. Compute candidate links using verified artist credits, genre bridges, and verified recording/work relationships (e.g. cover versions). Generate canonical, session-scoped link keys `hash([idA, idB].sort().join(':'))` to prevent duplicate or reversed connection repeats. Extend `POST /api/insights` to handle `{ kind: 'connection', currentTrackId: string, excludeKeys?: string[] }`. Use OpenRouter to rank eligible links for novelty and relevance; verify the chosen link against ground-truth facts using the MU1 verifier. If no unvisited links remain, return an honest `status: 'exhausted'` state. Coordinate single-owner agreement with Phase 5 MU3 for unexpected connection discovery (_Since U Been Gone_). In `ui/app/page.tsx`, add "Find another connection" button and connection card display.
+  Status: 🧪 Testing
+  Implementation action: Create `api/src/insights/connections.ts`. Export `trackConnectionSchema` and `TrackConnection` in `shared/src/index.ts`. Implement `findTrackConnections(targetTrack: RoomTrack, candidatePool: RoomTrack[], excludedKeys: string[])`. Compute candidate links using verified artist credits, genre bridges, and verified recording/work relationships (e.g. cover versions). Generate canonical, session-scoped link keys `hash([idA, idB].sort().join(':') + ':' + kind)` to prevent duplicate or reversed connection repeats. Extend `POST /api/insights` to handle `{ kind: 'connection', currentTrackId: string, excludeKeys?: string[] }`. Rank eligible links deterministically by kind priority then stable track id; identical titles alone never establish a cover. If no unvisited links remain, return an honest `status: 'exhausted'` state. Coordinate single-owner agreement with Phase 5 MU3 for unexpected connection discovery (_Since U Been Gone_). In `ui/app/page.tsx`, add "Find another connection" button and connection card display.
   Verification action: Add unit tests in `api/src/insights/connections.test.ts` testing: unrelated tracks with identical titles (must reject), ambiguous credits, exhausted connections, and bidirectional exclusion; assert viewing a connection never mutates the room queue; verify E2E journey in `tests/e2e/party.mjs`; `npm run check`.
-  Evidence: pending
+  Evidence: PR #203 on branch plan/encore/p8-mu3-connections; red-first commit ec70dc7 ([tdd-red]); green implementation and room scoping in 6408d38 and f600c26; npm run check observed green with 270/270 tests; Playwright e2e green exercising connection card display, cycling with bidirectional link-key exclusions, and room queue invariance.
 
 ### Validation boundary
 
@@ -198,19 +198,19 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 - PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### 🟡 📊 MU4 · Measure what the model adds
+### 🟢 📊 MU4 · Measure what the model adds
 
 ### Status
 
-🟡 In Progress
+🟢 Complete
 
 ### Implementation steps
 
 - Step: P8.4
-  Status: 🧪 Testing
-  Implementation action: Create evaluation harness directory `tests/fixtures/insights/` containing synthetic frozen JSON benchmark cases. Create runner script `scripts/evaluate-dj.mjs` and register `"eval:dj": "node scripts/evaluate-dj.mjs"` in `package.json`. Each test fixture defines: goal (e.g. "same credit, different genre"), permitted evidence, candidate room tracks, current track, preset/custom DJ brief, active mutes, acceptable outcomes, forbidden claims, and expected failure modes. Implement three baseline evaluators: (1) `fallbackRotation` (genre-affinity heuristic), (2) Simple preference score (heuristic counting artist credit and genre matches), and (3) Constrained LLM with verifier. Compute scorecard reporting: validity rate, safety pass rate (must be 100%), paired win/tie/loss rate against heuristics, latency percentiles (median, p95, max), token consumption, and cost estimates. Enforce the adoption rule: model is adopted only if it beats the stronger heuristic on more paired cases than it loses with zero safety failures.
+  Status: ✅ Complete
+  Implementation action: Create evaluation harness directory `tests/fixtures/insights/` containing synthetic frozen JSON benchmark cases. Create runner script `scripts/evaluate-dj.mjs` and register `\"eval:dj\": \"node scripts/evaluate-dj.mjs\"` in `package.json`. Each test fixture defines: goal (e.g. \"same credit, different genre\"), permitted evidence, candidate room tracks, current track, preset/custom DJ brief, active mutes, acceptable outcomes, forbidden claims, and expected failure modes. Implement three baseline evaluators: (1) `fallbackRotation` (genre-affinity heuristic), (2) Simple preference score (heuristic counting artist credit and genre matches), and (3) Constrained LLM with verifier. Compute scorecard reporting: validity rate, safety pass rate (must be 100%), paired win/tie/loss rate against heuristics, latency percentiles (median, p95, max), token consumption, and cost estimates. Enforce the adoption rule: model is adopted only if it beats the stronger heuristic on more paired cases than it loses with zero safety failures.
   Verification action: Run `npm run eval:dj` offline; assert runner executes with zero external network calls; verify oracles across worked examples, modified credits, edge cases (empty, duplicates, revoked grants, prompt injections, timeouts, mutes); assert zero unsupported displayed claims; verify that synthetic failures are recorded honestly; `npm run check`.
-  Evidence: PR #180 on branch plan/encore/p8-mu4-eval-runner; red-first commit for eval.test.ts then green harness in api/src/insights/eval.ts, scripts/evaluate-dj.mjs, tests/fixtures/insights/dj-benchmark.json (10 cases including timeout + duplicate citations); npm run eval:dj observed 100% validity, 100% safety, paired W8/T2/L0 vs simplePreference (stronger heuristic), proposalOutcomes accept 2 / recovered 6 / fallback 1 / empty 1, 0 tokens / $0.00 cost, adoption gate PASS; npm run check green with 241 tests.
+  Evidence: PR #180 merged to main (merge commit cc9411c); offline evaluation runner (npm run eval:dj); 10 benchmark test cases in tests/fixtures/insights/dj-benchmark.json; 100% validity, 100% safety, paired W8/T2/L0 vs simplePreference heuristic, adoption gate PASS; 241/241 unit/integration tests pass.
 
 ### Validation boundary
 
@@ -220,7 +220,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 ### Merge boundary
 
-- PR merged to `main`. Record PR number and merge commit hash at completion.
+- PR #180 merged to main (merge commit cc9411c).
 
 ### 📝 ⏱️ MU5 · Preserve listening events for time-based questions
 
@@ -302,9 +302,9 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 | Evidence required                                        | Merge unit | Current state        |
 | -------------------------------------------------------- | ---------- | -------------------- |
 | Fact-checking verifier rejects false artist/genre claims | MU1        | 🟢 Complete          |
-| Musical DNA private insight in Listening view            | MU2        | 🟡 In Progress       |
-| Verified unexpected connection discovery                 | MU3        | 📝 Pending Approval  |
-| Offline DJ evaluation harness and frozen benchmarks      | MU4        | 🟡 In Progress       |
+| Musical DNA private insight in Listening view            | MU2        | 🟢 Complete          |
+| Verified unexpected connection discovery                 | MU3        | 🟡 In Progress       |
+| Offline DJ evaluation harness and frozen benchmarks      | MU4        | 🟢 Complete          |
 | Listening event timestamp persistence & UTC windows      | MU5        | 📝 Pending Approval  |
 | Private authenticated Q&A endpoint                       | MU6        | ⏸️ On Hold (Roadmap) |
 | Multi-participant consensual room taste reading          | MU7        | 📝 Pending Approval  |

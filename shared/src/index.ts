@@ -76,6 +76,9 @@ export const updateCurrentSchema = z
   .strict()
 export const partySchema = z
   .object({
+    // Stable room id so room-scoped clients (insights, telemetry) target the
+    // viewed party rather than an owner-wide newest-room heuristic.
+    id: z.string().min(1).max(64),
     current: z.string().min(1).max(64),
     currentTrack: roomTrackSchema.nullable(),
     dj: djNameSchema,
@@ -547,7 +550,29 @@ export const musicalDnaSchema = z
   .strict()
 export type MusicalDna = z.infer<typeof musicalDnaSchema>
 
+// Unexpected track-to-track connections for Phase 8 MU3. linkKey is a
+// deterministic, order-independent hash so reverse pairs cannot reappear.
+export const trackConnectionSchema = z
+  .object({
+    targetTrackId: z.string().max(64),
+    connectedTrack: roomTrackSchema,
+    kind: z.enum(['artist_credit_match', 'genre_bridge', 'cover_version', 'style_affinity']),
+    description: z.string().max(300),
+    linkKey: z.string().max(128),
+  })
+  .strict()
+export type TrackConnection = z.infer<typeof trackConnectionSchema>
+
 export const insightRequestSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('dna') }).strict(),
+  z
+    .object({
+      kind: z.literal('connection'),
+      currentTrackId: z.string().max(64),
+      // Room ids are opaque base64url tokens (not RFC UUIDs).
+      roomId: z.string().min(1).max(64).optional(),
+      excludeKeys: z.array(z.string().max(128)).optional(),
+    })
+    .strict(),
 ])
 export type InsightRequest = z.infer<typeof insightRequestSchema>

@@ -21,6 +21,7 @@ import {
   type UserProfile,
   type CustomDj,
   type MusicalDna,
+  type TrackConnection,
   type PlaybackEventKind,
 } from '@encore/contracts'
 import {
@@ -164,6 +165,14 @@ export default function Home() {
   >('idle')
   const [dnaError, setDnaError] = useState('')
   const [expandedPattern, setExpandedPattern] = useState<number | null>(null)
+  // Phase 8 MU3: unexpected connections for the current room track.
+  const [trackConnection, setTrackConnection] = useState<TrackConnection | null>(null)
+  const [connectionStatus, setConnectionStatus] = useState<
+    'idle' | 'loading' | 'ready' | 'exhausted' | 'error'
+  >('idle')
+  const [connectionError, setConnectionError] = useState('')
+  const seenConnectionKeysRef = useRef<string[]>([])
+  const [connectionBusy, setConnectionBusy] = useState(false)
   // MU0d: synced Spotify playlists are display-and-seed data with user-driven
   // deletion controls; their content never reaches the model in this merge unit.
   const [playlists, setPlaylists] = useState<Playlist[] | null>(null)
@@ -657,6 +666,10 @@ export default function Home() {
       update(undefined)
       share('')
       setRecommendation(undefined)
+      setTrackConnection(null)
+      setConnectionStatus('idle')
+      setConnectionError('')
+      seenConnectionKeysRef.current = []
       tell('Party closed. The link has expired.')
     } catch {
       tell('Could not close the party.')
@@ -705,6 +718,62 @@ export default function Home() {
       tell((err as Error).message || 'The DJ could not propose a next track.')
     } finally {
       setRecommendBusy(false)
+    }
+  }
+
+  // Phase 8 MU3: discover a verified connection from the current track into the
+  // room pool. Viewing a connection never mutates the queue; excludeKeys cycle.
+  // Scope the search to the viewed room via party keys and room id (H1).
+  async function findAnotherConnection(options: { reset?: boolean } = {}) {
+    const track = partyRef.current?.currentTrack
+    const room = partyRef.current
+    const roomKeys = keysRef.current
+    if (!track || !room || !roomKeys?.host) {
+      tell('Seed an opener to start the party first.')
+      return
+    }
+    if (options.reset) seenConnectionKeysRef.current = []
+    const excludeKeys = options.reset ? [] : seenConnectionKeysRef.current
+    setConnectionBusy(true)
+    setConnectionError('')
+    setConnectionStatus('loading')
+    try {
+      const data = await call<{
+        status: string
+        connection: TrackConnection | null
+      }>('insights', roomKeys, {
+        kind: 'connection',
+        currentTrackId: track.id,
+        roomId: room.id,
+        ...(excludeKeys.length ? { excludeKeys } : {}),
+      })
+      if (data.status === 'ready' && data.connection) {
+        setTrackConnection(data.connection)
+        if (!seenConnectionKeysRef.current.includes(data.connection.linkKey)) {
+          seenConnectionKeysRef.current = [
+            ...seenConnectionKeysRef.current,
+            data.connection.linkKey,
+          ]
+        }
+        setConnectionStatus('ready')
+        tell('Connection found.')
+        return
+      }
+      setTrackConnection(null)
+      if (data.status === 'exhausted') {
+        setConnectionStatus('exhausted')
+        tell('No more unvisited connections for this track.')
+        return
+      }
+      setConnectionStatus('error')
+      setConnectionError('Could not find another connection.')
+    } catch (err: unknown) {
+      setTrackConnection(null)
+      setConnectionStatus('error')
+      setConnectionError((err as Error).message || 'Could not find another connection.')
+      tell((err as Error).message || 'Could not find another connection.')
+    } finally {
+      setConnectionBusy(false)
     }
   }
 
@@ -1681,6 +1750,51 @@ export default function Home() {
                       {isAnnouncing ? 'DJ Announcing…' : 'DJ Announcement'}
                     </span>
                     <p className="announcement-text">{announcement}</p>
+                  </div>
+                )}
+                {!guest && keys?.host && (
+                  <div className="track-connection">
+                    <button
+                      type="button"
+                      className="next"
+                      disabled={connectionBusy || !currentTrack}
+                      onClick={() => void findAnotherConnection({ reset: true })}
+                    >
+                      {connectionBusy ? 'Finding connection…' : 'Find another connection'}
+                    </button>
+                    {connectionStatus === 'exhausted' && (
+                      <p role="status" className="subtle">
+                        No more unvisited connections for this track.
+                      </p>
+                    )}
+                    {connectionError && (
+                      <p role="status" className="subtle">
+                        {connectionError}
+                      </p>
+                    )}
+                    {trackConnection && connectionStatus === 'ready' && (
+                      <div className="connection-card" data-testid="connection-card">
+                        <span className="eyebrow">
+                          {trackConnection.kind.replace(/_/g, ' ')} · verified link
+                        </span>
+                        <h3>{trackConnection.connectedTrack.title}</h3>
+                        <p className="connection-artist">{trackConnection.connectedTrack.artist}</p>
+                        {trackConnection.connectedTrack.genre && (
+                          <p className="connection-genre">
+                            Genre: {trackConnection.connectedTrack.genre}
+                          </p>
+                        )}
+                        <p className="connection-description">{trackConnection.description}</p>
+                        <button
+                          type="button"
+                          className="pill"
+                          disabled={connectionBusy}
+                          onClick={() => void findAnotherConnection()}
+                        >
+                          Next connection
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

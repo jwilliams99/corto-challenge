@@ -29,6 +29,7 @@ import {
   musicalDnaPatternSchema,
   musicalDnaSchema,
   insightRequestSchema,
+  trackConnectionSchema,
 } from './index.ts'
 
 const resolvedTrack = {
@@ -135,6 +136,7 @@ test('room and change schemas carry resolved tracks and accept any DJ name', () 
 
 test('party schema carries resolved track metadata beside queue IDs', () => {
   const party = partySchema.parse({
+    id: 'room-abc',
     current: 'sp-123',
     currentTrack: resolvedTrack,
     dj: 'Steel DJ',
@@ -142,10 +144,12 @@ test('party schema carries resolved track metadata beside queue IDs', () => {
     requestTracks: [{ ...resolvedTrack, id: 'sp-456', uri: 'spotify:track:sp-456' }],
     revision: 2,
   })
+  assert.equal(party.id, 'room-abc')
   assert.equal(party.currentTrack?.title, 'Since U Been Gone')
   assert.equal(party.requestTracks.length, 1)
   assert.equal(
     partySchema.safeParse({
+      id: 'room-abc',
       current: 'sp-123',
       currentTrack: null,
       dj: 'Roxy',
@@ -158,6 +162,18 @@ test('party schema carries resolved track metadata beside queue IDs', () => {
   assert.equal(
     partySchema.safeParse({ current: 'sp-123', dj: 'Roxy', requests: [], revision: 1 }).success,
     false,
+  )
+  assert.equal(
+    partySchema.safeParse({
+      current: 'sp-123',
+      currentTrack: null,
+      dj: 'Roxy',
+      requests: [],
+      requestTracks: [],
+      revision: 1,
+    }).success,
+    false,
+    'party id is required',
   )
 })
 
@@ -768,8 +784,115 @@ test('Phase 8 MU2 Musical DNA schemas validate pattern, summary and insight requ
   assert.deepEqual(musicalDnaSchema.parse(emptyDna), emptyDna)
 
   assert.deepEqual(insightRequestSchema.parse({ kind: 'dna' }), { kind: 'dna' })
-  assert.equal(insightRequestSchema.safeParse({ kind: 'connection' }).success, false)
   assert.equal(insightRequestSchema.safeParse({ kind: 'dna', extra: true }).success, false)
   assert.equal(insightRequestSchema.safeParse({}).success, false)
   assert.equal(insightRequestSchema.safeParse({ kind: 'DNA' }).success, false)
+})
+
+// Phase 8 MU3: track connection contracts for unexpected-link discovery.
+test('Phase 8 MU3 track connection schemas validate connection payloads and insight requests', () => {
+  const connectedTrack = {
+    id: 'sp-night-1',
+    provider: 'spotify' as const,
+    uri: 'spotify:track:spnight1',
+    title: 'Two Past Midnight',
+    artist: 'The Afterhours',
+    previewUrl: null,
+    durationMs: 228000,
+    genre: 'house',
+  }
+  const connection = {
+    targetTrackId: 'sp-red-1',
+    connectedTrack,
+    kind: 'artist_credit_match' as const,
+    description: 'Shares artist credit "The Afterhours" with "Two Past Midnight".',
+    linkKey: 'a'.repeat(64),
+  }
+  assert.deepEqual(trackConnectionSchema.parse(connection), connection)
+  assert.equal(trackConnectionSchema.safeParse({ ...connection, extra: true }).success, false)
+  assert.equal(
+    trackConnectionSchema.safeParse({ ...connection, kind: 'unknown_link' }).success,
+    false,
+  )
+  assert.equal(
+    trackConnectionSchema.safeParse({ ...connection, description: 'x'.repeat(301) }).success,
+    false,
+  )
+  assert.equal(
+    trackConnectionSchema.safeParse({ ...connection, linkKey: 'x'.repeat(129) }).success,
+    false,
+  )
+  assert.equal(
+    trackConnectionSchema.safeParse({ ...connection, targetTrackId: 'x'.repeat(65) }).success,
+    false,
+  )
+
+  for (const kind of [
+    'artist_credit_match',
+    'genre_bridge',
+    'cover_version',
+    'style_affinity',
+  ] as const) {
+    assert.equal(trackConnectionSchema.safeParse({ ...connection, kind }).success, true)
+  }
+
+  assert.deepEqual(
+    insightRequestSchema.parse({
+      kind: 'connection',
+      currentTrackId: 'sp-red-1',
+      roomId: 'room-abc',
+      excludeKeys: ['link-1'],
+    }),
+    {
+      kind: 'connection',
+      currentTrackId: 'sp-red-1',
+      roomId: 'room-abc',
+      excludeKeys: ['link-1'],
+    },
+  )
+  assert.deepEqual(insightRequestSchema.parse({ kind: 'connection', currentTrackId: 'sp-red-1' }), {
+    kind: 'connection',
+    currentTrackId: 'sp-red-1',
+  })
+  // currentTrackId is required for connection requests.
+  assert.equal(insightRequestSchema.safeParse({ kind: 'connection' }).success, false)
+  assert.equal(
+    insightRequestSchema.safeParse({
+      kind: 'connection',
+      currentTrackId: 'sp-red-1',
+      excludeKeys: ['x'.repeat(129)],
+    }).success,
+    false,
+  )
+  assert.equal(
+    insightRequestSchema.safeParse({
+      kind: 'connection',
+      currentTrackId: 'x'.repeat(65),
+    }).success,
+    false,
+  )
+  assert.equal(
+    insightRequestSchema.safeParse({
+      kind: 'connection',
+      currentTrackId: 'sp-red-1',
+      roomId: '',
+    }).success,
+    false,
+  )
+  assert.equal(
+    insightRequestSchema.safeParse({
+      kind: 'connection',
+      currentTrackId: 'sp-red-1',
+      roomId: 'x'.repeat(65),
+    }).success,
+    false,
+  )
+  assert.equal(
+    insightRequestSchema.safeParse({
+      kind: 'connection',
+      currentTrackId: 'sp-red-1',
+      extra: true,
+    }).success,
+    false,
+  )
 })
