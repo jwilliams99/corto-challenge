@@ -373,18 +373,89 @@ export const playbackEventSchema = z.object({
 })
 export type PlaybackEvent = z.infer<typeof playbackEventSchema>
 
-// MU1: WebSocket party chat transport contracts (the app's first WebSocket
-// surface). Frame payloads are capped at MAX_HTTP_BODY_BYTES by the transport;
-// message text is bounded well below that cap so even worst-case UTF-8 text
-// plus envelope overhead stays inside the frame limit.
-export const MAX_CHAT_MESSAGE_LENGTH = 2048
+// MU1 & MU1b: WebSocket party chat transport and persistence contracts (Phase 5).
+// Frame payloads are capped at MAX_HTTP_BODY_BYTES by the transport; message text
+// is bounded well below that cap so worst-case UTF-8 text plus envelope overhead
+// stays inside the frame limit.
+export const MAX_CHAT_MESSAGE_LENGTH = 1000
 export const MAX_CHAT_MENTIONS = 10
 // Per-connection inbound-frame rate limit, enforced in minute buckets.
 export const CHAT_RATE_LIMIT_PER_MINUTE = 30
-// Departures settle only after this grace window, so a brief disconnect and
-// reconnect never flaps the presence count (or the addressing mode MU2 drives
-// from it).
+// Departures settle only after this grace window.
+export const CHAT_PRESENCE_GRACE_MS = 3000
 export const PRESENCE_SETTLE_GRACE_MS = 5000
+
+export const chatSenderClassSchema = z.enum(['host', 'guest', 'dj'])
+export type ChatSenderClass = z.infer<typeof chatSenderClassSchema>
+
+export const chatMentionSchema = z.object({
+  name: z.string().max(60),
+  type: z.enum(['dj', 'user']),
+})
+export type ChatMention = z.infer<typeof chatMentionSchema>
+
+export const chatMessageSchema = z.object({
+  id: z.string().uuid(),
+  roomId: z.string().uuid(),
+  accountId: z.string().max(64),
+  senderClass: chatSenderClassSchema,
+  senderName: z.string().max(60),
+  text: z.string().min(1).max(MAX_CHAT_MESSAGE_LENGTH),
+  mentions: z.array(chatMentionSchema),
+  createdAt: z.string().datetime(),
+})
+export type ChatMessage = z.infer<typeof chatMessageSchema>
+
+export const wsClientFrameSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('auth'),
+    token: z.string().max(4096),
+  }),
+  z.object({
+    type: z.literal('join'),
+    roomId: z.string().uuid(),
+  }),
+  z.object({
+    type: z.literal('message'),
+    text: z.string().min(1).max(MAX_CHAT_MESSAGE_LENGTH),
+  }),
+  z.object({
+    type: z.literal('ping'),
+  }),
+])
+export type WsClientFrame = z.infer<typeof wsClientFrameSchema>
+
+export const wsServerFrameSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('authenticated'),
+    accountId: z.string(),
+  }),
+  z.object({
+    type: z.literal('joined'),
+    roomId: z.string().uuid(),
+    members: z.array(z.string()),
+    presenceCount: z.number().int().min(0),
+  }),
+  z.object({
+    type: z.literal('message'),
+    message: chatMessageSchema,
+  }),
+  z.object({
+    type: z.literal('presence'),
+    roomId: z.string().uuid(),
+    presenceCount: z.number().int().min(0),
+    humansCount: z.number().int().min(0),
+  }),
+  z.object({
+    type: z.literal('error'),
+    code: z.string(),
+    message: z.string(),
+  }),
+  z.object({
+    type: z.literal('pong'),
+  }),
+])
+export type WsServerFrame = z.infer<typeof wsServerFrameSchema>
 
 export const djChatSenders = ['human', 'dj'] as const
 export type DjChatSender = (typeof djChatSenders)[number]

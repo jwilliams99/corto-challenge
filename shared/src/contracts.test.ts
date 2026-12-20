@@ -29,6 +29,15 @@ import {
   musicalDnaPatternSchema,
   musicalDnaSchema,
   insightRequestSchema,
+  chatSenderClassSchema,
+  chatMentionSchema,
+  chatMessageSchema,
+  wsClientFrameSchema,
+  wsServerFrameSchema,
+  CHAT_PRESENCE_GRACE_MS,
+  MAX_CHAT_MESSAGE_LENGTH,
+  CHAT_RATE_LIMIT_PER_MINUTE,
+  parseChatMentions,
 } from './index.ts'
 
 const resolvedTrack = {
@@ -631,13 +640,217 @@ test('canonical mention parser dedupes, caps and bounds @tokens', async () => {
 
 test('chat transport constants are canonical and aligned with the frame cap', async () => {
   const shared = await import('./index.ts')
-  assert.equal(shared.MAX_CHAT_MESSAGE_LENGTH, 2048)
+  assert.equal(shared.MAX_CHAT_MESSAGE_LENGTH, 1000)
+  assert.equal(MAX_CHAT_MESSAGE_LENGTH, 1000)
   assert.equal(shared.MAX_CHAT_MENTIONS, 10)
   assert.equal(shared.CHAT_RATE_LIMIT_PER_MINUTE, 30)
+  assert.equal(CHAT_RATE_LIMIT_PER_MINUTE, 30)
+  assert.equal(shared.CHAT_PRESENCE_GRACE_MS, 3000)
+  assert.equal(CHAT_PRESENCE_GRACE_MS, 3000)
   assert.equal(shared.PRESENCE_SETTLE_GRACE_MS, 5000)
   // Worst-case UTF-8 text (4 bytes per character) plus envelope overhead must
   // stay inside the MAX_HTTP_BODY_BYTES frame cap the transport enforces.
   assert.ok(shared.MAX_CHAT_MESSAGE_LENGTH * 4 < shared.MAX_HTTP_BODY_BYTES)
+})
+
+test('Phase 5 MU1 & MU1b chat contracts enforce sender class, mentions, and message limits', () => {
+  // Sender class
+  assert.equal(chatSenderClassSchema.parse('host'), 'host')
+  assert.equal(chatSenderClassSchema.parse('guest'), 'guest')
+  assert.equal(chatSenderClassSchema.parse('dj'), 'dj')
+  assert.equal(chatSenderClassSchema.safeParse('listener').success, false)
+  assert.equal(chatSenderClassSchema.safeParse('admin').success, false)
+  assert.equal(chatSenderClassSchema.safeParse('').success, false)
+
+  // Mentions
+  const djMention = { name: 'Roxy', type: 'dj' as const }
+  const userMention = { name: 'Alice', type: 'user' as const }
+  assert.deepEqual(chatMentionSchema.parse(djMention), djMention)
+  assert.deepEqual(chatMentionSchema.parse(userMention), userMention)
+  assert.equal(chatMentionSchema.safeParse({ name: 'Roxy', type: 'bot' }).success, false)
+  assert.equal(chatMentionSchema.safeParse({ name: 'x'.repeat(60), type: 'user' }).success, true)
+  assert.equal(chatMentionSchema.safeParse({ name: 'x'.repeat(61), type: 'user' }).success, false)
+  assert.equal(chatMentionSchema.safeParse({ name: 'Roxy' }).success, false)
+
+  // Message schema
+  const validMessage = {
+    id: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
+    roomId: 'b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22',
+    accountId: 'acc-123',
+    senderClass: 'host' as const,
+    senderName: 'Jason',
+    text: 'Hello room',
+    mentions: [djMention],
+    createdAt: '2026-12-20T12:00:00.000Z',
+  }
+  assert.deepEqual(chatMessageSchema.parse(validMessage), validMessage)
+
+  // Boundary checks on message
+  assert.equal(chatMessageSchema.safeParse({ ...validMessage, id: 'not-a-uuid' }).success, false)
+  assert.equal(
+    chatMessageSchema.safeParse({ ...validMessage, roomId: 'not-a-uuid' }).success,
+    false,
+  )
+  assert.equal(
+    chatMessageSchema.safeParse({ ...validMessage, accountId: 'x'.repeat(65) }).success,
+    false,
+  )
+  assert.equal(
+    chatMessageSchema.safeParse({ ...validMessage, senderClass: 'invalid' }).success,
+    false,
+  )
+  assert.equal(
+    chatMessageSchema.safeParse({ ...validMessage, senderName: 'x'.repeat(61) }).success,
+    false,
+  )
+  assert.equal(chatMessageSchema.safeParse({ ...validMessage, text: '' }).success, false)
+  assert.equal(
+    chatMessageSchema.safeParse({ ...validMessage, text: 'x'.repeat(MAX_CHAT_MESSAGE_LENGTH) })
+      .success,
+    true,
+  )
+  assert.equal(
+    chatMessageSchema.safeParse({ ...validMessage, text: 'x'.repeat(MAX_CHAT_MESSAGE_LENGTH + 1) })
+      .success,
+    false,
+  )
+  assert.equal(
+    chatMessageSchema.safeParse({ ...validMessage, createdAt: 'not-a-date' }).success,
+    false,
+  )
+})
+
+test('wsClientFrameSchema discriminates auth, join, message, and ping frames with bounded payloads', () => {
+  // auth frame
+  const authFrame = { type: 'auth' as const, token: 'session-token-123' }
+  assert.deepEqual(wsClientFrameSchema.parse(authFrame), authFrame)
+  assert.equal(
+    wsClientFrameSchema.safeParse({ type: 'auth', token: 'x'.repeat(4096) }).success,
+    true,
+  )
+  assert.equal(
+    wsClientFrameSchema.safeParse({ type: 'auth', token: 'x'.repeat(4097) }).success,
+    false,
+  )
+  assert.equal(wsClientFrameSchema.safeParse({ type: 'auth' }).success, false)
+
+  // join frame
+  const joinFrame = { type: 'join' as const, roomId: 'b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22' }
+  assert.deepEqual(wsClientFrameSchema.parse(joinFrame), joinFrame)
+  assert.equal(
+    wsClientFrameSchema.safeParse({ type: 'join', roomId: 'invalid-uuid' }).success,
+    false,
+  )
+  assert.equal(wsClientFrameSchema.safeParse({ type: 'join' }).success, false)
+
+  // message frame
+  const msgFrame = { type: 'message' as const, text: 'Hello everyone' }
+  assert.deepEqual(wsClientFrameSchema.parse(msgFrame), msgFrame)
+  assert.equal(wsClientFrameSchema.safeParse({ type: 'message', text: '' }).success, false)
+  assert.equal(
+    wsClientFrameSchema.safeParse({ type: 'message', text: 'x'.repeat(MAX_CHAT_MESSAGE_LENGTH) })
+      .success,
+    true,
+  )
+  assert.equal(
+    wsClientFrameSchema.safeParse({
+      type: 'message',
+      text: 'x'.repeat(MAX_CHAT_MESSAGE_LENGTH + 1),
+    }).success,
+    false,
+  )
+
+  // ping frame
+  assert.deepEqual(wsClientFrameSchema.parse({ type: 'ping' }), { type: 'ping' })
+
+  // invalid / unknown frame type
+  assert.equal(wsClientFrameSchema.safeParse({ type: 'unknown' }).success, false)
+  assert.equal(wsClientFrameSchema.safeParse({}).success, false)
+})
+
+test('wsServerFrameSchema discriminates authenticated, joined, message, presence, error, and pong frames', () => {
+  const validMessage = {
+    id: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
+    roomId: 'b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22',
+    accountId: 'acc-123',
+    senderClass: 'dj' as const,
+    senderName: 'Roxy',
+    text: 'Spinning next track!',
+    mentions: [],
+    createdAt: '2026-12-20T12:00:00.000Z',
+  }
+
+  // authenticated
+  const authResponse = { type: 'authenticated' as const, accountId: 'acc-123' }
+  assert.deepEqual(wsServerFrameSchema.parse(authResponse), authResponse)
+  assert.equal(wsServerFrameSchema.safeParse({ type: 'authenticated' }).success, false)
+
+  // joined
+  const joinedResponse = {
+    type: 'joined' as const,
+    roomId: 'b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22',
+    members: ['acc-123', 'acc-456'],
+    presenceCount: 2,
+  }
+  assert.deepEqual(wsServerFrameSchema.parse(joinedResponse), joinedResponse)
+  assert.equal(
+    wsServerFrameSchema.safeParse({ ...joinedResponse, roomId: 'bad-uuid' }).success,
+    false,
+  )
+  assert.equal(
+    wsServerFrameSchema.safeParse({ ...joinedResponse, presenceCount: -1 }).success,
+    false,
+  )
+
+  // message
+  const msgResponse = { type: 'message' as const, message: validMessage }
+  assert.deepEqual(wsServerFrameSchema.parse(msgResponse), msgResponse)
+  assert.equal(wsServerFrameSchema.safeParse({ type: 'message', message: {} }).success, false)
+
+  // presence
+  const presenceResponse = {
+    type: 'presence' as const,
+    roomId: 'b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22',
+    presenceCount: 5,
+    humansCount: 4,
+  }
+  assert.deepEqual(wsServerFrameSchema.parse(presenceResponse), presenceResponse)
+  assert.equal(
+    wsServerFrameSchema.safeParse({ ...presenceResponse, presenceCount: -1 }).success,
+    false,
+  )
+  assert.equal(
+    wsServerFrameSchema.safeParse({ ...presenceResponse, humansCount: -1 }).success,
+    false,
+  )
+
+  // error
+  const errorResponse = { type: 'error' as const, code: 'unauthorized', message: 'Invalid session' }
+  assert.deepEqual(wsServerFrameSchema.parse(errorResponse), errorResponse)
+  assert.equal(wsServerFrameSchema.safeParse({ type: 'error', code: 'err' }).success, false)
+
+  // pong
+  assert.deepEqual(wsServerFrameSchema.parse({ type: 'pong' }), { type: 'pong' })
+
+  // unknown
+  assert.equal(wsServerFrameSchema.safeParse({ type: 'other' }).success, false)
+})
+
+test('mention parsing extracts tokens and maps cleanly to chatMentionSchema', () => {
+  const text = 'Hey @Roxy check out @Alice track suggestion!'
+  const parsedNames = parseChatMentions(text)
+  assert.deepEqual(parsedNames, ['Roxy', 'Alice'])
+
+  // Map into structured chatMentionSchema records
+  const structuredMentions = parsedNames.map((name) =>
+    chatMentionSchema.parse({
+      name,
+      type: name === 'Roxy' ? 'dj' : 'user',
+    }),
+  )
+  assert.equal(structuredMentions.length, 2)
+  assert.deepEqual(structuredMentions[0], { name: 'Roxy', type: 'dj' })
+  assert.deepEqual(structuredMentions[1], { name: 'Alice', type: 'user' })
 })
 
 test('Phase 8 MU1 fact, proposal, and verification schemas validate correctly', () => {
