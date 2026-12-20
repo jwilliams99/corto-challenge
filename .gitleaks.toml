@@ -6,6 +6,12 @@ useDefault = true
 
 [allowlist]
 description = "Global allowlists for test fixtures and documentation examples"
+commits = [
+  "043e46ccbe26e826e9557f365c468a328956f3f3", # PR #194 red commit test fixture (remediated in d2e40e1)
+]
+regexes = [
+  '''BQ1234567890abcdef1234567890abcdef1234567890''',
+]
 paths = [
   '''api/src/repositories/session-repository\.ts''', # DEV_FALLBACK_SECRET constant
   '''compose\.yaml''',
