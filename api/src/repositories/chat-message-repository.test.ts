@@ -1,0 +1,323 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { DjChatMessage } from '@encore/contracts'
+import { createDb, createDbConfig, getDb, closeDb } from '../db/connection.ts'
+import { KnexAccountRepository } from './account-repository.ts'
+import { KnexRoomRepository, InMemoryRoomRepository } from './room-repository.ts'
+import { KnexInvitationRepository, InMemoryInvitationRepository } from './invitation-repository.ts'
+import {
+  KnexChatMessageRepository,
+  InMemoryChatMessageRepository,
+} from './chat-message-repository.ts'
+
+const makeMessage = (overrides: Partial<DjChatMessage> = {}): DjChatMessage => ({
+  id: 'msg-' + Math.random().toString(36).slice(2, 10),
+  roomId: 'room-1',
+  sender: 'human',
+  senderId: 'acc-host',
+  senderName: 'Host',
+  text: 'Hello party',
+  mentions: [],
+  createdAt: new Date().toISOString(),
+  ...overrides,
+})
+
+test('InMemoryChatMessageRepository: scope-leak, retention, deletion and secret redaction', async () => {
+  const roomRepo = new InMemoryRoomRepository()
+  const invitationRepo = new InMemoryInvitationRepository()
+  const repo = new InMemoryChatMessageRepository(roomRepo, invitationRepo)
+
+  const roomA = await roomRepo.create(
+    {
+      id: 'room-a',
+      ownerId: 'acc-host-a',
+      hostKey: 'hk-a',
+      guestKey: 'gk-a',
+      dj: 'Roxy',
+      currentTrack: 'sp-1',
+      revision: 1,
+      expiresAt: Date.now() + 3600000,
+    },
+    { now: Date.now() },
+  )
+  await invitationRepo.recordMembership(roomA.id, 'acc-host-a', 'host')
+  await invitationRepo.recordMembership(roomA.id, 'acc-guest-a', 'guest')
+
+  const roomB = await roomRepo.create(
+    {
+      id: 'room-b',
+      ownerId: 'acc-host-b',
+      hostKey: 'hk-b',
+      guestKey: 'gk-b',
+      dj: 'Luna',
+      currentTrack: 'sp-2',
+      revision: 1,
+      expiresAt: Date.now() + 3600000,
+    },
+    { now: Date.now() },
+  )
+  await invitationRepo.recordMembership(roomB.id, 'acc-host-b', 'host')
+
+  // Create messages in Room A
+  const msg1 = await repo.create(
+    makeMessage({
+      id: 'msg-1',
+      roomId: 'room-a',
+      senderId: 'acc-host-a',
+      senderName: 'Host A',
+      text: 'Welcome to room A',
+    }),
+  )
+  const msg2 = await repo.create(
+    makeMessage({
+      id: 'msg-2',
+      roomId: 'room-a',
+      senderId: 'acc-guest-a',
+      senderName: 'Guest A',
+      text: 'Glad to be in room A @Roxy',
+      mentions: ['Roxy'],
+    }),
+  )
+
+  // Create message in Room B
+  const msgB = await repo.create(
+    makeMessage({
+      id: 'msg-b',
+      roomId: 'room-b',
+      senderId: 'acc-host-b',
+      senderName: 'Host B',
+      text: 'This is room B',
+    }),
+  )
+
+  // 1. Positive authorisation: Host A and Guest A can read messages for Room A
+  const hostARead = await repo.findForMember('room-a', 'acc-host-a')
+  assert.equal(hostARead.length, 2)
+  assert.deepEqual(
+    hostARead.map((m) => m.id),
+    ['msg-1', 'msg-2'],
+  )
+
+  const guestARead = await repo.findForMember('room-a', 'acc-guest-a')
+  assert.equal(guestARead.length, 2)
+
+  // 2. Negative authorisation: Stranger cannot read messages for Room A (rejected with 403)
+  await assert.rejects(
+    async () => {
+      await repo.findForMember('room-a', 'acc-stranger')
+    },
+    (err: Error & { statusCode?: number }) => err.statusCode === 403 || /rejected/i.test(err.message),
+    'Non-member read must be rejected',
+  )
+
+  // 3. Scope-leak: Host B cannot read Room A messages, and Room B read returns only Room B
+  await assert.rejects(
+    async () => {
+      await repo.findForMember('room-a', 'acc-host-b')
+    },
+    (err: Error & { statusCode?: number }) => err.statusCode === 403 || /rejected/i.test(err.message),
+    'Cross-room read must be rejected for non-member',
+  )
+  const hostBRead = await repo.findForMember('room-b', 'acc-host-b')
+  assert.equal(hostBRead.length, 1)
+  assert.equal(hostBRead[0].id, 'msg-b')
+
+  // 4. Deletion: User can delete own message
+  const deletedOwn = await repo.deleteMessage('msg-2', 'acc-guest-a')
+  assert.equal(deletedOwn, true)
+  const afterGuestDelete = await repo.findForMember('room-a', 'acc-host-a')
+  assert.equal(afterGuestDelete.length, 1)
+  assert.equal(afterGuestDelete[0].id, 'msg-1')
+
+  // 5. Deletion: Deleting another user's message is rejected
+  await assert.rejects(
+    async () => {
+      await repo.deleteMessage('msg-1', 'acc-guest-a')
+    },
+    (err: Error & { statusCode?: number }) => err.statusCode === 403 || /cannot delete/i.test(err.message),
+    'Deleting another user message must be rejected',
+  )
+
+  // 6. Retention pruning: deleteOlderThan removes expired messages
+  const oldMsg = await repo.create(
+    makeMessage({
+      id: 'msg-old',
+      roomId: 'room-a',
+      senderId: 'acc-host-a',
+      createdAt: new Date(Date.now() - 100_000).toISOString(),
+    }),
+  )
+  assert.equal(await repo.deleteOlderThan(Date.now() - 50_000), 1)
+  const afterPrune = await repo.findForMember('room-a', 'acc-host-a')
+  assert.ok(!afterPrune.some((m) => m.id === 'msg-old'))
+
+  // 7. Purge on party close: deleteByRoom clears room-scoped messages
+  assert.equal(await repo.deleteByRoom('room-a'), 1)
+  assert.deepEqual(await repo.findForMember('room-a', 'acc-host-a'), [])
+  // Room B messages remain intact
+  assert.equal((await repo.findForMember('room-b', 'acc-host-b')).length, 1)
+
+  // 8. Secrets and tokens protection: tokens are not persisted in message text
+  const msgWithSecret = await repo.create(
+    makeMessage({
+      id: 'msg-secret',
+      roomId: 'room-b',
+      senderId: 'acc-host-b',
+      text: 'Here is my key: BQ1234567890abcdef1234567890abcdef1234567890 and Bearer secret_access_token_abc123',
+    }),
+  )
+  assert.ok(!msgWithSecret.text.includes('secret_access_token_abc123'))
+  assert.ok(!msgWithSecret.text.includes('BQ1234567890abcdef1234567890abcdef1234567890'))
+})
+
+test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in PostgreSQL', async () => {
+  const db = getDb()
+  const schemaName = 'cmr_test_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+  await testDb.migrate.latest()
+
+  const accountRepo = new KnexAccountRepository(testDb)
+  const roomRepo = new KnexRoomRepository(testDb)
+  const invitationRepo = new KnexInvitationRepository(testDb)
+  const repo = new KnexChatMessageRepository(testDb)
+
+  try {
+    const hostA = await accountRepo.upsertBySpotifyId('sp-host-a', 'Host A')
+    const guestA = await accountRepo.upsertBySpotifyId('sp-guest-a', 'Guest A')
+    const hostB = await accountRepo.upsertBySpotifyId('sp-host-b', 'Host B')
+    const stranger = await accountRepo.upsertBySpotifyId('sp-stranger', 'Stranger')
+
+    const roomA = await roomRepo.create(
+      {
+        id: 'room-pg-a',
+        ownerId: hostA.id,
+        hostKey: 'hk-pga',
+        guestKey: 'gk-pga',
+        dj: 'Roxy',
+        currentTrack: 'sp-1',
+        revision: 1,
+        expiresAt: Date.now() + 3600000,
+      },
+      { now: Date.now() },
+    )
+    await invitationRepo.recordMembership(roomA.id, hostA.id, 'host')
+    await invitationRepo.recordMembership(roomA.id, guestA.id, 'guest')
+
+    const roomB = await roomRepo.create(
+      {
+        id: 'room-pg-b',
+        ownerId: hostB.id,
+        hostKey: 'hk-pgb',
+        guestKey: 'gk-pgb',
+        dj: 'Luna',
+        currentTrack: 'sp-2',
+        revision: 1,
+        expiresAt: Date.now() + 3600000,
+      },
+      { now: Date.now() },
+    )
+    await invitationRepo.recordMembership(roomB.id, hostB.id, 'host')
+
+    // Insert messages
+    const msg1 = await repo.create(
+      makeMessage({
+        id: 'msg-pga-1',
+        roomId: roomA.id,
+        senderId: hostA.id,
+        senderName: hostA.name,
+        text: 'Room A initial message',
+      }),
+    )
+    const msg2 = await repo.create(
+      makeMessage({
+        id: 'msg-pga-2',
+        roomId: roomA.id,
+        senderId: guestA.id,
+        senderName: guestA.name,
+        text: 'Guest message @Roxy',
+        mentions: ['Roxy'],
+      }),
+    )
+    const msgB = await repo.create(
+      makeMessage({
+        id: 'msg-pgb-1',
+        roomId: roomB.id,
+        senderId: hostB.id,
+        senderName: hostB.name,
+        text: 'Room B message',
+      }),
+    )
+
+    // Positive authorisation: members read room messages
+    const hostARead = await repo.findForMember(roomA.id, hostA.id)
+    assert.equal(hostARead.length, 2)
+    assert.deepEqual(
+      hostARead.map((m) => m.id),
+      ['msg-pga-1', 'msg-pga-2'],
+    )
+    assert.deepEqual(hostARead[1].mentions, ['Roxy'])
+
+    const guestARead = await repo.findForMember(roomA.id, guestA.id)
+    assert.equal(guestARead.length, 2)
+
+    // Negative authorisation: stranger read rejected
+    await assert.rejects(
+      async () => {
+        await repo.findForMember(roomA.id, stranger.id)
+      },
+      (err: Error & { statusCode?: number }) => err.statusCode === 403 || /rejected/i.test(err.message),
+      'Stranger read must be rejected with 403',
+    )
+
+    // Scope-leak: cross-room read rejected
+    await assert.rejects(
+      async () => {
+        await repo.findForMember(roomA.id, hostB.id)
+      },
+      (err: Error & { statusCode?: number }) => err.statusCode === 403 || /rejected/i.test(err.message),
+      'Cross-room read must be rejected for non-member',
+    )
+
+    // User can delete own message
+    const deleted = await repo.deleteMessage('msg-pga-2', guestA.id)
+    assert.equal(deleted, true)
+    const afterDelete = await repo.findForMember(roomA.id, hostA.id)
+    assert.equal(afterDelete.length, 1)
+    assert.equal(afterDelete[0].id, 'msg-pga-1')
+
+    // Deleting another user's message is rejected
+    await assert.rejects(
+      async () => {
+        await repo.deleteMessage('msg-pga-1', guestA.id)
+      },
+      (err: Error & { statusCode?: number }) => err.statusCode === 403 || /cannot delete/i.test(err.message),
+      'Deleting another user message must be rejected with 403',
+    )
+
+    // Room-scoped purge
+    assert.equal(await repo.deleteByRoom(roomA.id), 1)
+    assert.deepEqual(await repo.findForMember(roomA.id, hostA.id), [])
+
+    // Room B messages intact
+    assert.equal((await repo.findForMember(roomB.id, hostB.id)).length, 1)
+
+    // Room cascade: deleting room cascades to chat_messages
+    await testDb('rooms').where({ id: roomB.id }).delete()
+    assert.equal(
+      await testDb('chat_messages')
+        .where({ room_id: roomB.id })
+        .count('* as count')
+        .first()
+        .then((r) => Number(r?.count)),
+      0,
+    )
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
