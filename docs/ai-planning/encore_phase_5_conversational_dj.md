@@ -390,23 +390,23 @@ takes the next free number, recording the actual name in its evidence.
 
 - PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### ⚪ 📚 MU0d · Spotify playlist sync, browse and room seeding
+### 🔎 📚 MU0d · Spotify playlist sync, browse and room seeding
 
 ### Status
 
-⚪ Not Started
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P5.0d
-  Status: ⚪ Not Started
+  Status: 🔎 Under Review
   Implementation action: Add `playlist-read-private` to the OAuth scope list (`api/src/auth.ts:199-200`) with the MU0b re-consent path; create reversible migration `0009_spotify_playlists` persisting synced playlists and their track metadata per account (bounded by new shared constants for maximum synced playlists and tracks per playlist); implement `PlaylistRepository` following the Knex and isolated-test-schema patterns; playlist browse UI (the user's playlists and tracks with Spotify attribution); user-driven room and queue seeding from playlist tracks entering the MU0a real-track contract; playlist retention and deletion controls; playlist sync stays display-and-seed only in this MU — model ingestion lands in MU2b behind the kill-switch. Re-present the Decision B terms risk to the owner at this merge-unit gate.
   Verification action: Migration reversibility tests; scope-leak tests (users read only their own playlists); seeding integration tests against the real-track contract; e2e browse-and-seed journey; demo-mode zero-external-call assertion; `npm run check`.
-  Evidence: pending
+  Evidence: red commit `9ed7d43` ([tdd-red], 8 test files, all failing for the right reasons) followed by green commit `2a81d61` (10 files) on branch `plan/encore/p5-mu0d-playlists`. Migration 0009 reversibility (rollback + re-run, account and playlist cascades) and the playlist-repository suites pass 11/11 against scratch PostgreSQL database `encore_mu0d_scratch` because this tree adds `0009_spotify_playlists` ahead of the shared catalogue (divergence recorded on issue #50). Scope-leak, negative-auth (401 on all four endpoints), insufficient-scope 403 re-consent mapping, demo-mode zero-external-call, real-track seeding attribution (`seed`/`request` sources) and model-isolation marker suites pass (54 targeted non-DB tests). `npm run check` exit 0 (191 tests) and `npm run test:e2e` exit 0 including the playlist browse-and-seed host and demo journeys, both observed at this tree. Decision B terms risk re-presented to the owner at this gate through the orchestrator report; no ingestion implemented — playlist sync stays display-and-seed only (MU2b scope behind the kill-switch).
 
 ### Validation boundary
 
-- A signed-in user syncs, browses and seeds a room from their Spotify playlists within the bounded limits; other accounts' playlists are never readable; seeded tracks flow through the real-track contract with attribution; deletion controls remove synced playlist data; no playlist content reaches the model in this MU.
+- A signed-in user syncs, browses and seeds a room from their Spotify playlists within the bounded limits; other accounts' playlists are never readable; seeded tracks flow through the real-track contract with attribution; deletion controls remove synced playlist data; no playlist content reaches the model in this MU. — Satisfied at commit `2a81d61`: all five conditions are asserted by the playlist-sync suite and the e2e journeys (observed passing; see step evidence).
 
 ### Merge boundary
 
@@ -568,20 +568,20 @@ takes the next free number, recording the actual name in its evidence.
 
 ## 📊 Verification matrix
 
-| Evidence required                                                                 | Merge unit | Current state  |
-| --------------------------------------------------------------------------------- | ---------- | -------------- |
-| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🟢 Complete    |
-| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🟢 Complete    |
-| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🟢 Complete    |
-| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | ⚪ Not Started |
-| Playlist sync, browse and room seeding within bounds                              | MU0d       | ⚪ Not Started |
-| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | ⚪ Not Started |
-| Persisted party chat with retention and deletion controls                         | MU1b       | ⚪ Not Started |
-| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started |
-| Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started |
-| Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started |
-| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started |
-| Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started |
+| Evidence required                                                                 | Merge unit | Current state   |
+| --------------------------------------------------------------------------------- | ---------- | --------------- |
+| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🟢 Complete     |
+| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🟢 Complete     |
+| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🟢 Complete     |
+| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | ⚪ Not Started  |
+| Playlist sync, browse and room seeding within bounds                              | MU0d       | 🔎 Under Review |
+| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | ⚪ Not Started  |
+| Persisted party chat with retention and deletion controls                         | MU1b       | ⚪ Not Started  |
+| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started  |
+| Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started  |
+| Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started  |
+| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started  |
+| Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started  |
 
 ## ⚠️ Risks and unresolved decisions
 

@@ -409,3 +409,76 @@ test('custom DJ schemas enforce bounded prompt up to MAX_CUSTOM_DJ_PROMPT_LENGTH
     false,
   )
 })
+
+// MU0d surfaces: Spotify playlist browse and seeding contracts are bounded,
+// strict and display-only; synced playlist content never becomes AI-eligible
+// evidence in this merge unit (Decision B ingestion lands in MU2b).
+test('playlist contracts are bounded, strict and display-only', async () => {
+  const shared = await import('./index.ts')
+  assert.equal(shared.MAX_SYNCED_PLAYLISTS, 20)
+  assert.equal(shared.MAX_TRACKS_PER_PLAYLIST, 100)
+  assert.equal(shared.PLAYLIST_RETENTION_MS, 30 * 24 * 60 * 60 * 1000)
+
+  const track = {
+    id: 'sp-low-1',
+    uri: 'spotify:track:sp-low-1',
+    title: 'Low Orbit',
+    artist: 'Astral Club',
+    previewUrl: null,
+    durationMs: 190000,
+  }
+  assert.deepEqual(shared.playlistTrackSchema.parse(track), track)
+  assert.equal(
+    shared.playlistTrackSchema.safeParse({ ...track, uri: 'spotify:local:x' }).success,
+    false,
+  )
+  assert.equal(shared.playlistTrackSchema.safeParse({ ...track, title: '' }).success, false)
+  assert.equal(shared.playlistTrackSchema.safeParse({ ...track, extra: true }).success, false)
+
+  const playlist = {
+    id: 'row-1',
+    provider: 'spotify',
+    providerPlaylistId: 'pl-night',
+    name: 'Late Night Drive',
+    tracks: [track],
+    syncedAt: '2026-12-20T00:00:00.000Z',
+  }
+  assert.deepEqual(shared.playlistSchema.parse(playlist), playlist)
+  assert.equal(shared.playlistSchema.safeParse({ ...playlist, provider: 'deezer' }).success, false)
+  assert.equal(shared.playlistSchema.safeParse({ ...playlist, extra: true }).success, false)
+
+  const response = { provider: 'spotify', usage: 'display_only', playlists: [playlist] }
+  assert.deepEqual(shared.playlistsResponseSchema.parse(response), response)
+  // Playlists are display-and-seed only in MU0d: usage can never be ai_eligible.
+  assert.equal(
+    shared.playlistsResponseSchema.safeParse({ ...response, usage: 'ai_eligible' }).success,
+    false,
+  )
+  assert.equal(
+    shared.playlistsResponseSchema.safeParse({ ...response, extra: true }).success,
+    false,
+  )
+
+  // Bounded limits: more playlists or tracks than the shared constants allow
+  // never parse, so oversized provider payloads cannot enter the contract.
+  const manyPlaylists = Array.from({ length: shared.MAX_SYNCED_PLAYLISTS + 1 }, (_, i) => ({
+    ...playlist,
+    id: 'row-' + i,
+    providerPlaylistId: 'pl-' + i,
+  }))
+  assert.equal(
+    shared.playlistsResponseSchema.safeParse({ ...response, playlists: manyPlaylists }).success,
+    false,
+  )
+  const manyTracks = Array.from({ length: shared.MAX_TRACKS_PER_PLAYLIST + 1 }, (_, i) => ({
+    ...track,
+    id: 't-' + i,
+    uri: 'spotify:track:t-' + i,
+  }))
+  assert.equal(shared.playlistSchema.safeParse({ ...playlist, tracks: manyTracks }).success, false)
+
+  assert.deepEqual(shared.playlistSyncResponseSchema.parse({ synced: 2 }), { synced: 2 })
+  assert.equal(shared.playlistSyncResponseSchema.safeParse({ synced: -1 }).success, false)
+  assert.deepEqual(shared.playlistDeleteResponseSchema.parse({ deleted: 1 }), { deleted: 1 })
+  assert.equal(shared.playlistDeleteResponseSchema.safeParse({ deleted: -1 }).success, false)
+})

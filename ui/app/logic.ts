@@ -1,4 +1,4 @@
-import type { ConnectionStatus, RoomTrack, CustomDj } from '@encore/contracts'
+import type { ConnectionStatus, PlaylistTrack, RoomTrack, CustomDj } from '@encore/contracts'
 import { MAX_CUSTOM_DJS_PER_ACCOUNT, presetDjs } from '@encore/contracts'
 
 const authMessages: Record<string, string> = {
@@ -100,4 +100,24 @@ export function recommendationEvidenceLabel(
 // "Next" plays the first queued request — there is no fictional auto-rotation.
 export function nextTrack(requestTracks: readonly RoomTrack[]): RoomTrack | undefined {
   return requestTracks[0]
+}
+
+// MU0d: a browsed playlist track seeds a room through the same MU0a real-track
+// contract as a resolved track; provider stays Spotify and optional metadata
+// is omitted rather than fabricated.
+export function playlistTrackToRoomTrack(track: PlaylistTrack): RoomTrack {
+  return {
+    id: track.id,
+    provider: 'spotify',
+    uri: track.uri,
+    title: track.title,
+    artist: track.artist,
+    previewUrl: track.previewUrl ?? null,
+    ...(track.durationMs === undefined ? {} : { durationMs: track.durationMs }),
+  }
+}
+
+export function playlistSyncMessage(count: number): string {
+  if (count === 0) return 'No playlists found on your Spotify account.'
+  return `Synced ${count} playlist${count === 1 ? '' : 's'} from Spotify.`
 }

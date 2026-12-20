@@ -174,6 +174,51 @@ export const playSpotifyInputSchema = z
   .strict()
 export type PlaySpotifyInput = z.infer<typeof playSpotifyInputSchema>
 
+// MU0d: synced Spotify playlists are bounded display-and-seed snapshots.
+// Playlist content is never AI-eligible in this merge unit (Decision B
+// ingestion lands in MU2b behind a kill-switch).
+export const MAX_SYNCED_PLAYLISTS = 20
+export const MAX_TRACKS_PER_PLAYLIST = 100
+export const PLAYLIST_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+export const playlistTrackSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    uri: z.string().regex(/^spotify:track:[A-Za-z0-9_-]+$/),
+    title: z.string().min(1).max(255),
+    artist: z.string().min(1).max(255),
+    previewUrl: z.string().url().nullable().optional(),
+    durationMs: z.number().int().nonnegative().optional(),
+  })
+  .strict()
+export type PlaylistTrack = z.infer<typeof playlistTrackSchema>
+export const playlistSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    provider: z.literal('spotify'),
+    providerPlaylistId: z.string().min(1).max(128),
+    name: z.string().min(1).max(255),
+    tracks: z.array(playlistTrackSchema).max(MAX_TRACKS_PER_PLAYLIST),
+    syncedAt: z.string(),
+  })
+  .strict()
+export type Playlist = z.infer<typeof playlistSchema>
+export const playlistsResponseSchema = z
+  .object({
+    provider: z.literal('spotify'),
+    usage: z.literal('display_only'),
+    playlists: z.array(playlistSchema).max(MAX_SYNCED_PLAYLISTS),
+  })
+  .strict()
+export type PlaylistsResponse = z.infer<typeof playlistsResponseSchema>
+export const playlistSyncResponseSchema = z
+  .object({ synced: z.number().int().nonnegative() })
+  .strict()
+export type PlaylistSyncResponse = z.infer<typeof playlistSyncResponseSchema>
+export const playlistDeleteResponseSchema = z
+  .object({ deleted: z.number().int().nonnegative() })
+  .strict()
+export type PlaylistDeleteResponse = z.infer<typeof playlistDeleteResponseSchema>
+
 // MU0b: the player-token exchange carries the short-lived Spotify access token only.
 // Strict and data-minimal: refresh tokens and extra fields never leave the server.
 // The cap is deliberately independent of MAX_HTTP_BODY_BYTES (raised in #153):

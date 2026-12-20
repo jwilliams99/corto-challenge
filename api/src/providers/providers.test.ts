@@ -1,11 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { json } from '../test-utils.ts'
+import { MAX_SYNCED_PLAYLISTS, MAX_TRACKS_PER_PLAYLIST } from '@encore/contracts'
 import {
   isPlayableRoomTrack,
   listenbrainzRecent,
   providerPolicy,
   resolveSpotifyTrack,
+  spotifyPlaylists,
+  SpotifyInsufficientScopeError,
   spotifyRecent,
 } from './index.ts'
 
@@ -185,4 +188,133 @@ test('resolveSpotifyTrack rejects non-matching tracks and returns null instead o
     null,
     'must not return unrelated track when neither title nor artist matches',
   )
+})
+
+// MU0d: playlist fetching is display-and-seed data only. Tracks keep their
+// Spotify attribution; local files and null entries never become seedable.
+test('spotifyPlaylists fetches bounded playlists and track snapshots with attribution', async () => {
+  const urls: string[] = []
+  let authorization = ''
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    urls.push(url)
+    authorization = new Headers(init?.headers).get('authorization') ?? ''
+    if (url.startsWith('https://api.spotify.com/v1/me/playlists')) {
+      return json({
+        items: [
+          { id: 'pl-night', name: '  Late Night Drive  ' },
+          { id: 'pl-night', name: 'Duplicate Night' },
+          { id: 'pl-morning', name: 'Morning Commute' },
+        ],
+      })
+    }
+    if (url.includes('/v1/playlists/pl-night/tracks')) {
+      return json({
+        items: [
+          {
+            track: {
+              id: 'sp-low-1',
+              uri: 'spotify:track:sp-low-1',
+              name: ' Low Orbit ',
+              artists: [{ name: 'Astral Club' }],
+              preview_url: 'https://p.scdn.co/mp3-preview/low',
+              duration_ms: 190000,
+            },
+          },
+          { track: null },
+          {
+            track: {
+              id: 'local-1',
+              uri: 'spotify:local:local-1',
+              name: 'Local File',
+              artists: [{ name: 'Nobody' }],
+              duration_ms: 1000,
+            },
+          },
+        ],
+      })
+    }
+    if (url.includes('/v1/playlists/pl-morning/tracks')) return json({ items: [] })
+    throw new Error('unexpected playlist fetch ' + url)
+  }) as typeof fetch
+
+  const playlists = await spotifyPlaylists('playlist-token', fetcher)
+  assert.equal(authorization, 'Bearer playlist-token')
+  assert.match(urls[0], /^https:\/\/api\.spotify\.com\/v1\/me\/playlists\?limit=20/)
+  assert.match(urls[1], /limit=100/)
+  assert.equal(playlists.length, 2, 'duplicate playlists are fetched once')
+  assert.equal(playlists[0].providerPlaylistId, 'pl-night')
+  assert.equal(playlists[0].name, 'Late Night Drive')
+  assert.deepEqual(
+    playlists[0].tracks,
+    [
+      {
+        providerTrackId: 'sp-low-1',
+        uri: 'spotify:track:sp-low-1',
+        title: 'Low Orbit',
+        artist: 'Astral Club',
+        previewUrl: 'https://p.scdn.co/mp3-preview/low',
+        durationMs: 190000,
+      },
+    ],
+    'null and non-Spotify (local) tracks are skipped',
+  )
+  assert.equal(playlists[1].providerPlaylistId, 'pl-morning')
+  assert.deepEqual(playlists[1].tracks, [])
+})
+
+test('spotifyPlaylists bounds playlists and tracks to the shared limits', async () => {
+  const playlistItems = Array.from({ length: MAX_SYNCED_PLAYLISTS + 5 }, (_, i) => ({
+    id: 'pl-' + i,
+    name: 'Playlist ' + i,
+  }))
+  const trackItems = Array.from({ length: MAX_TRACKS_PER_PLAYLIST + 5 }, (_, i) => ({
+    track: {
+      id: 't-' + i,
+      uri: 'spotify:track:t-' + i,
+      name: 'Track ' + i,
+      artists: [{ name: 'Artist ' + i }],
+      preview_url: null,
+      duration_ms: 1000 + i,
+    },
+  }))
+  const fetcher = (async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url.startsWith('https://api.spotify.com/v1/me/playlists'))
+      return json({ items: playlistItems })
+    return json({ items: trackItems })
+  }) as typeof fetch
+
+  const playlists = await spotifyPlaylists('token', fetcher)
+  assert.equal(playlists.length, MAX_SYNCED_PLAYLISTS)
+  assert.equal(playlists[0].tracks.length, MAX_TRACKS_PER_PLAYLIST)
+})
+
+test('spotifyPlaylists discriminates insufficient scope and fails honestly upstream', async () => {
+  // A scope refusal on either fetch surfaces as the re-consent error class so
+  // the API can point pre-expansion sessions at the MU0b re-consent path.
+  const scoped = (async () =>
+    json({ error: { message: 'Insufficient client scope' } }, 403)) as typeof fetch
+  await assert.rejects(() => spotifyPlaylists('token', scoped), SpotifyInsufficientScopeError)
+
+  const tracksScoped = (async (input: RequestInfo | URL) => {
+    if (String(input).startsWith('https://api.spotify.com/v1/me/playlists'))
+      return json({ items: [{ id: 'pl-1', name: 'One' }] })
+    return json({ error: { message: 'Insufficient client scope' } }, 403)
+  }) as typeof fetch
+  await assert.rejects(() => spotifyPlaylists('token', tracksScoped), SpotifyInsufficientScopeError)
+
+  for (const status of [401, 429, 500]) {
+    const failing = (async () => json({ error: 'provider' }, status)) as typeof fetch
+    await assert.rejects(
+      () => spotifyPlaylists('token', failing),
+      /Spotify playlists request failed/,
+    )
+  }
+  const malformed = (async () => json({ items: [{ name: 'Missing ID' }] })) as typeof fetch
+  await assert.rejects(() => spotifyPlaylists('token', malformed))
+  const timeout = (async () => {
+    throw new DOMException('timed out', 'TimeoutError')
+  }) as typeof fetch
+  await assert.rejects(() => spotifyPlaylists('token', timeout))
 })

@@ -22,6 +22,7 @@ import {
   KnexMutedTrackRepository,
 } from './repositories/library-telemetry-repository.ts'
 import { KnexPlaybackEventRepository } from './repositories/playback-event-repository.ts'
+import { KnexPlaylistRepository } from './repositories/playlist-repository.ts'
 
 export type ServerOptions = {
   db?: Knex
@@ -55,6 +56,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   const djTrackEventRepo = new KnexDjTrackEventRepository(db)
   const mutedTrackRepo = new KnexMutedTrackRepository(db)
   const playbackEventRepo = new KnexPlaybackEventRepository(db)
+  const playlistRepo = new KnexPlaylistRepository(db)
 
   const auth = createAuth({
     clientId: process.env.SPOTIFY_CLIENT_ID ?? '',
@@ -75,6 +77,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     djTrackEventRepo,
     mutedTrackRepo,
     playbackEventRepo,
+    playlistRepo,
     openRouter: {
       apiKey: process.env.OPENROUTER_API_KEY ?? '',
       model: process.env.OPENROUTER_MODEL ?? '',
