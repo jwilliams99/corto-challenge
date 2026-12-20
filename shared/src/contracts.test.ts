@@ -572,6 +572,7 @@ test('Phase 8 MU2 Musical DNA schemas validate pattern, summary and insight requ
   const dna = {
     totalTracks: 3,
     uniqueArtists: 2,
+    discoveryPosture: 'balanced' as const,
     topGenres: [
       { genre: 'indie dance', count: 2 },
       { genre: 'house', count: 1 },
@@ -581,6 +582,7 @@ test('Phase 8 MU2 Musical DNA schemas validate pattern, summary and insight requ
   assert.deepEqual(musicalDnaSchema.parse(dna), dna)
   assert.equal(musicalDnaSchema.safeParse({ ...dna, totalTracks: -1 }).success, false)
   assert.equal(musicalDnaSchema.safeParse({ ...dna, uniqueArtists: -1 }).success, false)
+  assert.equal(musicalDnaSchema.safeParse({ ...dna, discoveryPosture: 'unknown' }).success, false)
   assert.equal(
     musicalDnaSchema.safeParse({
       ...dna,
@@ -596,7 +598,13 @@ test('Phase 8 MU2 Musical DNA schemas validate pattern, summary and insight requ
     false,
   )
 
-  const emptyDna = { totalTracks: 0, uniqueArtists: 0, topGenres: [], patterns: [] }
+  const emptyDna = {
+    totalTracks: 0,
+    uniqueArtists: 0,
+    discoveryPosture: 'balanced' as const,
+    topGenres: [],
+    patterns: [],
+  }
   assert.deepEqual(musicalDnaSchema.parse(emptyDna), emptyDna)
 
   assert.deepEqual(insightRequestSchema.parse({ kind: 'dna' }), { kind: 'dna' })

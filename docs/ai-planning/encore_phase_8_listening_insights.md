@@ -198,16 +198,16 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 - PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### 🟡 📊 MU4 · Measure what the model adds
+### 📝 📊 MU4 · Measure what the model adds
 
 ### Status
 
-🟡 In Progress
+📝 Pending Approval
 
 ### Implementation steps
 
 - Step: P8.4
-  Status: ⏳ In Progress
+  Status: 📝 Pending Approval
   Implementation action: Create evaluation harness directory `tests/fixtures/insights/` containing synthetic frozen JSON benchmark cases. Create runner script `scripts/evaluate-dj.mjs` and register `"eval:dj": "node scripts/evaluate-dj.mjs"` in `package.json`. Each test fixture defines: goal (e.g. "same credit, different genre"), permitted evidence, candidate room tracks, current track, preset/custom DJ brief, active mutes, acceptable outcomes, forbidden claims, and expected failure modes. Implement three baseline evaluators: (1) `fallbackRotation` (genre-affinity heuristic), (2) Simple preference score (heuristic counting artist credit and genre matches), and (3) Constrained LLM with verifier. Compute scorecard reporting: validity rate, safety pass rate (must be 100%), paired win/tie/loss rate against heuristics, latency percentiles (median, p95, max), token consumption, and cost estimates. Enforce the adoption rule: model is adopted only if it beats the stronger heuristic on more paired cases than it loses with zero safety failures.
   Verification action: Run `npm run eval:dj` offline; assert runner executes with zero external network calls; verify oracles across worked examples, modified credits, edge cases (empty, duplicates, revoked grants, prompt injections, timeouts, mutes); assert zero unsupported displayed claims; verify that synthetic failures are recorded honestly; `npm run check`.
   Evidence: pending
@@ -301,8 +301,8 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 | Evidence required                                        | Merge unit | Current state        |
 | -------------------------------------------------------- | ---------- | -------------------- |
-| Fact-checking verifier rejects false artist/genre claims | MU1        | 🟡 In Progress       |
-| Musical DNA private insight in Listening view            | MU2        | 📝 Pending Approval  |
+| Fact-checking verifier rejects false artist/genre claims | MU1        | 🟢 Complete          |
+| Musical DNA private insight in Listening view            | MU2        | 🟡 In Progress       |
 | Verified unexpected connection discovery                 | MU3        | 📝 Pending Approval  |
 | Offline DJ evaluation harness and frozen benchmarks      | MU4        | 📝 Pending Approval  |
 | Listening event timestamp persistence & UTC windows      | MU5        | 📝 Pending Approval  |

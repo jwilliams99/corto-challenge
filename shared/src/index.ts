@@ -440,6 +440,8 @@ export const musicalDnaSchema = z
   .object({
     totalTracks: z.number().int().min(0),
     uniqueArtists: z.number().int().min(0),
+    // Sample-derived posture from artist/genre spread; same enum as profile.
+    discoveryPosture: z.enum(['adventurous', 'balanced', 'familiar']),
     topGenres: z.array(
       z
         .object({

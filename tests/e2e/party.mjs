@@ -420,6 +420,7 @@ try {
   await hostPage.getByText('ListenBrainz connected with AI sharing on.').waitFor()
   // Phase 8 MU2: Musical DNA card renders once sharing is permitted.
   await hostPage.getByRole('heading', { name: 'Musical DNA' }).waitFor()
+  await hostPage.getByText(/Discovery posture:/).waitFor()
   await hostPage.getByText(/Artist "The Afterhours" appears across/).waitFor()
   await hostPage.getByRole('button', { name: 'Why?' }).first().click()
   await hostPage
@@ -775,8 +776,9 @@ try {
   await demoPage.getByText('AI sharing on').waitFor()
   await demoPage.locator('.listen-list').getByText('Red Lights').waitFor()
   await demoPage.getByRole('button', { name: 'Disable AI sharing' }).waitFor()
-  // Phase 8 MU2: evaluator demo surfaces genre pills and verified patterns.
+  // Phase 8 MU2: evaluator demo surfaces posture, genre pills and verified patterns.
   await demoPage.getByRole('heading', { name: 'Musical DNA' }).waitFor()
+  await demoPage.getByText(/Discovery posture:/).waitFor()
   await demoPage
     .locator('.dna-genre-pill')
     .getByText(/indie dance/)

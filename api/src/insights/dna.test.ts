@@ -22,6 +22,7 @@ test('empty sample returns zero metrics with empty genres and patterns', () => {
   assert.deepEqual(dna, {
     totalTracks: 0,
     uniqueArtists: 0,
+    discoveryPosture: 'balanced',
     topGenres: [],
     patterns: [],
   })
@@ -34,6 +35,7 @@ test('single-track sample returns descriptive summary only with no patterns', ()
   )
   assert.equal(dna.totalTracks, 1)
   assert.equal(dna.uniqueArtists, 1)
+  assert.equal(dna.discoveryPosture, 'balanced')
   assert.deepEqual(dna.topGenres, [{ genre: 'indie dance', count: 1 }])
   assert.deepEqual(dna.patterns, [])
 })
@@ -45,6 +47,7 @@ test('two tracks with the same artist generate a repeated_artist pattern', () =>
   ])
   assert.equal(dna.totalTracks, 2)
   assert.equal(dna.uniqueArtists, 1)
+  assert.equal(dna.discoveryPosture, 'familiar')
   assert.equal(dna.patterns.length, 1)
   assert.equal(dna.patterns[0]?.kind, 'repeated_artist')
   assert.equal(dna.patterns[0]?.count, 2)
@@ -94,6 +97,7 @@ test('deduplicates identical title/artist pairs and orders genres by count desce
   // Red Lights appears once after title/artist dedupe; Astral Club has three distinct tracks.
   assert.equal(dna.totalTracks, 5)
   assert.equal(dna.uniqueArtists, 3)
+  assert.equal(dna.discoveryPosture, 'balanced')
   assert.deepEqual(
     dna.topGenres.map((entry) => entry.genre),
     ['synth', 'ambient', 'disco', 'indie dance'],
@@ -119,6 +123,22 @@ test('unknown and empty genres are omitted from distribution pills', () => {
     ],
   )
   assert.equal(dna.totalTracks, 3)
+  // High artist diversity without multi-genre spread stays balanced.
+  assert.equal(dna.discoveryPosture, 'balanced')
   assert.deepEqual(dna.topGenres, [{ genre: 'house', count: 1 }])
   assert.deepEqual(dna.patterns, [])
+})
+
+test('diverse multi-genre sample derives adventurous discovery posture', () => {
+  const dna = computeMusicalDna(
+    [],
+    [
+      play('sp-1', 'A', 'Artist One', 'house'),
+      play('sp-2', 'B', 'Artist Two', 'indie dance'),
+      play('sp-3', 'C', 'Artist Three', 'disco'),
+    ],
+  )
+  assert.equal(dna.totalTracks, 3)
+  assert.equal(dna.uniqueArtists, 3)
+  assert.equal(dna.discoveryPosture, 'adventurous')
 })

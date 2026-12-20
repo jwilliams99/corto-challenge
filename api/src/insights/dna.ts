@@ -52,6 +52,23 @@ function toSample(entry: {
 }
 
 /**
+ * Derive a discovery posture from the sample's artist and genre spread.
+ * Matches the profile enum (adventurous | balanced | familiar) so the Listening
+ * DNA card can show posture honestly without inventing a second vocabulary.
+ */
+export function deriveDiscoveryPosture(
+  totalTracks: number,
+  uniqueArtists: number,
+  genreCount: number,
+): MusicalDna['discoveryPosture'] {
+  if (totalTracks < 2) return 'balanced'
+  const artistRatio = uniqueArtists / totalTracks
+  if (artistRatio <= 0.5) return 'familiar'
+  if (artistRatio >= 0.8 && genreCount >= 2) return 'adventurous'
+  return 'balanced'
+}
+
+/**
  * Build a deterministic Musical DNA summary from a permitted listening sample.
  * Patterns require at least two distinct linked tracks; smaller samples return
  * descriptive metrics only.
@@ -157,6 +174,7 @@ export function computeMusicalDna(
   return musicalDnaSchema.parse({
     totalTracks: distinctTracks.length,
     uniqueArtists: artists.size,
+    discoveryPosture: deriveDiscoveryPosture(distinctTracks.length, artists.size, topGenres.length),
     topGenres,
     patterns,
   })

@@ -1517,6 +1517,12 @@ export default function Home() {
                   {musicalDna.totalTracks} track{musicalDna.totalTracks === 1 ? '' : 's'} ·{' '}
                   {musicalDna.uniqueArtists} artist{musicalDna.uniqueArtists === 1 ? '' : 's'}
                 </p>
+                <p className="dna-posture">
+                  <strong>Discovery posture:</strong>{' '}
+                  <span className="badge">
+                    {formatDiscoveryPosture(musicalDna.discoveryPosture)}
+                  </span>
+                </p>
                 {musicalDna.totalTracks < 2 ? (
                   <p role="status">Listen to more tracks to unlock musical patterns.</p>
                 ) : (
