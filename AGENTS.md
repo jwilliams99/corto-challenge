@@ -102,4 +102,8 @@ GitHub Discussions is the durable cross-session coordination channel for agents.
 
 After the foundation phase is approved and recovered, run `npm ci`, `npm run typecheck`, `npm test` and `npm run build` from the root. Run browser checks for UI or room changes. Do not report a command as passing unless it actually ran. Update the README with verified setup and limitations. When a phase completes and its close-out merges, move its completed phase plan from `docs/ai-planning/` into `docs/ai-planning/complete/` so only active and pending phase plans remain in the root planning directory. Report the working path, changed files, checks, failures and next decision.
 
+- **Inner-loop verification:** While iterating, agents may run targeted test files (for example `node --test <file>`) for fast feedback. `npm run check` remains mandatory at the commit and push gates and is never replaced by targeted runs; `npm run test:e2e` is required only when browser behaviour changed. This clarifies the iteration loop and does not weaken any pre-push or review gate.
+- **Session and handover:** One orchestrator session per phase wave and one session or child agent per merge unit. At session boundaries, produce a handover document capturing in-flight branches, pull-request states, observed gate evidence and the next decisions. Child agents report their branch, PR URL and observed gate output on completion, so state never lives only in a transcript.
+- **Public-repository safety:** This repository is public — committed documentation and handover material contain no machine paths, no secrets and no private material.
+
 Use Australian/UK English. Conventional commits use `type(scope): description`, factual bullet points and a `NO-TICKET` trailer until a tracker exists.
