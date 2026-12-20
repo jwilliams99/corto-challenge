@@ -43,12 +43,13 @@ type Client = {
   waitFor(
     predicate: (frame: DjChatResponse) => boolean,
     timeoutMs?: number,
+    sinceIndex?: number,
   ): Promise<DjChatResponse>
   waitForMessage(
     predicate?: (message: DjChatMessage) => boolean,
     timeoutMs?: number,
   ): Promise<DjChatMessage>
-  waitForPresence(humans?: number, timeoutMs?: number): Promise<PresenceFrame>
+  waitForPresence(humans?: number, timeoutMs?: number, sinceIndex?: number): Promise<PresenceFrame>
   waitForError(code: DjChatErrorCode, timeoutMs?: number): Promise<ErrorFrame>
   send(text: string): void
   sendRaw(payload: string | Buffer): void
@@ -70,9 +71,9 @@ function buildClient(ws: WebSocket): Client {
     closed: new Promise((resolve) => {
       ws.on('close', (code, reason) => resolve({ code, reason: reason.toString() }))
     }),
-    waitFor: (predicate, timeoutMs = 3000) =>
+    waitFor: (predicate, timeoutMs = 3000, sinceIndex = 0) =>
       new Promise<DjChatResponse>((resolve, reject) => {
-        const found = () => client.frames.find(predicate)
+        const found = () => client.frames.slice(sinceIndex).find(predicate)
         const existing = found()
         if (existing) return resolve(existing)
         const timer = setTimeout(() => {
@@ -97,11 +98,12 @@ function buildClient(ws: WebSocket): Client {
       assert.ok(frame.type === 'message')
       return frame.message
     },
-    waitForPresence: async (humans, timeoutMs = 3000) => {
+    waitForPresence: async (humans, timeoutMs = 3000, sinceIndex = 0) => {
       const frame = await client.waitFor(
         (candidate) =>
           candidate.type === 'presence' && (humans === undefined || candidate.humans === humans),
         timeoutMs,
+        sinceIndex,
       )
       assert.ok(frame.type === 'presence')
       return frame
@@ -551,9 +553,12 @@ test('party chat settles presence through the grace window against flapping', as
       )
 
       // After the grace window elapses with no reconnect, the departure
-      // settles and the remaining member sees the decremented count.
+      // settles and the remaining member sees the decremented count. The wait
+      // only considers frames recorded after the close so the historical
+      // humans=1 frame from the initial join cannot satisfy it early.
+      const framesBeforeSettle = hostClient.frames.length
       guestAgain.ws.close()
-      const settled = await hostClient.waitForPresence(1)
+      const settled = await hostClient.waitForPresence(1, 3000, framesBeforeSettle)
       assert.equal(settled.roomId, roomId)
       assert.equal(hub.chat.humansPresent(roomId), 1)
     } finally {
@@ -576,6 +581,7 @@ test('party chat disconnects and reconnects cleanly with relay intact', async ()
     const guestClient = await openChat(port, roomId, guest.cookie)
     try {
       await guestClient.waitForPresence(2)
+      const framesBeforeClose = hostClient.frames.length
       guestClient.ws.close()
       const closed = await guestClient.closed
       assert.ok(
@@ -584,11 +590,14 @@ test('party chat disconnects and reconnects cleanly with relay intact', async ()
       )
 
       // Reconnect after the departure settled: presence and relay both work.
+      // The waits are scoped to frames recorded after the close so historical
+      // frames cannot satisfy them early.
       await sleep(120)
-      await hostClient.waitForPresence(1)
+      await hostClient.waitForPresence(1, 3000, framesBeforeClose)
+      const framesBeforeRejoin = hostClient.frames.length
       const guestAgain = await openChat(port, roomId, guest.cookie)
       try {
-        await hostClient.waitForPresence(2)
+        await hostClient.waitForPresence(2, 3000, framesBeforeRejoin)
         guestAgain.send('I am back @Roxy')
         const relayed = await hostClient.waitForMessage(
           (message) => message.text === 'I am back @Roxy',

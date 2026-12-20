@@ -1,6 +1,7 @@
-import { createServer, type Server } from 'node:http'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
+import type { Duplex } from 'node:stream'
 import { MAX_HTTP_BODY_BYTES } from '@encore/contracts'
 
 const types: Record<string, string> = {
@@ -36,7 +37,15 @@ const strictTransportSecurity = 'max-age=63072000; includeSubDomains; preload'
 
 export function createEncoreServer(
   api: (request: Request) => Promise<Response>,
-  options: { root?: string; executionTimeoutMs?: number } = {},
+  options: {
+    root?: string
+    executionTimeoutMs?: number
+    // MU1: WebSocket upgrade handling for the party chat transport. Session
+    // authentication, membership gating and frame caps live in the upgrade
+    // handler; the HTTP security headers and body-limit discipline below are
+    // unchanged.
+    onUpgrade?: (request: IncomingMessage, socket: Duplex, head: Buffer) => void
+  } = {},
 ): Server {
   const root = resolve(options.root ?? 'ui/out')
   const executionTimeoutMs = options.executionTimeoutMs ?? 10000
@@ -151,6 +160,8 @@ export function createEncoreServer(
   server.keepAliveTimeout = 5000
   server.headersTimeout = 8000
   server.requestTimeout = 10000
+
+  if (options.onUpgrade) server.on('upgrade', options.onUpgrade)
 
   return server
 }
