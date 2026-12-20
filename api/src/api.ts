@@ -1688,12 +1688,23 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         }
         if (evidence.length === 0) continue
 
+        // Prefer room-scoped playback/request events; fall back to account plays.
         let lastRepresentedMs = 0
         try {
-          const plays = await trackPlayRepo.findByAccount(member.accountId, 1)
-          // track_plays does not expose play timestamps in the in-memory path;
-          // leave at 0 so least-recently-represented ties stay deterministic.
-          void plays
+          const events = await playbackEventRepo.findByAccount(member.accountId, 50)
+          for (const event of events) {
+            if (event.roomId !== room.id) continue
+            const ts = Date.parse(event.createdAt)
+            if (Number.isFinite(ts) && ts > lastRepresentedMs) lastRepresentedMs = ts
+          }
+          if (lastRepresentedMs === 0) {
+            const plays = await trackPlayRepo.findByAccount(member.accountId, 1)
+            const playedAt = plays[0]?.playedAt
+            if (playedAt) {
+              const ts = Date.parse(playedAt)
+              if (Number.isFinite(ts)) lastRepresentedMs = ts
+            }
+          }
         } catch {
           lastRepresentedMs = 0
         }

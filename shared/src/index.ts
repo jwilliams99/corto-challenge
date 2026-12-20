@@ -583,7 +583,7 @@ export type InsightRequest = z.infer<typeof insightRequestSchema>
 export const partySharingInputSchema = z
   .object({
     optedIn: z.boolean(),
-    itemKeys: z.array(z.string().max(128)).optional(),
+    itemKeys: z.array(z.string().max(128)).max(MAX_PROVIDER_RECENT_ITEMS).optional(),
   })
   .strict()
 export type PartySharingInput = z.infer<typeof partySharingInputSchema>
@@ -592,7 +592,8 @@ export const consensusCandidateSchema = z
   .object({
     track: roomTrackSchema,
     votes: z.number().int().min(1),
-    contributors: z.array(z.string().max(64)),
+    // Anonymous display labels only — never raw account IDs.
+    contributorLabels: z.array(z.string().max(64)).min(1),
     verifiedFactIds: z.array(z.string().max(64)),
     reason: z.string().max(300),
   })

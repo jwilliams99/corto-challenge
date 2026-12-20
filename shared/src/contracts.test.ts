@@ -10,6 +10,7 @@ import {
   features,
   listenbrainzConsentSchema,
   listeningResponseSchema,
+  MAX_PROVIDER_RECENT_ITEMS,
   partySchema,
   presetDjs,
   previewSchema,
@@ -913,12 +914,26 @@ test('Phase 8 MU7 party sharing and room consensus schemas validate shapes', () 
     partySharingInputSchema.safeParse({ optedIn: true, itemKeys: ['x'.repeat(129)] }).success,
     false,
   )
+  assert.equal(
+    partySharingInputSchema.safeParse({
+      optedIn: true,
+      itemKeys: Array.from({ length: MAX_PROVIDER_RECENT_ITEMS + 1 }, (_, i) => `k-${i}`),
+    }).success,
+    false,
+  )
+  assert.equal(
+    partySharingInputSchema.safeParse({
+      optedIn: true,
+      itemKeys: Array.from({ length: MAX_PROVIDER_RECENT_ITEMS }, (_, i) => `k-${i}`),
+    }).success,
+    true,
+  )
   assert.equal(partySharingInputSchema.safeParse({ optedIn: true, extra: true }).success, false)
 
   const candidate = {
     track: resolvedTrack,
     votes: 2,
-    contributors: ['acc-host', 'acc-guest'],
+    contributorLabels: ['Guest 1', 'Guest 2'],
     verifiedFactIds: ['f-sp-123-1'],
     reason: 'Shares artist credit with two consenting listeners.',
   }
@@ -926,6 +941,14 @@ test('Phase 8 MU7 party sharing and room consensus schemas validate shapes', () 
   assert.equal(consensusCandidateSchema.safeParse({ ...candidate, votes: 0 }).success, false)
   assert.equal(
     consensusCandidateSchema.safeParse({ ...candidate, reason: 'x'.repeat(301) }).success,
+    false,
+  )
+  assert.equal(
+    consensusCandidateSchema.safeParse({
+      ...candidate,
+      contributors: ['acc-host'],
+      contributorLabels: undefined,
+    }).success,
     false,
   )
   assert.equal(consensusCandidateSchema.safeParse({ ...candidate, extra: true }).success, false)

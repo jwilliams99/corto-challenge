@@ -92,7 +92,9 @@ test('two contributors with a common credit match award two votes and return rea
   assert.equal(result.consensusTrack?.id, 'sp-night-1')
   assert.equal(result.rankedCandidates.length, 1)
   assert.equal(result.rankedCandidates[0]?.votes, 2)
-  assert.deepEqual(result.rankedCandidates[0]?.contributors, ['acc-host', 'acc-guest'])
+  assert.deepEqual(result.rankedCandidates[0]?.contributorLabels, ['Guest 1', 'Guest 2'])
+  assert.ok(!JSON.stringify(result).includes('acc-host'))
+  assert.ok(!JSON.stringify(result).includes('acc-guest'))
   assert.ok(result.rankedCandidates[0]!.verifiedFactIds.length >= 1)
   assert.ok(result.rankedCandidates[0]!.reason.length > 0)
 })
@@ -116,6 +118,11 @@ test('non-consenting contributor is completely excluded from scoring', () => {
         accountId: 'acc-empty',
         evidence: [],
         optedIn: true,
+      },
+      {
+        // Fail-closed: undefined optedIn must not participate.
+        accountId: 'acc-unset',
+        evidence: [evidence('lb-3', 'Echo Chamber', 'The Afterhours')],
       },
     ],
     red,

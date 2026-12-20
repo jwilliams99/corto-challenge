@@ -3325,7 +3325,10 @@ test('POST /api/party/consensus ranks shared taste without mutating the queue', 
   assert.equal(consensus.consensusTrack?.id, 'sp-night-1')
   assert.equal(consensus.rankedCandidates[0]?.votes, 2)
   assert.equal(consensus.activeContributorsCount, 2)
-  assert.ok(!consensus.rankedCandidates[0]?.contributors.includes(silent.account.id))
+  assert.deepEqual(consensus.rankedCandidates[0]?.contributorLabels, ['Guest 1', 'Guest 2'])
+  assert.ok(!JSON.stringify(consensus).includes(host.account.id))
+  assert.ok(!JSON.stringify(consensus).includes(guest.account.id))
+  assert.ok(!JSON.stringify(consensus).includes(silent.account.id))
 
   const after = await (
     await stack.api(makeRequest('/api/party', { cookie: host.sessionCookie, token: room.guest }))

@@ -12,7 +12,7 @@ export type ConsensusContributor = {
   accountId: string
   evidence: Evidence[]
   lastRepresentedMs?: number
-  /** When false, the contributor is excluded entirely. Undefined defaults to opted in. */
+  /** Fail-closed: only explicit true participates. Undefined is excluded. */
   optedIn?: boolean
 }
 
@@ -20,8 +20,34 @@ export type RankConsensusOptions = {
   mutedTrackIds?: ReadonlySet<string>
 }
 
+type RankedInternal = {
+  track: RoomTrack
+  votes: number
+  voterIds: string[]
+  verifiedFactIds: string[]
+  reason: string
+  leastRepresentedMs: number
+}
+
 function isConnectingFact(kind: string): boolean {
   return kind === 'artist_credit_match' || kind === 'genre_bridge'
+}
+
+/** Stable anonymous labels for consenting voters (Guest 1, Guest 2, …). */
+function labelVoters(voterIds: readonly string[], labelByAccount: Map<string, string>): string[] {
+  return voterIds.map((id) => labelByAccount.get(id) ?? 'Guest')
+}
+
+function assignGuestLabels(active: readonly ConsensusContributor[]): Map<string, string> {
+  const labels = new Map<string, string>()
+  let index = 1
+  for (const contributor of active) {
+    if (!labels.has(contributor.accountId)) {
+      labels.set(contributor.accountId, `Guest ${index}`)
+      index += 1
+    }
+  }
+  return labels
 }
 
 /**
@@ -29,6 +55,7 @@ function isConnectingFact(kind: string): boolean {
  * verified credit or genre connection. Awards at most one vote per person.
  * Ties prefer the candidate that connects the least recently represented
  * contributor. Host confirmation remains separate; this never mutates the queue.
+ * Public candidate payloads expose anonymous contributorLabels only.
  */
 export function rankConsensusCandidates(
   roomId: string,
@@ -39,7 +66,7 @@ export function rankConsensusCandidates(
 ): RoomConsensus {
   const active = contributors.filter(
     (contributor) =>
-      contributor.optedIn !== false &&
+      contributor.optedIn === true &&
       Array.isArray(contributor.evidence) &&
       contributor.evidence.length > 0,
   )
@@ -57,8 +84,9 @@ export function rankConsensusCandidates(
   const muted = options.mutedTrackIds ?? new Set<string>()
   const currentId = currentTrack?.id
   const pool = candidatePool.filter((track) => track.id !== currentId && !muted.has(track.id))
+  const labelByAccount = assignGuestLabels(active)
 
-  const ranked: ConsensusCandidate[] = []
+  const ranked: RankedInternal[] = []
   for (const track of pool) {
     const voters: string[] = []
     const factIds: string[] = []
@@ -84,18 +112,19 @@ export function rankConsensusCandidates(
     ranked.push({
       track,
       votes: voters.length,
-      contributors: voters,
+      voterIds: voters,
       verifiedFactIds: factIds,
       reason: renderVerifiedReason(connectingFacts).slice(0, 300),
+      leastRepresentedMs,
     })
   }
 
   ranked.sort((a, b) => {
     if (b.votes !== a.votes) return b.votes - a.votes
     // Prefer the candidate whose connecting contributors were represented longest ago.
-    const leastA = minRepresented(a, active)
-    const leastB = minRepresented(b, active)
-    if (leastA !== leastB) return leastA - leastB
+    if (a.leastRepresentedMs !== b.leastRepresentedMs) {
+      return a.leastRepresentedMs - b.leastRepresentedMs
+    }
     return a.track.id.localeCompare(b.track.id)
   })
 
@@ -109,24 +138,19 @@ export function rankConsensusCandidates(
     })
   }
 
+  const rankedCandidates: ConsensusCandidate[] = ranked.map((entry) => ({
+    track: entry.track,
+    votes: entry.votes,
+    contributorLabels: labelVoters(entry.voterIds, labelByAccount),
+    verifiedFactIds: entry.verifiedFactIds,
+    reason: entry.reason,
+  }))
+
   return roomConsensusSchema.parse({
     roomId,
-    consensusTrack: ranked[0]!.track,
-    rankedCandidates: ranked,
+    consensusTrack: rankedCandidates[0]!.track,
+    rankedCandidates,
     activeContributorsCount: active.length,
     status: 'ready',
   })
-}
-
-function minRepresented(
-  candidate: ConsensusCandidate,
-  active: readonly ConsensusContributor[],
-): number {
-  let min = Number.POSITIVE_INFINITY
-  for (const accountId of candidate.contributors) {
-    const contributor = active.find((entry) => entry.accountId === accountId)
-    const value = contributor?.lastRepresentedMs ?? 0
-    if (value < min) min = value
-  }
-  return min
 }
