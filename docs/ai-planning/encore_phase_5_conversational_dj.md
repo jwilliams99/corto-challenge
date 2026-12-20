@@ -481,23 +481,23 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 
 - PR merged to `main`: PR #207, merge commit `5f38fbdeaff5b7267f74e9a712f6dc17d3771fdb` (20 December 2026).
 
-### 🟡 📥 MU2b · Playlist-derived preference evidence (Decision B ingestion)
+### 🔎 📥 MU2b · Playlist-derived preference evidence (Decision B ingestion)
 
 ### Status
 
-🟡 In Progress
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P5.2b
-  Status: ⏳ In Progress
+  Status: 🔎 Under Review
   Implementation action: Build the bounded playlist-evidence pipeline under the owner-accepted Decision B deviation: synced playlist metadata (MU0d) becomes preference signals (genre affinities, artist signals per playlist) supplied as model-eligible evidence to `recommendNext` and the conversational engine, reusing the existing evidence-ID validation pattern; strict bounds via shared constants; server-side kill-switch config flag disabling playlist evidence without a redeploy; aggregate-only audit of evidence categories sent (no raw playlist content in logs); treat playlist names and track metadata as untrusted prompt input (injection vector 2); reconcile `providerPolicy` in `api/src/providers/index.ts` (playlist-derived sources become `aiEligible` within the narrow scope; every other Spotify surface stays display-only) and update the README data-boundaries section; red-first forbidden-surface tests proving recently-played, liked-songs and search metadata never enter model input (unique-marker tests). Re-present the Decision B terms risk to the owner at this merge-unit gate.
   Verification action: Red-first forbidden-surface marker tests; playlist-evidence validation tests (bounded, kill-switch off/on); injection-guard tests with hostile playlist names; audit-log tests asserting aggregate-only output; providerPolicy contract tests; `npm run check`.
-  Evidence: pending
+  Evidence: Red-first commit `76bc4d6` ([tdd-red], 3 files: `api/src/dj/playlist-evidence.test.ts`, `api/src/providers/providers.test.ts`, `shared/src/contracts.test.ts`; red failures observed: `ERR_MODULE_NOT_FOUND` for `api/src/dj/playlist-evidence.ts`, missing `providerPolicy.spotifyPlaylistDerived`, `evidenceSchema` rejecting `spotify_playlist`, missing `MAX_PLAYLIST_EVIDENCE_SIGNALS`). Green implementation commit `ec1f360`: added `MAX_PLAYLIST_EVIDENCE_SIGNALS` (10) and `MAX_PLAYLIST_GENRE_SIGNALS` (5) to `@encore/contracts` (`shared/src/index.ts`); widened `evidenceSchema` source to accept `spotify_playlist`; reconciled `providerPolicy` in `api/src/providers/index.ts` with `spotifyPlaylistDerived: { usage: 'ai_eligible', aiEligible: true, playable: false }` while general `spotify` stays `display_only`; implemented `api/src/dj/playlist-evidence.ts` with `extractPlaylistPreferenceSignals`, `isPlaylistEvidenceEnabled`, `auditEvidenceCategories`, and untrusted input sanitization; enforced server-side kill-switch config flag `ENCORE_PLAYLIST_EVIDENCE_ENABLED` defaulting to false and reverting to pre-ingestion evidence set when disabled; implemented aggregate-only audit logging of evidence categories with no raw playlist or track metadata in logs; wired playlist preference evidence and aggregate audit logging into `recommendNext` (`api/src/api.ts`) and conversational DJ engine (`api/src/dj/conversational.ts` and `api/src/server.ts`); updated `extractFacts` in `api/src/insights/verifier.ts` to attribute playlist tracks; updated README data-boundaries section; added red-first forbidden-surface marker tests verifying recently-played, liked-songs, and search metadata never reach model input. DB-touching suites ran against scratch database `encore_mu2b_scratch` (`POSTGRES_DB` override, created via compose postgres psql and dropped on completion). Observed on 21 December 2026: `npm run check` exit 0 (Prettier format check, ESLint, TypeScript typecheck, duplication scan 0.69% below 5.0% threshold, 323/323 unit and integration tests passing, Next.js production build) and `npm run test:e2e` exit 0. Decision B terms risk re-presented to the owner at this gate.
 
 ### Validation boundary
 
-- With the kill-switch on, DJ proposals draw on playlist-derived preference evidence and remain grounded and bounded; with the kill-switch off, behaviour reverts to the pre-ingestion evidence set; no non-playlist Spotify surface reaches model input in any test; logs contain no raw playlist content; README and `providerPolicy` match the reconciled boundaries.
+- With the kill-switch on, DJ proposals draw on playlist-derived preference evidence and remain grounded and bounded; with the kill-switch off, behaviour reverts to the pre-ingestion evidence set; no non-playlist Spotify surface reaches model input in any test; logs contain no raw playlist content; README and `providerPolicy` match the reconciled boundaries. — Satisfied at commit `ec1f360`: all conditions are asserted by `api/src/dj/playlist-evidence.test.ts`, `api/src/providers/providers.test.ts`, `shared/src/contracts.test.ts`, and component/e2e suites.
 
 ### Merge boundary
 
@@ -571,20 +571,20 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 
 ## 📊 Verification matrix
 
-| Evidence required                                                                 | Merge unit | Current state  |
-| --------------------------------------------------------------------------------- | ---------- | -------------- |
-| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🟢 Complete    |
-| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🟢 Complete    |
-| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🟢 Complete    |
-| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | 🟢 Complete    |
-| Playlist sync, browse and room seeding within bounds                              | MU0d       | 🟢 Complete    |
-| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | 🟢 Complete    |
-| Persisted party chat with retention and deletion controls                         | MU1b       | 🟢 Complete    |
-| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | 🟢 Complete    |
-| Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | 🟡 In Progress |
-| Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started |
-| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started |
-| Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started |
+| Evidence required                                                                 | Merge unit | Current state   |
+| --------------------------------------------------------------------------------- | ---------- | --------------- |
+| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🟢 Complete     |
+| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🟢 Complete     |
+| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🟢 Complete     |
+| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | 🟢 Complete     |
+| Playlist sync, browse and room seeding within bounds                              | MU0d       | 🟢 Complete     |
+| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | 🟢 Complete     |
+| Persisted party chat with retention and deletion controls                         | MU1b       | 🟢 Complete     |
+| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | 🟢 Complete     |
+| Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | 🔎 Under Review |
+| Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started  |
+| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started  |
+| Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started  |
 
 ## ⚠️ Risks and unresolved decisions
 
