@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createAuth } from './auth.ts'
-import { createApi } from './api.ts'
+import { createApi, type PlayerTokenBucket } from './api.ts'
 import { json } from './test-utils.ts'
 
 const base = 'https://app.test'
@@ -24,6 +24,7 @@ function setup(
       tokenUrl?: string
       userInfoUrl?: string
     }
+    playerTokenBuckets?: Map<string, PlayerTokenBucket>
   } = {},
 ) {
   let now = 0
@@ -82,6 +83,7 @@ function setup(
       clientSecret: 'mb-secret',
       redirectUri: base + '/api/auth/musicbrainz/callback',
     },
+    playerTokenBuckets: options.playerTokenBuckets,
   })
   return {
     api,
@@ -1735,6 +1737,36 @@ test('GET /api/spotify/player-token rate-limits per account per minute', async (
     makeRequest('/api/spotify/player-token', { cookie: user.sessionCookie }),
   )
   assert.equal(nextMinute.status, 200)
+})
+
+// #162: the per-account rate-limit map must not retain buckets for elapsed
+// minutes; otherwise every account that ever requested a token leaks an entry
+// for the lifetime of the process.
+test('GET /api/spotify/player-token prunes rate-limit buckets from elapsed minutes (#162)', async () => {
+  const playerTokenBuckets = new Map<string, PlayerTokenBucket>()
+  const stack = setup({ playerTokenBuckets })
+  const first = await signIn(stack, 'bucket-first')
+  const second = await signIn(stack, 'bucket-second')
+
+  const firstRes = await stack.api(
+    makeRequest('/api/spotify/player-token', { cookie: first.sessionCookie }),
+  )
+  assert.equal(firstRes.status, 200)
+  assert.equal(playerTokenBuckets.size, 1, 'the requesting account holds a current-minute bucket')
+
+  // A different account requests in the next minute: the elapsed-minute bucket
+  // for the first account must be pruned rather than retained.
+  stack.advance(60000)
+  const secondRes = await stack.api(
+    makeRequest('/api/spotify/player-token', { cookie: second.sessionCookie }),
+  )
+  assert.equal(secondRes.status, 200)
+  assert.equal(
+    playerTokenBuckets.has(first.account.id),
+    false,
+    'buckets from elapsed minutes are not retained',
+  )
+  assert.equal(playerTokenBuckets.size, 1, 'only the current-minute bucket remains')
 })
 
 test('GET /api/spotify/player-token fails honestly when no Spotify access token is available', async () => {
