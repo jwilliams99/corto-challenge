@@ -478,6 +478,58 @@ test('migration 0006 creates room_tracks table reversibly', async () => {
   }
 })
 
+test('migration 0007 expands custom_djs.prompt to accommodate 4000 characters reversibly', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0007_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+
+  try {
+    await testDb.migrate.latest()
+
+    const accountId = 'acc_mig_0007'
+    await testDb('accounts').insert({
+      id: accountId,
+      spotify_id: 'sp_mig_0007',
+      name: 'Mig Test User',
+    })
+
+    const prompt4000 = 'x'.repeat(4000)
+    await testDb('custom_djs').insert({
+      id: 'dj_mig_0007',
+      account_id: accountId,
+      name: 'DJ Big Prompt',
+      prompt: prompt4000,
+      style: 'Techno',
+    })
+
+    const inserted = await testDb('custom_djs').where({ id: 'dj_mig_0007' }).first()
+    assert.ok(inserted)
+    assert.equal(inserted.prompt.length, 4000)
+
+    // Rollback single migration (0007) truncates and alters back to varchar(1000)
+    await testDb.migrate.down()
+    const rolledBack = await testDb('custom_djs').where({ id: 'dj_mig_0007' }).first()
+    assert.ok(rolledBack)
+    assert.equal(rolledBack.prompt.length, 1000)
+
+    // Re-migrating to latest alters back to TEXT and allows updating to 4000 chars again
+    await testDb.migrate.latest()
+    await testDb('custom_djs').where({ id: 'dj_mig_0007' }).update({ prompt: prompt4000 })
+    const reMigrated = await testDb('custom_djs').where({ id: 'dj_mig_0007' }).first()
+    assert.ok(reMigrated)
+    assert.equal(reMigrated.prompt.length, 4000)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
+
 test('migration 0008 creates playback_events table reversibly', async () => {
   const db = getDb()
   const schemaName = 'mig_test_0008_' + Date.now()
