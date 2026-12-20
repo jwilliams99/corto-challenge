@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   CHAT_MESSAGE_RETENTION_MS,
   MAX_ACTIVE_ROOMS_PER_OWNER,
@@ -423,7 +423,12 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         provider === 'listenbrainz'
           ? `${item.artist.trim().toLowerCase()}:${item.title.trim().toLowerCase()}`
           : item.id
-      const eventKey = `${provider}:${stableTrackId}:${playedAt.toISOString()}`
+      const rawKey = `${provider}:${stableTrackId}:${playedAt.toISOString()}`
+      // Bound event_key length within varchar(128) using deterministic SHA-256 hash for long credits (#240).
+      const eventKey =
+        rawKey.length <= 128
+          ? rawKey
+          : `${provider}:${createHash('sha256').update(rawKey).digest('hex')}`
       return {
         accountId,
         provider,

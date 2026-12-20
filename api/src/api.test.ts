@@ -2,7 +2,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createAuth } from './auth.ts'
 import { createApi, type PlayerTokenBucket } from './api.ts'
-import { InMemoryListeningEventRepository } from './repositories/listening-event-repository.ts'
+import { createDb, createDbConfig, getDb, closeDb } from './db/connection.ts'
+import { KnexAccountRepository, type AccountRepository } from './repositories/account-repository.ts'
+import {
+  KnexListeningEventRepository,
+  InMemoryListeningEventRepository,
+  type ListeningEventRepository,
+} from './repositories/listening-event-repository.ts'
 import { json } from './test-utils.ts'
 
 const base = 'https://app.test'
@@ -26,7 +32,8 @@ function setup(
       userInfoUrl?: string
     }
     playerTokenBuckets?: Map<string, PlayerTokenBucket>
-    listeningEventRepo?: InMemoryListeningEventRepository
+    listeningEventRepo?: ListeningEventRepository
+    accountRepo?: AccountRepository
   } = {},
 ) {
   let now = 0
@@ -54,6 +61,7 @@ function setup(
     redirectUri: base + '/api/auth/spotify/callback',
     fetcher: authFetcher,
     clock: () => now,
+    accountRepo: options.accountRepo,
   })
   const apiFetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -704,6 +712,70 @@ test('ListenBrainz event keys stay stable across positional id reordering', asyn
     'listenbrainz:stable artist:stable song:2024-03-15T12:00:00.000Z',
   )
   assert.equal(lbEvents.length, 2)
+})
+
+test('syncing a ListenBrainz listen with long artist and title bounds event_key and persists to PostgreSQL', async () => {
+  const db = getDb()
+  const schemaName = 'api_lb_long_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+  await testDb.migrate.latest()
+  const accountRepo = new KnexAccountRepository(testDb)
+  const listeningEventRepo = new KnexListeningEventRepository(testDb)
+
+  try {
+    const stack = setup({ accountRepo, listeningEventRepo })
+    const { sessionCookie, account } = await signIn(stack, 'events-long-lb')
+    await connectListenBrainz(stack, sessionCookie)
+
+    const longArtist = 'A'.repeat(150)
+    const longTitle = 'T'.repeat(150)
+
+    stack.setHandler(async (url) => {
+      if (url.startsWith('https://api.listenbrainz.org/1/user/')) {
+        return json({
+          payload: {
+            listens: [
+              {
+                listened_at: 1710504000,
+                track_metadata: {
+                  track_name: longTitle,
+                  artist_name: longArtist,
+                },
+              },
+            ],
+          },
+        })
+      }
+      throw new Error('unexpected URL ' + url)
+    })
+
+    const response = await stack.api(
+      makeRequest('/api/listening/listenbrainz', { cookie: sessionCookie }),
+    )
+    assert.equal(response.status, 200)
+
+    const events = await listeningEventRepo.findEventsByWindow(
+      account.id,
+      'listenbrainz',
+      new Date(0),
+      new Date('2099-01-01T00:00:00.000Z'),
+    )
+    console.log('DEBUG EVENTS LENGTH:', events.length, 'EVENT KEY:', events[0]?.eventKey)
+    assert.equal(events.length, 1)
+    assert.ok(events[0].eventKey.length <= 128)
+    assert.equal(events[0].eventKey.length, 77)
+    assert.ok(events[0].eventKey.startsWith('listenbrainz:'))
+    assert.equal(events[0].title, longTitle)
+    assert.equal(events[0].artist, longArtist)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
 })
 
 test('repeat plays of the same track at distinct timestamps create distinct listening_events', async () => {
