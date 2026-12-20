@@ -475,9 +475,14 @@ try {
     'ListenBrainz evidence should be sent to the model',
   )
   // Issue #173 (Queue path): a room transition the API rejects must record no
-  // host 'skip' telemetry. Inject a one-shot party/current failure, assert the
-  // departure stays unrecorded, then ask the DJ again so the real (successful)
-  // Queue transition below proceeds as before.
+  // host 'skip' telemetry. The DJ voice is switched off for this attempt so
+  // the announcement resolves deterministically in every environment: on
+  // voiceless headless runners a spoken announcement cancels the transition
+  // before it reaches the room update (issue #177's failure class), which
+  // would strand this injection. The voice is switched back on afterwards so
+  // the real (successful) Queue transition below proceeds exactly as before.
+  await hostPage.getByRole('button', { name: 'DJ voice: On' }).click()
+  await hostPage.getByRole('button', { name: 'DJ voice: Off' }).waitFor()
   await failNextPartyCurrentOnce(hostPage)
   await hostPage.getByRole('button', { name: 'Queue Two Past Midnight' }).click()
   await hostPage.getByText('Could not update this party.').waitFor()
@@ -493,6 +498,8 @@ try {
   )
   await hostPage.getByRole('button', { name: 'Ask DJ for next' }).click()
   await hostPage.getByRole('button', { name: 'Queue Two Past Midnight' }).waitFor()
+  await hostPage.getByRole('button', { name: 'DJ voice: Off' }).click()
+  await hostPage.getByRole('button', { name: 'DJ voice: On' }).waitFor()
   await hostPage.getByRole('button', { name: 'Queue Two Past Midnight' }).click()
   await hostPage
     .getByText(
