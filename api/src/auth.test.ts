@@ -51,7 +51,7 @@ test('start redirects to Spotify with PKCE, state and single-scope cookie', asyn
   assert.equal(location.searchParams.get('redirect_uri'), base + '/api/auth/spotify/callback')
   assert.equal(
     location.searchParams.get('scope'),
-    'user-read-recently-played user-library-read streaming user-read-email user-read-private user-modify-playback-state user-read-playback-state',
+    'user-read-recently-played user-library-read streaming user-read-email user-read-private user-modify-playback-state user-read-playback-state playlist-read-private',
   )
   assert.equal(location.searchParams.get('code_challenge_method'), 'S256')
   assert.match(location.searchParams.get('code_challenge') ?? '', /^[\w-]{43}$/)
@@ -93,7 +93,7 @@ test('reconsent redirects to Spotify with show_dialog and the full current scope
   assert.equal(location.searchParams.get('show_dialog'), 'true')
   assert.equal(
     location.searchParams.get('scope'),
-    'user-read-recently-played user-library-read streaming user-read-email user-read-private user-modify-playback-state user-read-playback-state',
+    'user-read-recently-played user-library-read streaming user-read-email user-read-private user-modify-playback-state user-read-playback-state playlist-read-private',
   )
   assert.equal(location.searchParams.get('code_challenge_method'), 'S256')
   assert.match(location.searchParams.get('code_challenge') ?? '', /^[\w-]{43}$/)

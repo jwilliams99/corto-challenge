@@ -13,6 +13,10 @@ import {
   type ResolvedSpotifyTrack,
   type ConnectionStatus,
   type ListeningResponse,
+  type Playlist,
+  type PlaylistsResponse,
+  type PlaylistSyncResponse,
+  type PlaylistTrack,
   type Recommendation,
   type UserProfile,
   type CustomDj,
@@ -53,6 +57,8 @@ import {
   resolveNextRoomDj,
   listenbrainzMessage,
   nextTrack,
+  playlistSyncMessage,
+  playlistTrackToRoomTrack,
   recommendationEvidenceLabel,
   recommendationSourceLabel,
   spotifyTrackUrl,
@@ -151,6 +157,13 @@ export default function Home() {
   const [listenbrainzError, setListenbrainzError] = useState('')
   const [shareForAi, setShareForAi] = useState(false)
   const [listenMessage, setListenMessage] = useState('')
+  // MU0d: synced Spotify playlists are display-and-seed data with user-driven
+  // deletion controls; their content never reaches the model in this merge unit.
+  const [playlists, setPlaylists] = useState<Playlist[] | null>(null)
+  const [playlistsError, setPlaylistsError] = useState('')
+  const [playlistsMessage, setPlaylistsMessage] = useState('')
+  const [playlistsBusy, setPlaylistsBusy] = useState(false)
+  const [playlistsReconsent, setPlaylistsReconsent] = useState(false)
   const [playbackStatus, setPlaybackStatus] = useState('')
   const [voiceEnabled, setVoiceEnabled] = useState(true)
   const [announcement, setAnnouncement] = useState<string | null>(null)
@@ -302,7 +315,15 @@ export default function Home() {
     const outcome = new URLSearchParams(location.search).get('listenbrainz')
     setSpotifyError('')
     setListenbrainzError('')
+    setPlaylistsError('')
     setListenMessage(listenbrainzMessage(outcome))
+    call<PlaylistsResponse>('library/playlists')
+      .then((data) => {
+        if (active) setPlaylists(data.playlists)
+      })
+      .catch(() => {
+        if (active) setPlaylistsError('Synced playlists are unavailable.')
+      })
     call<ListeningResponse>('listening/spotify')
       .then((data) => {
         if (active) setSpotifyRecent(data)
@@ -664,6 +685,98 @@ export default function Home() {
     }
   }
 
+  // MU0d: playlist sync, browse and deletion controls. Insufficient-scope
+  // failures route the account through the MU0b re-consent path.
+  async function syncPlaylists() {
+    setPlaylistsBusy(true)
+    setPlaylistsError('')
+    setPlaylistsMessage('')
+    setPlaylistsReconsent(false)
+    try {
+      const result = await call<PlaylistSyncResponse>(
+        'library/spotify/playlists/sync',
+        undefined,
+        {},
+      )
+      const data = await call<PlaylistsResponse>('library/playlists')
+      setPlaylists(data.playlists)
+      setPlaylistsMessage(playlistSyncMessage(result.synced))
+    } catch (err: unknown) {
+      const message = (err as Error).message || ''
+      if (message.includes('playlist scopes')) setPlaylistsReconsent(true)
+      setPlaylistsError('Could not sync your Spotify playlists.')
+    } finally {
+      setPlaylistsBusy(false)
+    }
+  }
+
+  async function deleteAllPlaylists() {
+    try {
+      await call('library/playlists', undefined, undefined, 'DELETE')
+      setPlaylists([])
+      setPlaylistsMessage('Deleted your synced playlists.')
+    } catch {
+      setPlaylistsError('Could not delete your synced playlists.')
+    }
+  }
+
+  async function deletePlaylist(playlist: Playlist) {
+    try {
+      await call(
+        'library/playlists/' + encodeURIComponent(playlist.providerPlaylistId),
+        undefined,
+        undefined,
+        'DELETE',
+      )
+      setPlaylists((prev) =>
+        (prev ?? []).filter((item) => item.providerPlaylistId !== playlist.providerPlaylistId),
+      )
+      setPlaylistsMessage(`Deleted ${playlist.name} from your synced playlists.`)
+    } catch {
+      setPlaylistsError('Could not delete that playlist.')
+    }
+  }
+
+  // Playlist seeding creates a room through the same MU0a real-track contract
+  // as a resolved opener; queueing flows through the existing request path.
+  async function seedRoomFromPlaylist(track: PlaylistTrack) {
+    wait(true)
+    try {
+      const room = await call<Keys>('party', undefined, {
+        dj: selectedDj,
+        current: playlistTrackToRoomTrack(track),
+      })
+      setKeys(room)
+      keysRef.current = room
+      share(location.origin + '/#invite=' + room.guest)
+      tell(`Party started from your playlist with ${track.title}.`)
+      setTab('room')
+    } catch {
+      tell('Unable to create a party from that playlist track.')
+    } finally {
+      wait(false)
+    }
+  }
+
+  async function queueFromPlaylist(track: PlaylistTrack) {
+    const activeKeys = keysRef.current
+    if (!activeKeys) return
+    try {
+      const updated = await call<Party>('party/requests', activeKeys, {
+        track: playlistTrackToRoomTrack(track),
+      })
+      update(updated)
+      partyRef.current = updated
+      tell(
+        guest
+          ? `Requested ${track.title} from your playlist.`
+          : `Queued ${track.title} from your playlist.`,
+      )
+    } catch {
+      tell('Request unavailable. Check your invitation.')
+    }
+  }
+
   async function createDj() {
     if (!newDjName.trim()) {
       setDjMessage('Please provide a DJ name.')
@@ -784,6 +897,10 @@ export default function Home() {
       setConnection(undefined)
       setSpotifyRecent(null)
       setListenbrainzRecent(null)
+      setPlaylists(null)
+      setPlaylistsMessage('')
+      setPlaylistsError('')
+      setPlaylistsReconsent(false)
       setProfile(null)
       setCustomDjs([])
       setDjMessage('')
@@ -1213,6 +1330,79 @@ export default function Home() {
               {listenMessage && (
                 <p role="status" className="listen-message">
                   {listenMessage}
+                </p>
+              )}
+            </article>
+            <article className="listen-card playlists-card">
+              <h3>Spotify playlists · Display and seed</h3>
+              <small>
+                Sync your own Spotify playlists to browse them here and seed a room or the queue.
+                Playlist content is never sent to the model.
+              </small>
+              <div className="listen-actions">
+                <button className="next" disabled={playlistsBusy} onClick={syncPlaylists}>
+                  {playlistsBusy ? 'Syncing…' : 'Sync playlists'}
+                </button>
+                {playlists && playlists.length > 0 && (
+                  <button className="pill" onClick={deleteAllPlaylists}>
+                    Delete synced playlists
+                  </button>
+                )}
+              </div>
+              {playlistsError ? (
+                <p role="status">{playlistsError}</p>
+              ) : playlists ? (
+                playlists.length ? (
+                  <div className="playlist-list">
+                    {playlists.map((playlist) => (
+                      <div key={playlist.id} className="playlist-item">
+                        <div className="playlist-head">
+                          <h4>{playlist.name}</h4>
+                          <button
+                            className="pill"
+                            aria-label={`Delete playlist ${playlist.name}`}
+                            onClick={() => deletePlaylist(playlist)}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                        <ul className="listen-list">
+                          {playlist.tracks.map((track) => (
+                            <li key={track.id}>
+                              <span>{track.title}</span>
+                              <small>{track.artist} · via Spotify</small>
+                              {keys ? (
+                                <button className="next" onClick={() => queueFromPlaylist(track)}>
+                                  Queue {track.title}
+                                </button>
+                              ) : (
+                                <button
+                                  className="next"
+                                  onClick={() => seedRoomFromPlaylist(track)}
+                                >
+                                  Seed room with {track.title}
+                                </button>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p>No synced playlists yet.</p>
+                )
+              ) : (
+                <p>Loading synced playlists…</p>
+              )}
+              {playlistsReconsent && (
+                <a className="reconsent" href={SPOTIFY_RECONSENT_PATH}>
+                  Update Spotify permissions <span aria-hidden="true">↗</span>
+                </a>
+              )}
+              {playlistsMessage && (
+                <p role="status" className="listen-message">
+                  {playlistsMessage}
                 </p>
               )}
             </article>

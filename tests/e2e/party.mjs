@@ -40,6 +40,26 @@ const apiFetcher = async (input, init) => {
       ],
     })
   }
+  // MU0d: playlist browse data for the host journey (display-and-seed only).
+  if (url.startsWith('https://api.spotify.com/v1/me/playlists')) {
+    return json({ items: [{ id: 'pl-host-road', name: 'Host Road Trip' }] })
+  }
+  if (url.includes('/v1/playlists/pl-host-road/tracks')) {
+    return json({
+      items: [
+        {
+          track: {
+            id: 'sp-road-1',
+            uri: 'spotify:track:sp-road-1',
+            name: 'Open Highway',
+            artists: [{ name: 'The Cartographers' }],
+            preview_url: null,
+            duration_ms: 205000,
+          },
+        },
+      ],
+    })
+  }
   if (url.startsWith('https://api.listenbrainz.org/')) {
     return json({
       payload: {
@@ -504,6 +524,18 @@ try {
   await guestPage.getByText('Requested').waitFor()
   await hostPage.locator('.queue').getByText('Red Lights').waitFor()
 
+  // MU0d: the host syncs Spotify playlists, browses them with attribution and
+  // queues a playlist track into the room through the real-track contract.
+  await hostPage.locator('nav').getByRole('button', { name: 'Listening', exact: true }).click()
+  await hostPage.getByRole('button', { name: 'Sync playlists' }).click()
+  await hostPage.getByText('Synced 1 playlist from Spotify.').waitFor()
+  await hostPage.getByRole('heading', { name: 'Host Road Trip' }).waitFor()
+  await hostPage.getByText('The Cartographers · via Spotify').waitFor()
+  await hostPage.getByRole('button', { name: 'Queue Open Highway' }).click()
+  await hostPage.getByText('Queued Open Highway from your playlist.').waitFor()
+  await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
+  await hostPage.locator('.queue').getByText('Open Highway').waitFor()
+
   // Host plays the first queued request
   await hostPage.getByRole('button', { name: 'Next ↠' }).click()
   await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
@@ -593,6 +625,29 @@ try {
   await demoPage.locator('.listen-list').getByText('Red Lights').waitFor()
   await demoPage.getByRole('button', { name: 'Disable AI sharing' }).waitFor()
 
+  // MU0d: demo playlist browse-and-seed journey — sync, browse with
+  // attribution, seed a room, queue a second track, then delete everything
+  // again. All simulated locally with zero external calls.
+  await demoPage.getByRole('button', { name: 'Sync playlists' }).click()
+  await demoPage.getByText('Synced 2 playlists from Spotify.').waitFor()
+  await demoPage.getByRole('heading', { name: 'Late Night Drive' }).waitFor()
+  await demoPage.getByText('Morning Commute').waitFor()
+  await demoPage.getByText('Nigel Stanford · via Spotify').waitFor()
+  await demoPage.getByRole('button', { name: 'Seed room with Solar Echoes' }).click()
+  await demoPage.locator('.hero h1').getByText('Solar Echoes').waitFor()
+  await demoPage.getByText('Party started from your playlist with Solar Echoes.').waitFor()
+  await demoPage.locator('nav').getByRole('button', { name: 'Listening', exact: true }).click()
+  await demoPage.getByRole('button', { name: 'Queue Resonance' }).click()
+  await demoPage.getByText('Queued Resonance from your playlist.').waitFor()
+  await demoPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
+  await demoPage.locator('.queue').getByText('Resonance').waitFor()
+  await demoPage.getByRole('button', { name: 'End party' }).click()
+  await demoPage.getByText('Party closed. The link has expired.').waitFor()
+  await demoPage.locator('nav').getByRole('button', { name: 'Listening', exact: true }).click()
+  await demoPage.getByRole('button', { name: 'Delete synced playlists' }).click()
+  await demoPage.getByText('Deleted your synced playlists.').waitFor()
+  await demoPage.getByText('No synced playlists yet.').waitFor()
+
   // MU0b: demo mode refuses player tokens honestly, never loads the SDK and labels
   // its simulated playback correctly (zero external calls).
   await demoPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
@@ -618,7 +673,7 @@ try {
   )
 
   console.log(
-    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, host and guest transport controls with actor-attributed telemetry, verified guest preview clips, honest preview degradation, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, evaluator demo mode',
+    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, host and guest transport controls with actor-attributed telemetry, verified guest preview clips, honest preview degradation, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, playlist browse-and-seed with deletion controls, evaluator demo mode',
   )
   await Promise.all([
     hostContext.close(),
