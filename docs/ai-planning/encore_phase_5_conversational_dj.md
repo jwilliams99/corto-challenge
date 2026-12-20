@@ -368,16 +368,19 @@ takes the next free number, recording the actual name in its evidence.
 
 - PR merged to `main`: PR #158, merge commit `3cb859d` (20 December 2026).
 
-### ⚪ 🎛️ MU0c · Real-track room UI, player controls and synth excision
+### 🟡 🎛️ MU0c · Real-track room UI, player controls and synth excision
 
 ### Status
 
-⚪ Not Started
+🟡 In Progress
+
+MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-real-track-ui`
+(base `c98fbcd`, the merge of PR #164), following the merged completion of MU0a, MU0b and MU0e.
 
 ### Implementation steps
 
 - Step: P5.0c
-  Status: ⚪ Not Started
+  Status: ⏳ In Progress
   Implementation action: Rebuild the room view around real tracks: Queue action for resolved real-song recommendations (today the button renders only on catalogue matches in `ui/app/page.tsx`); room and queue rendering of real-track metadata with Spotify attribution; artwork independent of catalogue colour/root fields; remove the `playLoop` synth engine and the static demo disclaimer copy; add player transport controls (play/pause/resume/skip/volume) on the shared room player for the host and joined guests, emitting actor-attributed events through the MU0e contract; queue acceptance remains host-authoritative; guest playback tiers (Audio Preview Clip → honest labelled "playback unavailable"); announcement sequencing intact against SDK playback; guest-context e2e journeys covering custom-DJ-hosted rooms, closing issue #139.
   Verification action: Component tests for real-track rendering, fallback tiers and transport controls; telemetry emission tests (host and guest actor classes); Playwright journeys for the host real-track queue transition, the guest view of a real-track room including custom-DJ hosting, and the demo-mode journey; `npm run check` and `npm run test:e2e`.
   Evidence: pending
@@ -573,7 +576,7 @@ takes the next free number, recording the actual name in its evidence.
 | Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🟢 Complete    |
 | Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🟢 Complete    |
 | Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🟢 Complete    |
-| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | ⚪ Not Started |
+| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | 🟡 In Progress |
 | Playlist sync, browse and room seeding within bounds                              | MU0d       | ⚪ Not Started |
 | Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | ⚪ Not Started |
 | Persisted party chat with retention and deletion controls                         | MU1b       | ⚪ Not Started |
