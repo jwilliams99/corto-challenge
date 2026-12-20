@@ -545,6 +545,103 @@ test('history deletion purges durable listening_events for the account', async (
   )
 })
 
+test('provider listening sync writes durable listening_events', async () => {
+  const listeningEventRepo = new InMemoryListeningEventRepository()
+  const stack = setup({ listeningEventRepo })
+  const { sessionCookie, account } = await signIn(stack, 'events-sync')
+
+  stack.setHandler(async (url) => {
+    if (url.startsWith('https://api.spotify.com/v1/me/player/recently-played')) {
+      return json({
+        items: [
+          {
+            track: {
+              id: 'sp-evt-1',
+              name: 'Event Song',
+              artists: [{ name: 'Event Artist' }],
+            },
+          },
+        ],
+      })
+    }
+    if (url.startsWith('https://api.listenbrainz.org/1/user/')) {
+      return json({
+        payload: {
+          listens: [
+            {
+              track_metadata: {
+                track_name: 'LB Event Song',
+                artist_name: 'LB Event Artist',
+              },
+            },
+          ],
+        },
+      })
+    }
+    throw new Error('unexpected URL ' + url)
+  })
+
+  const spotifyRes = await stack.api(
+    makeRequest('/api/listening/spotify', { cookie: sessionCookie }),
+  )
+  assert.equal(spotifyRes.status, 200)
+  const spotifyEvents = await listeningEventRepo.findEventsByWindow(
+    account.id,
+    'spotify',
+    new Date(0),
+    new Date('2099-01-01T00:00:00.000Z'),
+  )
+  assert.equal(spotifyEvents.length, 1)
+  assert.equal(spotifyEvents[0].trackId, 'sp-evt-1')
+  assert.equal(spotifyEvents[0].title, 'Event Song')
+  assert.equal(spotifyEvents[0].eventKey, 'spotify:sp-evt-1')
+
+  await connectListenBrainz(stack, sessionCookie)
+  const lbRes = await stack.api(
+    makeRequest('/api/listening/listenbrainz', { cookie: sessionCookie }),
+  )
+  assert.equal(lbRes.status, 200)
+  const lbEvents = await listeningEventRepo.findEventsByWindow(
+    account.id,
+    'listenbrainz',
+    new Date(0),
+    new Date('2099-01-01T00:00:00.000Z'),
+  )
+  assert.equal(lbEvents.length, 1)
+  assert.equal(lbEvents[0].title, 'LB Event Song')
+  assert.equal(lbEvents[0].provider, 'listenbrainz')
+})
+
+test('party current track play writes durable listening_events', async () => {
+  const listeningEventRepo = new InMemoryListeningEventRepository()
+  const stack = setup({ listeningEventRepo })
+  const { sessionCookie, account } = await signIn(stack, 'events-play')
+  const room = await createRoom(stack, sessionCookie, { dj: 'Roxy', current: realTrack() })
+
+  const changeRes = await stack.api(
+    makeRequest('/api/party/current', {
+      method: 'POST',
+      cookie: sessionCookie,
+      hostKey: room.host,
+      token: room.guest,
+      body: { dj: 'Roxy', current: nightTrack() },
+    }),
+  )
+  assert.equal(changeRes.status, 200)
+
+  const events = await listeningEventRepo.findEventsByWindow(
+    account.id,
+    'encore',
+    new Date(0),
+    new Date('2099-01-01T00:00:00.000Z'),
+  )
+  assert.equal(events.length, 1)
+  assert.equal(events[0].trackId, 'sp-night-1')
+  assert.equal(events[0].title, 'Two Past Midnight')
+  assert.equal(events[0].artist, 'Juniper Signal')
+  assert.ok(events[0].eventKey.startsWith('encore:sp-night-1:'))
+})
+
 test('health is public and all app routes require a registered account', async () => {
   const stack = setup()
   const health = await stack.api(makeRequest('/api/health'))

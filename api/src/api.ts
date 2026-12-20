@@ -393,6 +393,44 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     clock,
     ...options.metaBrainz,
   })
+
+  // MU5: durable UTC listening events from provider sync and in-app plays.
+  const recordListeningEventsFromItems = async (
+    accountId: string,
+    provider: string,
+    items: ReadonlyArray<{
+      id: string
+      title: string
+      artist: string
+      playedAt?: string | Date | null
+    }>,
+  ) => {
+    if (items.length === 0) return
+    const events = items.map((item) => {
+      const rawPlayedAt =
+        item.playedAt instanceof Date
+          ? item.playedAt
+          : item.playedAt
+            ? new Date(item.playedAt)
+            : new Date(clock())
+      const playedAt = Number.isNaN(rawPlayedAt.getTime()) ? new Date(clock()) : rawPlayedAt
+      const trackId = item.id
+      const eventKey = item.playedAt
+        ? `${provider}:${trackId}:${playedAt.toISOString()}`
+        : `${provider}:${trackId}`
+      return {
+        accountId,
+        provider,
+        trackId,
+        title: item.title,
+        artist: item.artist,
+        playedAt,
+        eventKey,
+      }
+    })
+    await listeningEventRepo.recordEvents(events)
+  }
+
   const connectionStatus = (accountId: string) => {
     const connection = listening.get(accountId)
     return connectionStatusSchema.parse({
@@ -594,6 +632,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           const items = await spotifyRecent(accessToken, fetcher)
           try {
             await listeningItemRepo.upsertMany(account.id, 'spotify', items)
+            await recordListeningEventsFromItems(account.id, 'spotify', items)
           } catch {
             // Isolate persistence failures from provider display
           }
@@ -624,6 +663,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           const items = await listenbrainzRecent(connection.username, fetcher)
           try {
             await listeningItemRepo.upsertMany(account.id, 'listenbrainz', items)
+            await recordListeningEventsFromItems(account.id, 'listenbrainz', items)
           } catch {
             // Isolate persistence failures from provider display
           }
@@ -1344,6 +1384,20 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         source,
         parsed.data.current.genre ?? 'unknown',
       )
+      try {
+        const playedAt = new Date(now)
+        await listeningEventRepo.recordEvent({
+          accountId: account.id,
+          provider: 'encore',
+          trackId: parsed.data.current.id,
+          title: parsed.data.current.title,
+          artist: parsed.data.current.artist,
+          playedAt,
+          eventKey: `encore:${parsed.data.current.id}:${playedAt.toISOString()}`,
+        })
+      } catch {
+        // Isolate durable event persistence from party mutations
+      }
       await playbackEventRepo.recordEvent({
         roomId: room.id,
         accountId: account.id,
