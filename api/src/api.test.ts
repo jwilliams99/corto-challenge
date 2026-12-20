@@ -618,8 +618,92 @@ test('provider listening sync writes durable listening_events', async () => {
   assert.equal(lbEvents.length, 1)
   assert.equal(lbEvents[0].title, 'LB Event Song')
   assert.equal(lbEvents[0].provider, 'listenbrainz')
-  assert.equal(lbEvents[0].eventKey, 'listenbrainz:lb-1:2024-03-15T12:00:00.000Z')
+  assert.equal(
+    lbEvents[0].eventKey,
+    'listenbrainz:lb event artist:lb event song:2024-03-15T12:00:00.000Z',
+  )
   assert.equal(lbEvents[0].playedAt, '2024-03-15T12:00:00.000Z')
+})
+
+test('ListenBrainz event keys stay stable across positional id reordering', async () => {
+  const listeningEventRepo = new InMemoryListeningEventRepository()
+  const stack = setup({ listeningEventRepo })
+  const { sessionCookie, account } = await signIn(stack, 'events-lb-stable')
+
+  // First sync: target listen alone so the provider assigns id lb-1.
+  stack.setHandler(async (url) => {
+    if (url.startsWith('https://api.listenbrainz.org/1/user/')) {
+      return json({
+        payload: {
+          listens: [
+            {
+              listened_at: 1710504000,
+              track_metadata: {
+                track_name: 'Stable Song',
+                artist_name: 'Stable Artist',
+              },
+            },
+          ],
+        },
+      })
+    }
+    throw new Error('unexpected URL ' + url)
+  })
+
+  await connectListenBrainz(stack, sessionCookie)
+  const first = await stack.api(
+    makeRequest('/api/listening/listenbrainz', { cookie: sessionCookie }),
+  )
+  assert.equal(first.status, 200)
+  assert.equal((await first.json()).items[0].id, 'lb-1')
+
+  // Second sync: filler first so the same listen is assigned id lb-2.
+  stack.setHandler(async (url) => {
+    if (url.startsWith('https://api.listenbrainz.org/1/user/')) {
+      return json({
+        payload: {
+          listens: [
+            {
+              listened_at: 1710507600,
+              track_metadata: {
+                track_name: 'Filler Song',
+                artist_name: 'Filler Artist',
+              },
+            },
+            {
+              listened_at: 1710504000,
+              track_metadata: {
+                track_name: 'Stable Song',
+                artist_name: 'Stable Artist',
+              },
+            },
+          ],
+        },
+      })
+    }
+    throw new Error('unexpected URL ' + url)
+  })
+
+  const second = await stack.api(
+    makeRequest('/api/listening/listenbrainz', { cookie: sessionCookie }),
+  )
+  assert.equal(second.status, 200)
+  const secondItems = (await second.json()).items as Array<{ id: string; title: string }>
+  assert.equal(secondItems.find((item) => item.title === 'Stable Song')?.id, 'lb-2')
+
+  const lbEvents = await listeningEventRepo.findEventsByWindow(
+    account.id,
+    'listenbrainz',
+    new Date(0),
+    new Date('2099-01-01T00:00:00.000Z'),
+  )
+  const stableEvents = lbEvents.filter((event) => event.title === 'Stable Song')
+  assert.equal(stableEvents.length, 1)
+  assert.equal(
+    stableEvents[0].eventKey,
+    'listenbrainz:stable artist:stable song:2024-03-15T12:00:00.000Z',
+  )
+  assert.equal(lbEvents.length, 2)
 })
 
 test('repeat plays of the same track at distinct timestamps create distinct listening_events', async () => {

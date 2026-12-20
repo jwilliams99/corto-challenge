@@ -417,7 +417,13 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             : new Date(clock())
       const playedAt = Number.isNaN(rawPlayedAt.getTime()) ? new Date(clock()) : rawPlayedAt
       const trackId = item.id
-      const eventKey = `${provider}:${trackId}:${playedAt.toISOString()}`
+      // ListenBrainz item ids are positional (lb-1, lb-2); reordered syncs must
+      // not mint a new event_key for the same listen (#239).
+      const stableTrackId =
+        provider === 'listenbrainz'
+          ? `${item.artist.trim().toLowerCase()}:${item.title.trim().toLowerCase()}`
+          : item.id
+      const eventKey = `${provider}:${stableTrackId}:${playedAt.toISOString()}`
       return {
         accountId,
         provider,
