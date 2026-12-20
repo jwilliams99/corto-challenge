@@ -93,7 +93,8 @@ export async function playAnnouncement(
           synth.cancel()
           utterance.onend = null
           utterance.onerror = null
-          resolve({ spoken: false, cancelled: true, text: options.text })
+          // TTS timeout is degraded speech, not a cancellation of track playback.
+          resolve({ spoken: false, cancelled: false, text: options.text })
         }
       }, timeoutMs)
 
@@ -114,14 +115,16 @@ export async function playAnnouncement(
           synth.cancel()
           utterance.onend = null
           utterance.onerror = null
-          resolve({ spoken: false, cancelled: true, text: options.text })
+          // TTS failure is degraded speech, not a cancellation of track playback.
+          resolve({ spoken: false, cancelled: false, text: options.text })
         }
       }
 
       synth.speak(utterance)
     } catch {
       synth?.cancel()
-      resolve({ spoken: false, cancelled: true, text: options.text })
+      // Synthesis setup failure is degraded speech, not a cancellation.
+      resolve({ spoken: false, cancelled: false, text: options.text })
     }
   })
 }

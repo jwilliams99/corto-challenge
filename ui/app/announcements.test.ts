@@ -93,7 +93,7 @@ test('playAnnouncement silences speech and resolves immediately when voice-off t
   assert.equal(result.text, 'Luna: Playing deep cut.')
 })
 
-test('playAnnouncement handles utterance error without hanging track playback', async () => {
+test('playAnnouncement handles utterance error as degraded speech without cancelling track playback', async () => {
   const synth = new FakeSpeechSynthesis()
 
   const promise = playAnnouncement({
@@ -107,7 +107,7 @@ test('playAnnouncement handles utterance error without hanging track playback', 
 
   const result = await promise
   assert.equal(result.spoken, false)
-  assert.equal(result.cancelled, true)
+  assert.equal(result.cancelled, false)
 })
 
 test('cancelAnnouncement stops speech synthesis', () => {
@@ -116,7 +116,7 @@ test('cancelAnnouncement stops speech synthesis', () => {
   assert.equal(synth.cancelled, 1)
 })
 
-test('playAnnouncement cancels in-flight speech on timeout to prevent audio overlap', async () => {
+test('playAnnouncement times out as degraded speech without cancelling track playback', async () => {
   const synth = new FakeSpeechSynthesis()
   const promise = playAnnouncement({
     text: 'Roxy: Lengthy announcement.',
@@ -128,7 +128,7 @@ test('playAnnouncement cancels in-flight speech on timeout to prevent audio over
 
   const result = await promise
   assert.equal(result.spoken, false)
-  assert.equal(result.cancelled, true)
+  assert.equal(result.cancelled, false)
   assert.equal(synth.cancelled, 2, 'Must call cancel on timeout to silence speech')
   assert.equal(synth.spoken[0].onend, null, 'Must detach onend handler on timeout')
 })
@@ -209,4 +209,41 @@ test('executeQueueTransition clears status and aborts before track change or pla
 
   assert.equal(result.success, false)
   assert.deepEqual(callOrder, ['stopPriorAudio', 'playAnnouncement', 'status:'])
+})
+
+test('executeQueueTransition still initiates playback when announcement fails or times out as degraded speech', async () => {
+  const callOrder: string[] = []
+
+  const result = await executeQueueTransition({
+    announcementText: 'Roxy announcing Sun Room: Great song.',
+    voiceEnabled: true,
+    stopPriorAudio: () => {
+      callOrder.push('stopPriorAudio')
+    },
+    playAnnouncement: async () => {
+      callOrder.push('playAnnouncement')
+      // TTS error/timeout: spoken false, cancelled false — queue must continue.
+      return { cancelled: false }
+    },
+    changeTrack: async () => {
+      callOrder.push('changeTrack')
+    },
+    initiatePlayback: async () => {
+      callOrder.push('initiatePlayback')
+      return { label: 'Playing via Spotify Web Playback (Premium)' }
+    },
+    isStale: () => false,
+    onStatus: (status) => {
+      callOrder.push(`status:${status}`)
+    },
+  })
+
+  assert.equal(result.success, true)
+  assert.deepEqual(callOrder, [
+    'stopPriorAudio',
+    'playAnnouncement',
+    'changeTrack',
+    'initiatePlayback',
+    'status:Playing via Spotify Web Playback (Premium)',
+  ])
 })
