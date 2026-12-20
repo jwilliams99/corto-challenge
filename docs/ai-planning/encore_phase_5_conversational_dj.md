@@ -692,3 +692,26 @@ takes the next free number, recording the actual name in its evidence.
   properties by the owner clarification itself
 - Approved date: 2026-12-20 12:12 Australia/Sydney (2026-12-20T01:12:21Z UTC); clarification ~2026-12-20 12:33
   Australia/Sydney (~2026-12-20T01:33Z UTC)
+
+### Parallel merge-unit execution
+
+- Date: 2026-12-20 14:17 Australia/Sydney (2026-12-20T03:17:35Z UTC)
+- Recorded by: Oz agent (Warp)
+- Deviation: Phase 5 merge units may execute in parallel instead of strict sequence, beginning with MU0b concurrently
+  with MU0e once PR #143 (MU0a) merges to main. Each parallel implementer works in its own git worktree on its own
+  branch cut from the updated main. PRs with overlapping files (notably `api/src/api.ts` and `api/src/server.ts`)
+  merge staggered: the second branch must be rebased onto the new main and re-verified (`npm run check`, plus
+  `npm run test:e2e` where browser behaviour changed) against the exact rebased commit before its own merge.
+  Migration numbers are pre-assigned to avoid collisions: MU0e takes `0007_playback_events`, MU0d takes
+  `0008_spotify_playlists` and MU1b takes `0009_chat_messages` (MU0a consumed `0006_room_tracks`). Implementers
+  whose trees diverge from the shared compose Postgres migration catalogue run their suites against a scratch
+  database per the AGENTS.md shared-development-database rule.
+- Reason: Owner direction to accelerate Phase 5 delivery in conversation on 20 December 2026
+  ("lets implemtn 1, 2, 4, 5", 2026-12-20T03:14:55Z; orchestration plan approved with "approved, proceed",
+  2026-12-20T03:17:35Z). The development-process rules require parallelism within a phase to be explicitly
+  justified in the approved plan.
+- Impact: The merge-units execution-order note in this plan; branch and PR sequencing for MU0b and MU0e; later
+  merge units' migration filenames; the AGENTS.md verification and handover conventions (companion commit).
+- Requires approval: yes
+- Approved by: Jason Williams
+- Approved date: 2026-12-20 14:17 Australia/Sydney (2026-12-20T03:17:35Z UTC)
