@@ -412,16 +412,16 @@ takes the next free number, recording the actual name in its evidence.
 
 - PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### ⚪ 🌉 MU1 · WebSocket party chat transport and presence
+### 🟡 🌉 MU1 · WebSocket party chat transport and presence
 
 ### Status
 
-⚪ Not Started
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P5.1
-  Status: ⚪ Not Started
+  Status: ⏳ In Progress
   Implementation action: Add the WebSocket chat surface to `api` (the app's first): session-authenticated connections using hashed session keys; room-scoped channels bound to the persisted rooms and memberships from Phase 3; relay of human-to-human and DJ messages; human presence counting per room with a settled-presence grace window; per-connection rate limits and frame-size caps aligned with `MAX_HTTP_BODY_BYTES`; shared message and frame-envelope schemas in `shared/src/index.ts` (`DjChatMessage` with human and DJ senders, room binding and parsed mentions; `DjChatResponse`).
   Verification action: Transport integration tests covering positive authorisation, negative authorisation and room scope-leak; rate-limit and abuse tests; presence-flap tests against the grace window; `npm run check`.
   Evidence: pending
@@ -575,7 +575,7 @@ takes the next free number, recording the actual name in its evidence.
 | Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🟢 Complete     |
 | Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | ⚪ Not Started  |
 | Playlist sync, browse and room seeding within bounds                              | MU0d       | 🔎 Under Review |
-| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | ⚪ Not Started  |
+| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | 🟡 In Progress  |
 | Persisted party chat with retention and deletion controls                         | MU1b       | ⚪ Not Started  |
 | Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started  |
 | Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started  |
