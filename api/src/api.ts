@@ -105,6 +105,11 @@ import type { Auth } from './auth.ts'
 import { isTrustedOrigin } from './auth.ts'
 
 type ListeningConnection = { username: string; shareForAi: boolean }
+// Per-account minute bucket for the player-token exchange (MU0b).
+export type PlayerTokenBucket = { minute: number; count: number }
+// #147: an issued recommendation held per room so a later current-track
+// transition matches it without any client assertion; expires with the room TTL.
+export type PendingRecommendation = { trackId: string; expiresAt: number }
 export type ApiOptions = {
   clock?: () => number
   fetcher?: typeof fetch
@@ -123,6 +128,10 @@ export type ApiOptions = {
   mutedTrackRepo?: MutedTrackRepository
   playbackEventRepo?: PlaybackEventRepository
   playlistRepo?: PlaylistRepository
+  // Process-local stores are injectable so their sweep behaviour is testable
+  // (#159, #162); production callers use the defaults.
+  playerTokenBuckets?: Map<string, PlayerTokenBucket>
+  pendingRecommendations?: Map<string, PendingRecommendation>
 }
 
 const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
@@ -289,12 +298,9 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const playlistRepo = options.playlistRepo ?? new InMemoryPlaylistRepository()
   const listening = new Map<string, ListeningConnection>()
   const initializedDemoAccounts = new Set<string>()
-  // Per-account minute buckets for the player-token exchange (MU0b).
-  const playerTokenBuckets = new Map<string, { minute: number; count: number }>()
-  // #147: acceptance attribution is derived server-side. An issued recommendation
-  // is held per room (process-local, expiring with the room TTL) so a later
-  // current-track transition matches it without any client assertion.
-  const pendingRecommendations = new Map<string, { trackId: string; expiresAt: number }>()
+  const playerTokenBuckets = options.playerTokenBuckets ?? new Map<string, PlayerTokenBucket>()
+  const pendingRecommendations =
+    options.pendingRecommendations ?? new Map<string, PendingRecommendation>()
   const metaBrainz = createMetaBrainz({
     clientId: '',
     clientSecret: '',
