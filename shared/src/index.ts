@@ -22,9 +22,6 @@ export const previewSchema = z.object({
 })
 export type Preview = z.infer<typeof previewSchema>
 
-export const modes = ['Roxy', 'Luna', 'Frankie'] as const
-export type DJ = (typeof modes)[number]
-
 // Resolved, playable real tracks. Rooms carry Spotify tracks only (MU0a); the
 // provider policy keeps display data, AI evidence and playable audio separate.
 export const roomTrackSchema = z
