@@ -6,6 +6,7 @@ import {
   MAX_TOTAL_ACTIVE_ROOMS,
   PARTY_TTL_MS,
   PLAYBACK_EVENT_RETENTION_MS,
+  PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE,
   PROVIDER_TIMEOUT_MS,
   changeSchemaWithRevision,
   connectionStatusSchema,
@@ -14,6 +15,7 @@ import {
   listenbrainzConsentSchema,
   listeningResponseSchema,
   partySchema,
+  playFailureResponseSchema,
   playbackEventInputSchema,
   playbackEventSchema,
   previewSchema,
@@ -26,8 +28,11 @@ import {
   muteTrackInputSchema,
   resolveTrackInputSchema,
   playSpotifyInputSchema,
+  playerTokenResponseSchema,
   type Evidence,
   type PlaybackActorClass,
+  type PlaybackFailureReason,
+  type PlayFailureResponse,
   type Recommendation,
   type RoomTrack,
 } from '@encore/contracts'
@@ -171,6 +176,41 @@ const safeFallback = (input: RecommendationInput, reason: string): Recommendatio
 const noCandidates = () =>
   error(409, 'No candidate tracks available; seed the room by resolving or requesting tracks first')
 
+// MU0b (issue #120): upstream Spotify playback failures are discriminated instead of
+// being conflated into a single 403 "Premium required". Each class keeps an honest
+// status code and a bounded message.
+const playFailureMessage: Record<PlaybackFailureReason, string> = {
+  no_active_device: 'No active Spotify playback device found',
+  rate_limited: 'Spotify is rate-limiting playback; retry shortly',
+  insufficient_scope: 'Spotify permissions are missing playback scopes',
+  premium_required: 'Spotify playback requires Premium',
+  upstream_error: 'Spotify playback failed upstream',
+}
+const playFailureStatus: Record<PlaybackFailureReason, number> = {
+  no_active_device: 404,
+  rate_limited: 429,
+  insufficient_scope: 403,
+  premium_required: 403,
+  upstream_error: 502,
+}
+const playFailure = (reason: PlaybackFailureReason): PlayFailureResponse =>
+  playFailureResponseSchema.parse({
+    played: false,
+    reason,
+    error: playFailureMessage[reason],
+  })
+// Spotify signals insufficient scope with a 403 whose body mentions scopes; every
+// other 403 keeps the Premium semantics. The body is read defensively.
+async function classifyPlayFailure(res: Response): Promise<PlaybackFailureReason> {
+  if (res.status === 404) return 'no_active_device'
+  if (res.status === 429) return 'rate_limited'
+  if (res.status === 403) {
+    const body = await res.text().catch(() => '')
+    return /scope/i.test(body) ? 'insufficient_scope' : 'premium_required'
+  }
+  return 'upstream_error'
+}
+
 // One short-lived in-memory store per server. Invites are guest capabilities.
 // Hosts receive a second secret. Neither token belongs in a URL sent to the server.
 export function createApi(auth: Auth, options: ApiOptions = {}) {
@@ -189,6 +229,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const playbackEventRepo = options.playbackEventRepo ?? new InMemoryPlaybackEventRepository()
   const listening = new Map<string, ListeningConnection>()
   const initializedDemoAccounts = new Set<string>()
+  // Per-account minute buckets for the player-token exchange (MU0b).
+  const playerTokenBuckets = new Map<string, { minute: number; count: number }>()
   // #147: acceptance attribution is derived server-side. An issued recommendation
   // is held per room (process-local, expiring with the room TTL) so a later
   // current-track transition matches it without any client assertion.
@@ -500,6 +542,29 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       )
       return Response.json({ track })
     }
+    // MU0b: session-authenticated exchange that feeds the Web Playback SDK. The strict
+    // shared contract keeps the response data-minimal: only the short-lived access token.
+    if (path === '/api/spotify/player-token' && req.method === 'GET') {
+      if (isDemoAccount(account)) {
+        return error(409, 'Evaluator Demo Mode has no live Spotify playback')
+      }
+      const minute = Math.floor(clock() / 60000)
+      const bucket = playerTokenBuckets.get(account.id)
+      const count = bucket?.minute === minute ? bucket.count + 1 : 1
+      playerTokenBuckets.set(account.id, { minute, count })
+      if (count > PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE) {
+        return new Response(
+          JSON.stringify({ error: 'Too many player token requests; retry shortly' }),
+          {
+            status: 429,
+            headers: { 'content-type': 'application/json', 'retry-after': '60' },
+          },
+        )
+      }
+      const playerToken = await auth.accessToken(req)
+      if (!playerToken) return error(502, 'Spotify playback token unavailable')
+      return Response.json(playerTokenResponseSchema.parse({ token: playerToken }))
+    }
     if (path === '/api/spotify/play' && req.method === 'POST') {
       if (!isJson(req)) return error(415, 'Send JSON')
       const parsed = playSpotifyInputSchema.safeParse(await readJson(req))
@@ -523,20 +588,17 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
         })
         if (!playRes.ok) {
-          if (playRes.status === 404) {
-            return Response.json(
-              { played: false, error: 'No active Spotify playback device found' },
-              { status: 404 },
-            )
+          const reason = await classifyPlayFailure(playRes)
+          const headers: Record<string, string> = {}
+          if (reason === 'rate_limited') {
+            const retryAfter = playRes.headers.get('retry-after')
+            if (retryAfter) headers['retry-after'] = retryAfter
           }
-          return Response.json(
-            { played: false, error: 'Spotify playback requires Premium' },
-            { status: 403 },
-          )
+          return Response.json(playFailure(reason), { status: playFailureStatus[reason], headers })
         }
         return Response.json({ played: true })
       } catch {
-        return error(502, 'Failed to trigger Spotify playback')
+        return Response.json(playFailure('upstream_error'), { status: 502 })
       }
     }
     if (path.startsWith('/api/library')) {

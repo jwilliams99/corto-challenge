@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { getDb, closeDb } from '../db/connection.ts'
+import { createDb, createDbConfig, getDb, closeDb } from '../db/connection.ts'
 import { KnexAccountRepository } from './account-repository.ts'
 import { KnexRoomRepository } from './room-repository.ts'
 import {
@@ -72,11 +72,22 @@ test('InMemoryPlaybackEventRepository records, scopes and deletes playback event
 })
 
 test('KnexPlaybackEventRepository records, scopes, prunes and cascades playback events in PostgreSQL', async () => {
+  // Isolated schema (the migrations.test.ts pattern): a second suite calling
+  // migrate.latest() on the shared public schema races repositories.test.ts on
+  // a fresh database — concurrent CREATE TABLE knex_migrations collides with a
+  // duplicate pg_type key. Isolating keeps this suite independent and leaves no
+  // residue behind.
   const db = getDb()
-  await db.migrate.latest()
-  const accountRepo = new KnexAccountRepository(db)
-  const roomRepo = new KnexRoomRepository(db)
-  const repo = new KnexPlaybackEventRepository(db)
+  const schemaName = 'pbe_test_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+  await testDb.migrate.latest()
+  const accountRepo = new KnexAccountRepository(testDb)
+  const roomRepo = new KnexRoomRepository(testDb)
+  const repo = new KnexPlaybackEventRepository(testDb)
 
   try {
     const host = await accountRepo.upsertBySpotifyId('sp-pbe-host', 'Playback Host')
@@ -156,16 +167,11 @@ test('KnexPlaybackEventRepository records, scopes, prunes and cascades playback 
     assert.equal((await repo.findByAccount(host.id)).length, 1)
 
     // Room deletion cascades to playback events.
-    await db('rooms').where({ id: room.id }).delete()
+    await testDb('rooms').where({ id: room.id }).delete()
     assert.deepEqual(await repo.findByAccount(host.id), [])
   } finally {
-    const accounts = await db('accounts').whereIn('spotify_id', ['sp-pbe-host', 'sp-pbe-guest'])
-    if (accounts.length > 0) {
-      const ids = accounts.map((account) => account.id)
-      await db('playback_events').whereIn('account_id', ids).delete()
-      await db('rooms').whereIn('owner_id', ids).delete()
-      await db('accounts').whereIn('id', ids).delete()
-    }
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
     await closeDb()
   }
 })

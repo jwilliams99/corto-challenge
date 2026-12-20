@@ -29,6 +29,8 @@ const authFetcher = async (input, init) => {
 }
 
 let modelBody = ''
+let lastPlayUrl = ''
+let demoTokenRefusals = 0
 const apiFetcher = async (input, init) => {
   const url = String(input)
   if (url.startsWith('https://api.spotify.com/v1/me/player/recently-played')) {
@@ -99,6 +101,12 @@ const apiFetcher = async (input, init) => {
     })
   }
   if (url.includes('/api.spotify.com/v1/me/player/play')) {
+    lastPlayUrl = url
+    const authHeader = new Headers(init?.headers).get('authorization') ?? ''
+    if (authHeader === 'Bearer at-scoped') {
+      // Pre-scope-expansion session: upstream refuses with insufficient scope (issue #120).
+      return json({ error: { message: 'Insufficient client scope' } }, 403)
+    }
     return json({ status: 'ok' })
   }
   if (url === 'https://openrouter.ai/api/v1/chat/completions') {
@@ -168,7 +176,48 @@ apiHandler = async (request) => {
     else target.searchParams.set('code', mode)
     return new Response(null, { status: 302, headers: { location: target.toString() } })
   }
-  return encoreApi(request)
+  const response = await encoreApi(request)
+  if (url.pathname === '/api/spotify/player-token' && response.status === 409) {
+    demoTokenRefusals += 1
+  }
+  return response
+}
+
+// Mocked Web Playback SDK (MU0b): the browser journeys never load the real CDN script.
+// The mock records the session-bound token it receives and its disconnect lifecycle.
+function installMockSpotifySdk() {
+  window.__encorePlayerToken = undefined
+  window.__encoreDisconnected = false
+  window.__encorePlayer = undefined
+  class MockSpotifyPlayer {
+    constructor(options) {
+      this.options = options
+      this.listeners = {}
+      window.__encorePlayer = this
+    }
+    addListener(event, callback) {
+      ;(this.listeners[event] ??= []).push(callback)
+      return true
+    }
+    emit(event, data) {
+      for (const callback of this.listeners[event] ?? []) callback(data)
+    }
+    connect() {
+      this.options.getOAuthToken((token) => {
+        window.__encorePlayerToken = token
+      })
+      setTimeout(() => this.emit('ready', { device_id: 'e2e-device' }), 0)
+      return Promise.resolve(true)
+    }
+    disconnect() {
+      window.__encoreDisconnected = true
+      this.emit('disconnected')
+    }
+    setVolume() {
+      return Promise.resolve()
+    }
+  }
+  window.Spotify = { Player: MockSpotifyPlayer }
 }
 
 const { chromium, firefox } = await import('playwright')
@@ -219,6 +268,7 @@ async function mockSpotify(context, code, outcome = 'approve') {
 try {
   const hostContext = await browser.newContext({ viewport: { width: 1200, height: 900 } })
   await mockSpotify(hostContext, 'host')
+  await hostContext.addInitScript(installMockSpotifySdk)
   const hostPage = await hostContext.newPage()
   await hostPage.goto(base + '/')
   await hostPage.getByRole('link', { name: /Continue with Spotify/ }).click()
@@ -310,6 +360,16 @@ try {
     .waitFor()
   await hostPage.getByText('Playing via Spotify Web Playback (Premium)').waitFor()
   await hostPage.locator('.hero h1').getByText('Sun Room').waitFor()
+  // MU0b: playback targets the in-browser SDK device, fed by the session-bound token endpoint.
+  assert.ok(
+    lastPlayUrl.includes('device_id=e2e-device'),
+    'host playback must target the in-browser SDK device, got: ' + lastPlayUrl,
+  )
+  assert.equal(
+    await hostPage.evaluate(() => window.__encorePlayerToken),
+    'at-host',
+    'the SDK must receive the session-bound player token from the API',
+  )
 
   await hostPage.getByRole('button', { name: 'DJ voice: On' }).click()
   await hostPage.getByRole('button', { name: 'DJ voice: Off' }).waitFor()
@@ -353,6 +413,41 @@ try {
   await hostPage.getByRole('button', { name: 'Next ↠' }).click()
   await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
 
+  // MU0b: a pre-scope-expansion session gets honest labelling and a re-consent prompt,
+  // and room exit disposes the SDK device cleanly.
+  const scopedContext = await browser.newContext({ viewport: { width: 1200, height: 900 } })
+  await mockSpotify(scopedContext, 'scoped')
+  await scopedContext.addInitScript(installMockSpotifySdk)
+  await scopedContext.route('https://p.scdn.co/**', (route) => route.abort())
+  const scopedPage = await scopedContext.newPage()
+  await scopedPage.goto(base + '/')
+  await scopedPage.getByRole('link', { name: /Continue with Spotify/ }).click()
+  await scopedPage.getByText('User scoped').waitFor()
+  await scopedPage.getByLabel('Opener title').fill('Red Lights')
+  await scopedPage.getByLabel('Opener artist').fill('The Afterhours')
+  await scopedPage.getByRole('button', { name: 'Resolve & start party' }).click()
+  await scopedPage.locator('.hero h1').getByText('Red Lights').waitFor()
+  await scopedPage.waitForFunction(() => window.__encorePlayerToken === 'at-scoped')
+  await scopedPage.getByRole('button', { name: '▶ Play' }).click()
+  await scopedPage.getByText('Playing Spotify Audio Preview Clip (30s fallback)').waitFor()
+  await scopedPage.getByRole('link', { name: /Update Spotify permissions/ }).waitFor()
+  await scopedPage.getByRole('button', { name: 'End party' }).click()
+  await scopedPage.getByText('Party closed. The link has expired.').waitFor()
+  assert.equal(
+    await scopedPage.evaluate(() => window.__encoreDisconnected),
+    true,
+    'room exit must disconnect the SDK device',
+  )
+
+  // MU0b: sign-out disposes the host SDK device cleanly.
+  await hostPage.getByRole('button', { name: 'Sign out' }).click()
+  await hostPage.getByText('Signed out of Encore.').waitFor()
+  assert.equal(
+    await hostPage.evaluate(() => window.__encoreDisconnected),
+    true,
+    'sign-out must disconnect the SDK device',
+  )
+
   const deniedContext = await browser.newContext({ viewport: { width: 390, height: 844 } })
   await mockSpotify(deniedContext, 'denied', 'deny')
   const deniedPage = await deniedContext.newPage()
@@ -374,13 +469,30 @@ try {
   await demoPage.locator('.listen-list').getByText('Red Lights').waitFor()
   await demoPage.getByRole('button', { name: 'Disable AI sharing' }).waitFor()
 
+  // MU0b: demo mode refuses player tokens honestly, never loads the SDK and labels
+  // its simulated playback correctly (zero external calls).
+  await demoPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
+  await demoPage.getByLabel('Opener title').fill('Solar Echoes')
+  await demoPage.getByLabel('Opener artist').fill('Nigel Stanford')
+  await demoPage.getByRole('button', { name: 'Resolve & start party' }).click()
+  await demoPage.locator('.hero h1').getByText('Solar Echoes').waitFor()
+  await demoPage.getByRole('button', { name: '▶ Play' }).click()
+  await demoPage.getByText('Playing in Evaluator Demo Mode (Simulated Spotify Playback)').waitFor()
+  assert.ok(demoTokenRefusals >= 1, 'demo sessions must be refused player tokens honestly')
+  assert.equal(
+    await demoPage.evaluate(() => window.Spotify),
+    undefined,
+    'demo mode must never load the Web Playback SDK',
+  )
+
   console.log(
-    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, denied sign-in, evaluator demo mode',
+    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, evaluator demo mode',
   )
   await Promise.all([
     hostContext.close(),
     guestContext.close(),
     deniedContext.close(),
+    scopedContext.close(),
     demoContext.close(),
   ])
 } finally {

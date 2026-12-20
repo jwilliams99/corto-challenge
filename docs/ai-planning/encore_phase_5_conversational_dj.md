@@ -71,7 +71,9 @@ Phase 5 follows the merged completion of Phase 4
 `9248633`) — the recorded Phase 5 dependency is satisfied. The pre-implementation gates below are complete in this
 document; the phase flips to 🟡 In Progress when MU0a implementation begins, per the pre-implementation phase gate.
 MU0a implementation began on 20 December 2026 on branch `plan/encore/p5-mu0a-real-track-room` (base `748b3df`,
-the merge of PR #142); the phase is now 🟡 In Progress.
+the merge of PR #142); the phase is now 🟡 In Progress. MU0b implementation began on 20 December 2026 on branch
+`plan/encore/p5-mu0b-player-token` (base `cde3299`, the merge of PR #144), concurrently with MU0e under the parallel
+merge-unit execution deviation below.
 
 ## 🎯 Outcome
 
@@ -319,19 +321,19 @@ takes the next free number, recording the actual name in its evidence.
 
 - PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### ⚪ 🔊 MU0b · Player token exchange, SDK device lifecycle and re-consent
+### 🔎 🔊 MU0b · Player token exchange, SDK device lifecycle and re-consent
 
 ### Status
 
-⚪ Not Started
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P5.0b
-  Status: ⚪ Not Started
+  Status: 🔎 Under Review
   Implementation action: Add a session-authenticated `GET /api/spotify/player-token` endpoint issuing short-lived player tokens so `ui` never holds provider secrets; instantiate the Web Playback SDK `Player` with the full device lifecycle (connect, ready, player-state and error listeners, volume, disconnect and cleanup on sign-out and room exit) replacing the Connect-to-external-device tier in `ui/app/spotify-player.ts`; wire the SDK `device_id` into `POST /api/spotify/play`; deliver a generic OAuth re-consent path for sessions created before any scope expansion (covering the MU0d playlist scope); discriminate playback failures — 404 no-active-device, 429 rate-limit, 403 insufficient-scope/Premium, upstream 5xx — closing issue #120.
   Verification action: Red-first security tests for the token endpoint (positive authorisation, negative authorisation, cross-account scope-leak); error-contract discrimination unit tests; re-consent integration tests; demo-mode e2e coverage with a mocked SDK; `npm run check`.
-  Evidence: pending
+  Evidence: Red-first commit `f787bb8`; green commit `a94cb7a` on branch `plan/encore/p5-mu0b-player-token` (base `cde3299`). Observed at `a94cb7a` on 20 December 2026: `npm run check` exit 0 (163/163 unit and integration tests, production build) and `npm run test:e2e` exit 0, DB-touching suites run against a scratch database (`POSTGRES_DB` override) because the shared compose migration catalogue was diverged (tracked on issue #50). Branch refreshed onto `origin/main` `10657dc` (PR #153 merged) via merge commit `8d19c83`: the `shared/src/contracts.test.ts` conflict was resolved preserving both sides' tests, and `playerTokenResponseSchema` was decoupled from the raised `MAX_HTTP_BODY_BYTES` via a canonical `MAX_PLAYER_TOKEN_LENGTH = 4096` so the token response stays data-minimal. Observed at `8d19c83` on 20 December 2026: `npm run check` exit 0 (Prettier, ESLint, typecheck, duplication scan, 165/165 unit and integration tests, production build) with DB-touching suites against a scratch database; `npm run test:e2e` exit 0 (host/guest journeys plus mocked-SDK coverage: device-id play targeting, session-bound token feed, insufficient-scope re-consent prompt with honest preview labelling, device cleanup on room exit and sign-out, and demo-mode player-token refusal with the SDK never loaded). Independent review of `3e9a4a1` on PR #157 returned one HIGH finding: the CSP omitted `frame-src`, so `default-src 'self'` blocked the SDK's embedded-player iframe (`sdk.scdn.co`) in a real browser — invisible to the mocked-SDK e2e. Remediated red-first (red commit `395f73b`, green commit `f23bbb7`): added `frame-src https://sdk.scdn.co` and narrowed `connect-src` back to `'self'` after auditing parent-page network calls — no parent-page code contacts Spotify directly (token and playback calls go through the same-origin API; Spotify traffic originates inside the SDK iframe), satisfying least privilege. Gates re-run at the remediation head: `npm run check` exit 0 (165/165 unit and integration tests, production build) and `npm run test:e2e` exit 0, DB-touching suites against a scratch database. Branch refreshed onto `origin/main` `3cb859d` (PR #158 MU0e merged) via merge commit `c70e4a7`: the `api/src/api.ts` conflicts were resolved keeping both feature sets — MU0b player-token rate limiting and play-failure discrimination alongside MU0e playback-event wiring and the server-derived `pendingRecommendations` attribution — and the verification matrix keeps both the MU0b and MU0e rows at Under Review; `shared/src/index.ts` auto-merged with the MU0b and MU0e contracts composing without collisions. Semantic interaction check: `POST /api/spotify/play` emits no telemetry and its failure paths return before any party-state mutation, so playback-failure discrimination cannot bypass or corrupt MU0e attribution (whose emission points are the party endpoints with server-derived actor classes); one test-interaction fix was required — commit `152d13d` isolates the new Postgres playback-event suite in its own `searchPath` schema because two suites concurrently calling `migrate.latest()` on the shared public schema race on a fresh database (duplicate `pg_type` key failing every PostgreSQL repository test). Observed at the refresh head (code identical to `152d13d`; the head adds only this evidence line): `npm run check` exit 0 (175/175 unit and integration tests, production build) against a pristine scratch database (the shared compose catalogue sits at 0001–0007 while the merged tree carries `0008_playback_events`; divergence tracked on issue #50) and `npm run test:e2e` exit 0. PR number and merge commit hash recorded after merge.
 
 ### Validation boundary
 
@@ -566,7 +568,7 @@ takes the next free number, recording the actual name in its evidence.
 | Evidence required                                                                 | Merge unit | Current state   |
 | --------------------------------------------------------------------------------- | ---------- | --------------- |
 | Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🔎 Under Review |
-| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | ⚪ Not Started  |
+| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🔎 Under Review |
 | Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🔎 Under Review |
 | Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | ⚪ Not Started  |
 | Playlist sync, browse and room seeding within bounds                              | MU0d       | ⚪ Not Started  |

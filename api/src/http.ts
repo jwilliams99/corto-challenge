@@ -13,14 +13,19 @@ const types: Record<string, string> = {
   '.json': 'application/json',
 }
 
+// MU0b: the Web Playback SDK script loads from Spotify's CDN and its embedded player
+// runs in an sdk.scdn.co iframe. The parent page itself stays same-origin only: token
+// and playback calls go through our own API, so connect-src is not widened (least
+// privilege).
 const contentSecurityPolicy = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
+  "script-src 'self' 'unsafe-inline' https://sdk.scdn.co",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self'",
   "img-src 'self' data:",
   "connect-src 'self'",
   "media-src 'self' blob:",
+  'frame-src https://sdk.scdn.co',
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",
