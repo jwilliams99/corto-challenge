@@ -21,6 +21,7 @@ export async function up(knex: Knex): Promise<void> {
       table.text('text').notNullable()
       table.text('mentions').notNullable().defaultTo('[]')
       table.timestamp('created_at', { useTz: true }).defaultTo(knex.fn.now()).notNullable().index()
+      table.timestamp('deleted_at', { useTz: true }).nullable().index()
       table.index(['room_id', 'created_at'])
     })
   }

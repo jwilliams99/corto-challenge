@@ -124,12 +124,17 @@ test('InMemoryChatMessageRepository: scope-leak, retention, deletion and secret 
   assert.equal(hostBRead.length, 1)
   assert.equal(hostBRead[0].id, 'msg-b')
 
-  // 4. Deletion: User can delete own message
+  // 4. Deletion: User can delete own message (soft delete)
   const deletedOwn = await repo.deleteMessage('msg-2', 'acc-guest-a')
   assert.equal(deletedOwn, true)
   const afterGuestDelete = await repo.findForMember('room-a', 'acc-host-a')
   assert.equal(afterGuestDelete.length, 1)
   assert.equal(afterGuestDelete[0].id, 'msg-1')
+  // Soft-delete invariant: message still exists, but is omitted from findForMember and findByRoom
+  const softDeletedMsg = await repo.findById('msg-2')
+  assert.ok(softDeletedMsg, 'soft-deleted message must still exist in store')
+  assert.equal(softDeletedMsg.id, 'msg-2')
+  assert.ok(!(await repo.findByRoom('room-a')).some((m) => m.id === 'msg-2'))
 
   // 5. Deletion: Deleting another user's message is rejected
   await assert.rejects(
@@ -154,13 +159,36 @@ test('InMemoryChatMessageRepository: scope-leak, retention, deletion and secret 
   const afterPrune = await repo.findForMember('room-a', 'acc-host-a')
   assert.ok(!afterPrune.some((m) => m.id === 'msg-old'))
 
-  // 7. Purge on party close: deleteByRoom clears room-scoped messages
-  assert.equal(await repo.deleteByRoom('room-a'), 1)
+  // 7. Purge on party close: deleteByRoom clears room-scoped messages (including soft-deleted)
+  assert.equal(await repo.deleteByRoom('room-a'), 2)
   assert.deepEqual(await repo.findForMember('room-a', 'acc-host-a'), [])
   // Room B messages remain intact
   assert.equal((await repo.findForMember('room-b', 'acc-host-b')).length, 1)
 
-  // 8. Secrets and tokens protection: tokens are not persisted in message text
+  // 8. Room-scoped bulk delete by account: deleteByAccountInRoom removes messages only in specified room (#196)
+  await repo.create(
+    makeMessage({
+      id: 'msg-iso-a',
+      roomId: 'room-a',
+      senderId: 'acc-host-a',
+      text: 'Message in A',
+    }),
+  )
+  await repo.create(
+    makeMessage({
+      id: 'msg-iso-b',
+      roomId: 'room-b',
+      senderId: 'acc-host-a',
+      text: 'Message in B',
+    }),
+  )
+  assert.equal(await repo.deleteByAccountInRoom('room-a', 'acc-host-a'), 1)
+  const roomAAfterIso = await repo.findForMember('room-a', 'acc-host-a')
+  assert.equal(roomAAfterIso.length, 0)
+  const roomBAfterIso = await repo.findByRoom('room-b')
+  assert.ok(roomBAfterIso.some((m) => m.id === 'msg-iso-b'))
+
+  // 9. Secrets and tokens protection: tokens are not persisted in message text
   const spotifyTokenFixture = 'BQ' + 'test_access_token_fixture_value_1234567890'
   const bearerTokenFixture = 'Bearer ' + 'secret_access_token_fixture_value_abc123'
   const msgWithSecret = await repo.create(
@@ -290,12 +318,18 @@ test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in 
       'Cross-room read must be rejected for non-member',
     )
 
-    // User can delete own message
+    // User can delete own message (soft delete)
     const deleted = await repo.deleteMessage('msg-pga-2', guestA.id)
     assert.equal(deleted, true)
     const afterDelete = await repo.findForMember(roomA.id, hostA.id)
     assert.equal(afterDelete.length, 1)
     assert.equal(afterDelete[0].id, 'msg-pga-1')
+
+    // Soft-delete invariant: message row still exists in DB with non-null deleted_at
+    const dbRow = await testDb('chat_messages').where({ id: 'msg-pga-2' }).first()
+    assert.ok(dbRow, 'message row must still exist in database after soft delete')
+    assert.ok(dbRow.deleted_at, 'deleted_at must be populated after soft delete')
+    assert.ok(!(await repo.findByRoom(roomA.id)).some((m) => m.id === 'msg-pga-2'))
 
     // Deleting another user's message is rejected
     await assert.rejects(
@@ -307,12 +341,34 @@ test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in 
       'Deleting another user message must be rejected with 403',
     )
 
-    // Room-scoped purge
-    assert.equal(await repo.deleteByRoom(roomA.id), 1)
+    // Room-scoped purge (clears all messages including soft-deleted)
+    assert.equal(await repo.deleteByRoom(roomA.id), 2)
     assert.deepEqual(await repo.findForMember(roomA.id, hostA.id), [])
 
+    // Room-scoped bulk delete by account (#196)
+    await repo.create(
+      makeMessage({
+        id: 'msg-pg-iso-a',
+        roomId: roomA.id,
+        senderId: hostA.id,
+        text: 'PG Message in A',
+      }),
+    )
+    await repo.create(
+      makeMessage({
+        id: 'msg-pg-iso-b',
+        roomId: roomB.id,
+        senderId: hostA.id,
+        text: 'PG Message in B',
+      }),
+    )
+    assert.equal(await repo.deleteByAccountInRoom(roomA.id, hostA.id), 1)
+    assert.deepEqual(await repo.findForMember(roomA.id, hostA.id), [])
+    const roomBMessages = await repo.findByRoom(roomB.id)
+    assert.ok(roomBMessages.some((m) => m.id === 'msg-pg-iso-b'))
+
     // Room B messages intact
-    assert.equal((await repo.findForMember(roomB.id, hostB.id)).length, 1)
+    assert.ok((await repo.findForMember(roomB.id, hostB.id)).length >= 1)
 
     // Room cascade: deleting room cascades to chat_messages
     await testDb('rooms').where({ id: roomB.id }).delete()

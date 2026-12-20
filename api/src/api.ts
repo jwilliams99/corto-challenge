@@ -1118,7 +1118,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       (path === '/api/party/messages' || path === '/api/party/chat/messages') &&
       req.method === 'DELETE'
     ) {
-      const deleted = await chatMessageRepo.deleteByAccount(account.id)
+      const deleted = await chatMessageRepo.deleteByAccountInRoom(room.id, account.id)
       return Response.json({ deleted })
     }
     if (req.method === 'POST' && path === '/api/party/current') {

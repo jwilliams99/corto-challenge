@@ -738,6 +738,7 @@ test('migration 0010 creates chat_messages table reversibly', async () => {
       'text',
       'mentions',
       'created_at',
+      'deleted_at',
     ]) {
       assert.equal(
         await testDb.schema.hasColumn('chat_messages', col),

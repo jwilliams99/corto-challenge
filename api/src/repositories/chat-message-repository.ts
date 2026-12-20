@@ -4,7 +4,9 @@ import { type DjChatMessage, MAX_CHAT_MESSAGES_PER_ROOM } from '@encore/contract
 import type { RoomRepository } from './room-repository.ts'
 import type { InvitationRepository } from './invitation-repository.ts'
 
-export type ChatMessageRecord = DjChatMessage
+export type ChatMessageRecord = DjChatMessage & {
+  deletedAt?: string | null
+}
 
 export interface ChatMessageRepository {
   create(message: DjChatMessage): Promise<DjChatMessage>
@@ -20,6 +22,7 @@ export interface ChatMessageRepository {
   findById(id: string): Promise<DjChatMessage | null>
   deleteMessage(messageId: string, accountId: string): Promise<boolean>
   deleteByRoom(roomId: string): Promise<number>
+  deleteByAccountInRoom(roomId: string, accountId: string): Promise<number>
   deleteByAccount(accountId: string): Promise<number>
   deleteOlderThan(cutoffMs: number): Promise<number>
 }
@@ -99,6 +102,7 @@ export class KnexChatMessageRepository implements ChatMessageRepository {
   ): Promise<DjChatMessage[]> {
     let query = this.db('chat_messages')
       .where({ room_id: roomId })
+      .whereNull('deleted_at')
       .orderBy('created_at', 'asc')
       .orderBy('id', 'asc')
 
@@ -148,7 +152,7 @@ export class KnexChatMessageRepository implements ChatMessageRepository {
       ;(err as Error & { statusCode: number }).statusCode = 403
       throw err
     }
-    await this.db('chat_messages').where({ id: messageId }).delete()
+    await this.db('chat_messages').where({ id: messageId }).update({ deleted_at: this.db.fn.now() })
     return true
   }
 
@@ -156,8 +160,18 @@ export class KnexChatMessageRepository implements ChatMessageRepository {
     return this.db('chat_messages').where({ room_id: roomId }).delete()
   }
 
+  async deleteByAccountInRoom(roomId: string, accountId: string): Promise<number> {
+    return this.db('chat_messages')
+      .where({ room_id: roomId, sender: 'human', sender_id: accountId })
+      .whereNull('deleted_at')
+      .update({ deleted_at: this.db.fn.now() })
+  }
+
   async deleteByAccount(accountId: string): Promise<number> {
-    return this.db('chat_messages').where({ sender: 'human', sender_id: accountId }).delete()
+    return this.db('chat_messages')
+      .where({ sender: 'human', sender_id: accountId })
+      .whereNull('deleted_at')
+      .update({ deleted_at: this.db.fn.now() })
   }
 
   async deleteOlderThan(cutoffMs: number): Promise<number> {
@@ -166,7 +180,7 @@ export class KnexChatMessageRepository implements ChatMessageRepository {
 }
 
 export class InMemoryChatMessageRepository implements ChatMessageRepository {
-  private messages: DjChatMessage[] = []
+  private messages: (DjChatMessage & { deletedAt?: string | null })[] = []
   private readonly roomRepo?: RoomRepository
   private readonly invitationRepo?: InvitationRepository
 
@@ -176,12 +190,13 @@ export class InMemoryChatMessageRepository implements ChatMessageRepository {
   }
 
   async create(message: DjChatMessage): Promise<DjChatMessage> {
-    const record: DjChatMessage = {
+    const record = {
       ...message,
       id: message.id || randomBytes(16).toString('base64url'),
       text: redactSecrets(message.text),
       mentions: message.mentions ? [...message.mentions] : [],
       createdAt: message.createdAt || new Date().toISOString(),
+      deletedAt: null,
     }
     const idx = this.messages.findIndex((m) => m.id === record.id)
     if (idx >= 0) {
@@ -201,11 +216,17 @@ export class InMemoryChatMessageRepository implements ChatMessageRepository {
 
     return this.messages
       .filter(
-        (m) => m.roomId === roomId && (sinceMs === undefined || Date.parse(m.createdAt) >= sinceMs),
+        (m) =>
+          m.roomId === roomId &&
+          !m.deletedAt &&
+          (sinceMs === undefined || Date.parse(m.createdAt) >= sinceMs),
       )
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
       .slice(0, limit)
-      .map((m) => ({ ...m, mentions: [...m.mentions] }))
+      .map((m) => {
+        const { deletedAt: _, ...rest } = m
+        return { ...rest, mentions: [...rest.mentions] }
+      })
   }
 
   async findForMember(
@@ -237,7 +258,9 @@ export class InMemoryChatMessageRepository implements ChatMessageRepository {
 
   async findById(id: string): Promise<DjChatMessage | null> {
     const msg = this.messages.find((m) => m.id === id)
-    return msg ? { ...msg, mentions: [...msg.mentions] } : null
+    if (!msg) return null
+    const { deletedAt: _, ...rest } = msg
+    return { ...rest, mentions: [...rest.mentions] }
   }
 
   async deleteMessage(messageId: string, accountId: string): Promise<boolean> {
@@ -248,7 +271,7 @@ export class InMemoryChatMessageRepository implements ChatMessageRepository {
       ;(err as Error & { statusCode: number }).statusCode = 403
       throw err
     }
-    this.messages = this.messages.filter((m) => m.id !== messageId)
+    msg.deletedAt = new Date().toISOString()
     return true
   }
 
@@ -258,10 +281,28 @@ export class InMemoryChatMessageRepository implements ChatMessageRepository {
     return before - this.messages.length
   }
 
+  async deleteByAccountInRoom(roomId: string, accountId: string): Promise<number> {
+    let count = 0
+    const nowIso = new Date().toISOString()
+    for (const m of this.messages) {
+      if (m.roomId === roomId && m.sender === 'human' && m.senderId === accountId && !m.deletedAt) {
+        m.deletedAt = nowIso
+        count++
+      }
+    }
+    return count
+  }
+
   async deleteByAccount(accountId: string): Promise<number> {
-    const before = this.messages.length
-    this.messages = this.messages.filter((m) => !(m.sender === 'human' && m.senderId === accountId))
-    return before - this.messages.length
+    let count = 0
+    const nowIso = new Date().toISOString()
+    for (const m of this.messages) {
+      if (m.sender === 'human' && m.senderId === accountId && !m.deletedAt) {
+        m.deletedAt = nowIso
+        count++
+      }
+    }
+    return count
   }
 
   async deleteOlderThan(cutoffMs: number): Promise<number> {

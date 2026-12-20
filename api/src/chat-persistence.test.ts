@@ -114,13 +114,24 @@ test('party close purges room chat messages and users can read and delete their 
   const strangerReadRes = await api(request('/api/party/messages'))
   assert.ok(strangerReadRes.status === 403 || strangerReadRes.status === 404)
 
-  // 3. User can delete own message
+  // 3. User can delete own message (soft delete: omitted from reads, but retained in DB)
   user = guest
   const guestDeleteOwn = await api(
     request('/api/party/messages/msg-g1', { method: 'DELETE', token: guestToken }),
   )
   assert.equal(guestDeleteOwn.status, 200)
   assert.deepEqual(await guestDeleteOwn.json(), { deleted: true })
+
+  const readAfterDelete = await api(request('/api/party/messages', { token: guestToken }))
+  const readAfterData = (await readAfterDelete.json()) as { messages: { id: string }[] }
+  assert.ok(
+    !readAfterData.messages.some((m) => m.id === 'msg-g1'),
+    'soft-deleted message must not be shown',
+  )
+  assert.ok(
+    await chatMessageRepo.findById('msg-g1'),
+    'soft-deleted message must not be purged from database',
+  )
 
   // 4. Deleting another user message is rejected (403)
   const guestDeleteHostMsg = await api(
@@ -133,4 +144,97 @@ test('party close purges room chat messages and users can read and delete their 
   const closeRes = await api(request('/api/party', { method: 'DELETE' }))
   assert.equal(closeRes.status, 200)
   assert.deepEqual(await chatMessageRepo.findByRoom(roomId), [])
+})
+
+test('bulk message deletion is scoped to the active room (#196)', async () => {
+  let user: TestAccount | null = host
+  const auth: Auth = {
+    handle: async () => null,
+    current: async () => user,
+    accessToken: async () => 'test-access-token',
+  }
+
+  const roomRepo = new InMemoryRoomRepository()
+  const invitationRepo = new InMemoryInvitationRepository()
+  const queueRepo = new InMemoryQueueRepository(roomRepo)
+  const roomTrackRepo = new InMemoryRoomTrackRepository()
+  const trackPlayRepo = new InMemoryTrackPlayRepository()
+  const playbackEventRepo = new InMemoryPlaybackEventRepository()
+  const chatMessageRepo = new InMemoryChatMessageRepository(roomRepo, invitationRepo)
+
+  const now = Date.now()
+  const api = createApi(auth, {
+    clock: () => now,
+    roomRepo,
+    invitationRepo,
+    queueRepo,
+    roomTrackRepo,
+    trackPlayRepo,
+    playbackEventRepo,
+    chatMessageRepo,
+  })
+
+  // Host creates Room A
+  const createResA = await api(
+    request('/api/party', { method: 'POST', body: { dj: 'Roxy', current: realTrack() } }),
+  )
+  assert.equal(createResA.status, 201)
+  const { guest: guestTokenA } = (await createResA.json()) as { guest: string; host: string }
+
+  // Guest joins Room A
+  user = guest
+  await api(request('/api/party', { token: guestTokenA }))
+  const activeRoomsA = await roomRepo.findActiveByOwner(host.id, now)
+  const roomAId = activeRoomsA[0].id
+
+  // Create Room B (owned by guest)
+  const createResB = await api(
+    request('/api/party', {
+      method: 'POST',
+      body: {
+        dj: 'Luna',
+        current: { ...realTrack(), id: 'sp-track-2', title: 'Sun Room' },
+      },
+    }),
+  )
+  assert.equal(createResB.status, 201)
+  const guestRooms = await roomRepo.findActiveByOwner(guest.id, now)
+  const roomBId = guestRooms[0].id
+
+  // Guest creates messages in both rooms
+  await chatMessageRepo.create({
+    id: 'msg-g-roomA',
+    roomId: roomAId,
+    sender: 'human',
+    senderId: guest.id,
+    senderName: guest.name,
+    text: 'Guest in Room A',
+    mentions: [],
+    createdAt: new Date(now).toISOString(),
+  })
+  await chatMessageRepo.create({
+    id: 'msg-g-roomB',
+    roomId: roomBId,
+    sender: 'human',
+    senderId: guest.id,
+    senderName: guest.name,
+    text: 'Guest in Room B',
+    mentions: [],
+    createdAt: new Date(now).toISOString(),
+  })
+
+  // Guest bulk deletes own messages in Room A via capability token
+  const deleteResA = await api(
+    request('/api/party/messages', { method: 'DELETE', token: guestTokenA }),
+  )
+  assert.equal(deleteResA.status, 200)
+  assert.deepEqual(await deleteResA.json(), { deleted: 1 })
+
+  // Room A messages for guest are deleted
+  const roomAMessages = await chatMessageRepo.findByRoom(roomAId)
+  assert.ok(!roomAMessages.some((m) => m.id === 'msg-g-roomA'))
+
+  // Room B messages for guest remain intact (room isolation)
+  const roomBMessages = await chatMessageRepo.findByRoom(roomBId)
+  assert.ok(roomBMessages.some((m) => m.id === 'msg-g-roomB'))
 })
