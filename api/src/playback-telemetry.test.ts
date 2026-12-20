@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createApi } from './api.ts'
+import { createApi, type PendingRecommendation } from './api.ts'
 import { InMemoryTrackPlayRepository } from './repositories/track-play-repository.ts'
-import { PLAYBACK_EVENT_RETENTION_MS } from '@encore/contracts'
+import { PARTY_TTL_MS, PLAYBACK_EVENT_RETENTION_MS } from '@encore/contracts'
 import type { Auth } from './auth.ts'
 
 const base = 'http://localhost'
@@ -64,7 +64,12 @@ const metalTrack = (overrides: Record<string, unknown> = {}) =>
 
 // Switchable mock auth: one API instance, several acting accounts. The actor
 // class under test must come from the server-side room role, never from here.
-function setup(options: { clock?: () => number } = {}) {
+function setup(
+  options: {
+    clock?: () => number
+    pendingRecommendations?: Map<string, PendingRecommendation>
+  } = {},
+) {
   let user: TestAccount | null = host
   const auth: Auth = {
     handle: async () => null,
@@ -290,6 +295,32 @@ test('accepted DJ recommendations attribute as recommendation source with accept
   assert.equal(afterAcceptance[0].source, 'recommendation')
   events = await ownEvents(stack.api)
   assert.equal(events[0].kind, 'accept')
+})
+
+test('room expiry sweeps an unaccepted pending recommendation (#159)', async () => {
+  let now = 0
+  const pendingRecommendations = new Map<string, PendingRecommendation>()
+  const stack = setup({ clock: () => now, pendingRecommendations })
+  await createRoom(stack.api)
+
+  // Seed the pool so the deterministic fallback can propose, then issue a
+  // recommendation; it is held pending for the room.
+  const queued = await stack.api(
+    request('/api/party/requests', { method: 'POST', body: { track: sunTrack() } }),
+  )
+  assert.equal(queued.status, 200)
+  const recommendationResponse = await stack.api(
+    request('/api/party/recommendation', { method: 'POST', body: {} }),
+  )
+  assert.equal(recommendationResponse.status, 200)
+  assert.equal(pendingRecommendations.size, 1, 'the issued recommendation is held for the room')
+
+  // The room expires with the party TTL without any current-track transition;
+  // the lifecycle sweep must clear the pending entry along with the room.
+  now += PARTY_TTL_MS + 1
+  const after = await stack.api(request('/api/party'))
+  assert.equal(after.status, 404, 'the expired room is gone')
+  assert.equal(pendingRecommendations.size, 0, 'expiry without acceptance clears the entry')
 })
 
 test('scope leak: users read and delete only their own playback events', async () => {

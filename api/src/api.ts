@@ -103,8 +103,16 @@ import {
 } from './repositories/playlist-repository.ts'
 import type { Auth } from './auth.ts'
 import { isTrustedOrigin } from './auth.ts'
+import { prunePendingStates } from './oauth.ts'
 
 type ListeningConnection = { username: string; shareForAi: boolean }
+// Per-account minute bucket for the player-token exchange (MU0b); buckets from
+// elapsed minutes are pruned on use (#162).
+export type PlayerTokenBucket = { minute: number; count: number }
+// #147: an issued recommendation held per room so a later current-track
+// transition matches it without any client assertion; expires with the room TTL
+// and is swept with the room lifecycle (#159).
+export type PendingRecommendation = { trackId: string; expires: number }
 export type ApiOptions = {
   clock?: () => number
   fetcher?: typeof fetch
@@ -123,6 +131,10 @@ export type ApiOptions = {
   mutedTrackRepo?: MutedTrackRepository
   playbackEventRepo?: PlaybackEventRepository
   playlistRepo?: PlaylistRepository
+  // Process-local stores are injectable so their sweep behaviour is testable
+  // (#159, #162); production callers use the defaults.
+  playerTokenBuckets?: Map<string, PlayerTokenBucket>
+  pendingRecommendations?: Map<string, PendingRecommendation>
 }
 
 const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
@@ -289,12 +301,9 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const playlistRepo = options.playlistRepo ?? new InMemoryPlaylistRepository()
   const listening = new Map<string, ListeningConnection>()
   const initializedDemoAccounts = new Set<string>()
-  // Per-account minute buckets for the player-token exchange (MU0b).
-  const playerTokenBuckets = new Map<string, { minute: number; count: number }>()
-  // #147: acceptance attribution is derived server-side. An issued recommendation
-  // is held per room (process-local, expiring with the room TTL) so a later
-  // current-track transition matches it without any client assertion.
-  const pendingRecommendations = new Map<string, { trackId: string; expiresAt: number }>()
+  const playerTokenBuckets = options.playerTokenBuckets ?? new Map<string, PlayerTokenBucket>()
+  const pendingRecommendations =
+    options.pendingRecommendations ?? new Map<string, PendingRecommendation>()
   const metaBrainz = createMetaBrainz({
     clientId: '',
     clientSecret: '',
@@ -335,14 +344,14 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const respondRecommendation = (roomId: string, recommendation: Recommendation, nowMs: number) => {
     pendingRecommendations.set(roomId, {
       trackId: recommendation.track?.id ?? recommendation.trackId,
-      expiresAt: nowMs + ttl,
+      expires: nowMs + ttl,
     })
     return Response.json(recommendationSchema.parse(recommendation))
   }
   const consumePendingRecommendation = (roomId: string, trackId: string, nowMs: number) => {
     const pending = pendingRecommendations.get(roomId)
     if (!pending) return false
-    if (pending.expiresAt <= nowMs) {
+    if (pending.expires <= nowMs) {
       pendingRecommendations.delete(roomId)
       return false
     }
@@ -609,6 +618,11 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         return error(409, 'Evaluator Demo Mode has no live Spotify playback')
       }
       const minute = Math.floor(clock() / 60000)
+      // #162: prune buckets from elapsed minutes on use, bounding the map to
+      // accounts requesting within the current minute.
+      for (const [accountId, entry] of playerTokenBuckets) {
+        if (entry.minute !== minute) playerTokenBuckets.delete(accountId)
+      }
       const bucket = playerTokenBuckets.get(account.id)
       const count = bucket?.minute === minute ? bucket.count + 1 : 1
       playerTokenBuckets.set(account.id, { minute, count })
@@ -807,6 +821,9 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (req.method === 'POST' && !isJson(req)) return error(415, 'Send JSON')
     const now = clock()
     await roomRepo.sweepExpired(now)
+    // #159: pending recommendations expire with the room TTL; sweep them with
+    // the room lifecycle so rooms expiring unaccepted leave no entries behind.
+    prunePendingStates(pendingRecommendations, now, MAX_TOTAL_ACTIVE_ROOMS)
     if (path === '/api/party' && req.method === 'POST') {
       const parsed = roomSchema.safeParse(await readJson(req))
       if (!parsed.success || !isPlayableRoomTrack(parsed.data.current))
