@@ -2,8 +2,10 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   MAX_ACTIVE_ROOMS_PER_OWNER,
   MAX_CUSTOM_DJS_PER_ACCOUNT,
+  MAX_PLAYBACK_EVENTS_PER_PAGE,
   MAX_TOTAL_ACTIVE_ROOMS,
   PARTY_TTL_MS,
+  PLAYBACK_EVENT_RETENTION_MS,
   PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE,
   PROVIDER_TIMEOUT_MS,
   changeSchemaWithRevision,
@@ -14,6 +16,8 @@ import {
   listeningResponseSchema,
   partySchema,
   playFailureResponseSchema,
+  playbackEventInputSchema,
+  playbackEventSchema,
   previewSchema,
   presetDjs,
   recommendationSchema,
@@ -26,6 +30,7 @@ import {
   playSpotifyInputSchema,
   playerTokenResponseSchema,
   type Evidence,
+  type PlaybackActorClass,
   type PlaybackFailureReason,
   type PlayFailureResponse,
   type Recommendation,
@@ -82,6 +87,10 @@ import {
   InMemoryDjTrackEventRepository,
   InMemoryMutedTrackRepository,
 } from './repositories/library-telemetry-repository.ts'
+import {
+  type PlaybackEventRepository,
+  InMemoryPlaybackEventRepository,
+} from './repositories/playback-event-repository.ts'
 import type { Auth } from './auth.ts'
 import { isTrustedOrigin } from './auth.ts'
 
@@ -102,6 +111,7 @@ export type ApiOptions = {
   likedSongRepo?: LikedSongRepository
   djTrackEventRepo?: DjTrackEventRepository
   mutedTrackRepo?: MutedTrackRepository
+  playbackEventRepo?: PlaybackEventRepository
 }
 
 const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
@@ -216,10 +226,15 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const likedSongRepo = options.likedSongRepo ?? new InMemoryLikedSongRepository()
   const djTrackEventRepo = options.djTrackEventRepo ?? new InMemoryDjTrackEventRepository()
   const mutedTrackRepo = options.mutedTrackRepo ?? new InMemoryMutedTrackRepository()
+  const playbackEventRepo = options.playbackEventRepo ?? new InMemoryPlaybackEventRepository()
   const listening = new Map<string, ListeningConnection>()
   const initializedDemoAccounts = new Set<string>()
   // Per-account minute buckets for the player-token exchange (MU0b).
   const playerTokenBuckets = new Map<string, { minute: number; count: number }>()
+  // #147: acceptance attribution is derived server-side. An issued recommendation
+  // is held per room (process-local, expiring with the room TTL) so a later
+  // current-track transition matches it without any client assertion.
+  const pendingRecommendations = new Map<string, { trackId: string; expiresAt: number }>()
   const metaBrainz = createMetaBrainz({
     clientId: '',
     clientSecret: '',
@@ -254,6 +269,26 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         .map(toRoomTrack),
       revision: currentRoom.revision,
     })
+  }
+  // Recommendation responses are recorded as pending acceptances for the room
+  // before they are returned, so POST /api/party/current can attribute them.
+  const respondRecommendation = (roomId: string, recommendation: Recommendation, nowMs: number) => {
+    pendingRecommendations.set(roomId, {
+      trackId: recommendation.track?.id ?? recommendation.trackId,
+      expiresAt: nowMs + ttl,
+    })
+    return Response.json(recommendationSchema.parse(recommendation))
+  }
+  const consumePendingRecommendation = (roomId: string, trackId: string, nowMs: number) => {
+    const pending = pendingRecommendations.get(roomId)
+    if (!pending) return false
+    if (pending.expiresAt <= nowMs) {
+      pendingRecommendations.delete(roomId)
+      return false
+    }
+    if (pending.trackId !== trackId) return false
+    pendingRecommendations.delete(roomId)
+    return true
   }
 
   return async function api(req: Request): Promise<Response> {
@@ -410,6 +445,22 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (path === '/api/profile' && req.method === 'GET') {
       const profile = await profileRepo.synthesiseAndSave(account.id)
       return Response.json({ profile })
+    }
+    // Account-scoped playback telemetry: users read and delete only their own
+    // events; retention pruning runs on both paths.
+    if (path === '/api/playback/events' && req.method === 'GET') {
+      await playbackEventRepo.deleteOlderThan(clock() - PLAYBACK_EVENT_RETENTION_MS)
+      const requested = Number(url.searchParams.get('limit'))
+      const limit =
+        Number.isInteger(requested) && requested > 0
+          ? Math.min(requested, MAX_PLAYBACK_EVENTS_PER_PAGE)
+          : MAX_PLAYBACK_EVENTS_PER_PAGE
+      const events = await playbackEventRepo.findByAccount(account.id, limit)
+      return Response.json({ events: events.map((event) => playbackEventSchema.parse(event)) })
+    }
+    if (path === '/api/playback/events' && req.method === 'DELETE') {
+      const deleted = await playbackEventRepo.deleteByAccount(account.id)
+      return Response.json({ deleted })
     }
     const djMatch = path.match(/^\/api\/djs(?:\/([\w-]+))?$/)
     if (djMatch) {
@@ -711,6 +762,22 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     const isHost =
       account.id === room.ownerId &&
       (hostKeyHeader ? matchesSecret(hashRoomKey(hostKeyHeader), room.hostKey) : true)
+    // Actor class is derived from the session and the room role, never from
+    // client assertion (threat model 5).
+    const actorClass: PlaybackActorClass = account.id === room.ownerId ? 'host' : 'guest'
+    if (path === '/api/party/playback/events' && req.method === 'POST') {
+      const parsed = playbackEventInputSchema.safeParse(await readJson(req))
+      if (!parsed.success) return error(400, 'Invalid playback event')
+      await playbackEventRepo.deleteOlderThan(now - PLAYBACK_EVENT_RETENTION_MS)
+      const record = await playbackEventRepo.recordEvent({
+        roomId: room.id,
+        accountId: account.id,
+        actorClass,
+        trackId: parsed.data.trackId,
+        kind: parsed.data.kind,
+      })
+      return Response.json(playbackEventSchema.parse(record), { status: 201 })
+    }
     if (path === '/api/party/invitations' && req.method === 'POST') {
       if (!isHost) return error(403, 'Host access required')
       await invitationRepo.revokeByRoom(room.id)
@@ -742,6 +809,9 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (!isHost) return error(403, 'Host access required')
       await queueRepo.clearByRoom(room.id)
       await roomTrackRepo.deleteByRoom(room.id)
+      // Room-scoped telemetry purge on party close (privacy invariant).
+      await playbackEventRepo.deleteByRoom(room.id)
+      pendingRecommendations.delete(room.id)
       await roomRepo.delete(room.id)
       return Response.json({ closed: true })
     }
@@ -754,7 +824,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         return error(409, 'Queue revision conflict')
       }
       const queuedRequests = await queueRepo.getRequests(room.id)
-      const source = queuedRequests.includes(parsed.data.current.id) ? 'request' : 'host'
       const updated = await roomRepo.updateCurrentTrack(
         room.id,
         parsed.data.current.id,
@@ -767,7 +836,24 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         }
         return missing()
       }
-      await roomTrackRepo.upsert(room.id, parsed.data.current, source, account.id)
+      // #147: an accepted DJ recommendation is attributed as 'recommendation';
+      // the room-track entry source stays within its seed/host/request union.
+      const acceptedRecommendation = consumePendingRecommendation(
+        room.id,
+        parsed.data.current.id,
+        now,
+      )
+      const source = acceptedRecommendation
+        ? 'recommendation'
+        : queuedRequests.includes(parsed.data.current.id)
+          ? 'request'
+          : 'host'
+      await roomTrackRepo.upsert(
+        room.id,
+        parsed.data.current,
+        source === 'recommendation' ? 'host' : source,
+        account.id,
+      )
       await queueRepo.popTrack(room.id, parsed.data.current.id)
       room = updated
       await trackPlayRepo.recordPlay(
@@ -776,6 +862,13 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         source,
         parsed.data.current.genre ?? 'unknown',
       )
+      await playbackEventRepo.recordEvent({
+        roomId: room.id,
+        accountId: account.id,
+        actorClass,
+        trackId: parsed.data.current.id,
+        kind: acceptedRecommendation ? 'accept' : 'play',
+      })
       return Response.json(await partyState(room))
     }
     if (req.method === 'POST' && path === '/api/party/requests') {
@@ -793,6 +886,13 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           account.id,
           parsed.data.revision,
         )
+        await playbackEventRepo.recordEvent({
+          roomId: room.id,
+          accountId: account.id,
+          actorClass,
+          trackId: parsed.data.track.id,
+          kind: actorClass === 'host' ? 'queue-add' : 'request',
+        })
         return Response.json(await partyState({ ...room, revision: result.revision }))
       } catch (err: unknown) {
         if ((err as Error & { statusCode?: number }).statusCode === 409) {
@@ -861,7 +961,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           'No permitted listening evidence is shared; fair rotation chose the next track without model inference.',
         )
         if (!consentFallback) return noCandidates()
-        return Response.json(recommendationSchema.parse(consentFallback))
+        return respondRecommendation(room.id, consentFallback, now)
       }
       let evidence: Evidence[]
       if (connection.username === 'evaluator-demo') {
@@ -881,7 +981,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             'ListenBrainz listening data was unavailable; fair rotation chose the next track without model inference.',
           )
           if (!providerFallback) return noCandidates()
-          return Response.json(recommendationSchema.parse(providerFallback))
+          return respondRecommendation(room.id, providerFallback, now)
         }
       }
       let recommendation: Recommendation
@@ -979,9 +1079,9 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           'The queue changed while the DJ was responding; fair rotation chose the next track.',
         )
         if (!staleFallback) return noCandidates()
-        return Response.json(recommendationSchema.parse(staleFallback))
+        return respondRecommendation(room.id, staleFallback, now)
       }
-      return Response.json(recommendationSchema.parse(recommendation))
+      return respondRecommendation(room.id, recommendation, now)
     }
     return missing()
   }
