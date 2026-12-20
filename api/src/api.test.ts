@@ -2467,16 +2467,69 @@ test('queue mutations reject stale revisions with 409 Conflict and suppress conc
   assert.equal(validBody.revision, 3)
 })
 
+test('first-time login seeds one editable custom DJ and PUT updates name and prompt', async () => {
+  const stack = setup()
+  const user = await signIn(stack, 'first-time-dj-user')
+
+  const list0 = await stack.api(makeRequest('/api/djs', { cookie: user.sessionCookie }))
+  assert.equal(list0.status, 200)
+  const initial = (await list0.json()) as {
+    djs: Array<{ id: string; name: string; style: string; prompt: string | null }>
+    total: number
+    maxAllowed: number
+  }
+  assert.equal(initial.total, 1)
+  assert.equal(initial.maxAllowed, 3)
+  assert.equal(initial.djs.length, 1)
+  assert.equal(initial.djs[0].name, 'Roxy')
+  assert.equal(initial.djs[0].style, 'Electronic / Pop')
+  assert.equal(initial.djs[0].prompt, 'Announce each song with style and personality.')
+
+  const seededId = initial.djs[0].id
+  const renameRes = await stack.api(
+    makeRequest(`/api/djs/${seededId}`, {
+      method: 'PUT',
+      cookie: user.sessionCookie,
+      body: {
+        name: 'Steel DJ',
+        prompt: 'Announce each song with aggressive metal facts.',
+      },
+    }),
+  )
+  assert.equal(renameRes.status, 200)
+  const updated = (await renameRes.json()) as { id: string; name: string; prompt: string | null }
+  assert.equal(updated.id, seededId)
+  assert.equal(updated.name, 'Steel DJ')
+  assert.equal(updated.prompt, 'Announce each song with aggressive metal facts.')
+
+  const list1 = await stack.api(makeRequest('/api/djs', { cookie: user.sessionCookie }))
+  const afterEdit = (await list1.json()) as {
+    djs: Array<{ name: string; prompt: string | null }>
+    total: number
+  }
+  assert.equal(afterEdit.total, 1)
+  assert.equal(afterEdit.djs[0].name, 'Steel DJ')
+  assert.equal(afterEdit.djs[0].prompt, 'Announce each song with aggressive metal facts.')
+})
+
 test('custom DJ endpoints allow CRUD, arbitrary renaming, and enforce 3-DJ limit', async () => {
   const stack = setup()
   const user = await signIn(stack, 'custom-dj-user')
 
-  // Initial list is empty
+  // First-time accounts are seeded with one editable custom DJ (1 / 3 slots)
   const list0 = await stack.api(makeRequest('/api/djs', { cookie: user.sessionCookie }))
   assert.equal(list0.status, 200)
-  assert.deepEqual(await list0.json(), { djs: [], total: 0, maxAllowed: 3 })
+  const initial = (await list0.json()) as {
+    djs: Array<{ id: string; name: string }>
+    total: number
+    maxAllowed: number
+  }
+  assert.equal(initial.total, 1)
+  assert.equal(initial.maxAllowed, 3)
+  assert.equal(initial.djs[0].name, 'Roxy')
+  const seededId = initial.djs[0].id
 
-  // Create DJ 1
+  // Create DJ 2
   const create1 = await stack.api(
     makeRequest('/api/djs', {
       method: 'POST',
@@ -2488,7 +2541,7 @@ test('custom DJ endpoints allow CRUD, arbitrary renaming, and enforce 3-DJ limit
   const dj1 = (await create1.json()) as { id: string; name: string }
   assert.equal(dj1.name, 'Heavy Metal Luna')
 
-  // Create DJ 2 with a 4000-character prompt (MAX_CUSTOM_DJ_PROMPT_LENGTH)
+  // Create DJ 3 with a 4000-character prompt (MAX_CUSTOM_DJ_PROMPT_LENGTH)
   const prompt4000 = 'x'.repeat(4000)
   const create2 = await stack.api(
     makeRequest('/api/djs', {
@@ -2511,18 +2564,7 @@ test('custom DJ endpoints allow CRUD, arbitrary renaming, and enforce 3-DJ limit
   )
   assert.equal(tooLongCreate.status, 400)
 
-  // Create DJ 3
-  const create3 = await stack.api(
-    makeRequest('/api/djs', {
-      method: 'POST',
-      cookie: user.sessionCookie,
-      body: { name: 'Disco Roxy', prompt: 'High energy disco fever', style: 'Disco' },
-    }),
-  )
-  assert.equal(create3.status, 201)
-  const dj3 = (await create3.json()) as { id: string; name: string }
-
-  // List should now have 3 DJs
+  // List should now have 3 DJs (seeded + 2 created)
   const list3 = await stack.api(makeRequest('/api/djs', { cookie: user.sessionCookie }))
   assert.equal(list3.status, 200)
   const list3Data = (await list3.json()) as { djs: Array<{ name: string }>; total: number }
@@ -2541,7 +2583,18 @@ test('custom DJ endpoints allow CRUD, arbitrary renaming, and enforce 3-DJ limit
   const errBody = await create4.json()
   assert.match(errBody.error, /Maximum of 3 custom DJs/)
 
-  // Update / Rename DJ 1 to an arbitrary name
+  // Update / Rename the seeded DJ and DJ 1
+  const renameSeeded = await stack.api(
+    makeRequest(`/api/djs/${seededId}`, {
+      method: 'PUT',
+      cookie: user.sessionCookie,
+      body: { name: 'Disco Roxy', style: 'Disco' },
+    }),
+  )
+  assert.equal(renameSeeded.status, 200)
+  const dj3 = (await renameSeeded.json()) as { id: string; name: string }
+  assert.equal(dj3.name, 'Disco Roxy')
+
   const renameRes = await stack.api(
     makeRequest(`/api/djs/${dj1.id}`, {
       method: 'PUT',
@@ -2580,10 +2633,17 @@ test('custom DJ endpoints allow CRUD, arbitrary renaming, and enforce 3-DJ limit
   )
   assert.equal(unauthorizedPut.status, 404)
 
-  // Scope-leak check (#107): other account's GET /api/djs returns empty list with zero leakage
+  // Scope-leak check (#107): other account only sees its own seeded DJ, never the user's
   const otherList = await stack.api(makeRequest('/api/djs', { cookie: other.sessionCookie }))
   assert.equal(otherList.status, 200)
-  assert.deepEqual(await otherList.json(), { djs: [], total: 0, maxAllowed: 3 })
+  const otherData = (await otherList.json()) as {
+    djs: Array<{ id: string; name: string }>
+    total: number
+  }
+  assert.equal(otherData.total, 1)
+  assert.equal(otherData.djs[0].name, 'Roxy')
+  assert.notEqual(otherData.djs[0].id, seededId)
+  assert.notEqual(otherData.djs[0].id, dj1.id)
 
   // Duplicate-name rejection (#108): creating a DJ with an existing name returns 409 Conflict
   const duplicateCreate = await stack.api(

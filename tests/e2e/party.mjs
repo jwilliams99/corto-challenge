@@ -527,7 +527,9 @@ try {
   await hostPage.getByRole('link', { name: /Continue with Spotify/ }).click()
   await hostPage.getByRole('button', { name: 'Listening room', exact: true }).waitFor()
   await hostPage.getByText('Host Account').waitFor()
-  await hostPage.getByText('DJ presets').waitFor()
+  // First-time accounts surface their seeded custom DJ instead of static presets.
+  await hostPage.getByText('Your DJs').waitFor()
+  await hostPage.getByRole('button', { name: 'Roxy', exact: true }).waitFor()
 
   await hostPage.locator('nav').getByRole('button', { name: 'Listening', exact: true }).click()
   await hostPage.getByText('Spotify Song').waitFor()
@@ -563,27 +565,29 @@ try {
   await hostPage.getByRole('heading', { name: 'Profile & DJs' }).waitFor()
   await hostPage.getByRole('heading', { name: 'Taste fingerprint' }).waitFor()
   await hostPage.getByRole('heading', { name: 'Custom DJs' }).waitFor()
-  await hostPage.getByText(/0 \/ 3 DJ slots used/).waitFor()
-
-  await hostPage.getByPlaceholder(/Metalhead/).fill('Metalhead')
-  await hostPage.getByPlaceholder(/Heavy Metal/).fill('Heavy Metal')
-  const longPrompt = 'Announce each song with aggressive metal facts. '.repeat(35)
-  await hostPage.getByPlaceholder(/Announce each song/).fill(longPrompt)
-  await hostPage.getByRole('button', { name: 'Create DJ' }).click()
-  await hostPage.getByText('Created DJ Metalhead.').waitFor()
+  // First-time login seeds exactly one editable custom DJ (1 / 3 slots).
   await hostPage.getByText(/1 \/ 3 DJ slots used/).waitFor()
-  await hostPage.getByText('Heavy Metal').waitFor()
+  await hostPage.getByRole('heading', { name: 'Roxy' }).waitFor()
+  await hostPage.getByText('Electronic / Pop').waitFor()
 
   await hostPage.getByRole('button', { name: 'Rename / Edit' }).click()
   await hostPage.getByLabel('Edit DJ Name').fill('Steel DJ')
+  await hostPage
+    .getByLabel('Edit DJ Prompt')
+    .fill('Announce each song with aggressive metal facts.')
   await hostPage.getByRole('button', { name: 'Save' }).click()
   await hostPage.getByText('Updated DJ Steel DJ.').waitFor()
   await hostPage.getByRole('heading', { name: 'Steel DJ' }).waitFor()
+  await hostPage.getByText(/1 \/ 3 DJ slots used/).waitFor()
 
   await hostPage.getByRole('button', { name: 'Host room' }).click()
   await hostPage.getByText('Steel DJ selected. Seed an opener to start the party.').waitFor()
   await hostPage.getByRole('button', { name: 'Steel DJ', exact: true }).waitFor()
   await hostPage.getByText('Steel DJ’s mix').waitFor()
+  // Custom DJs replace static preset buttons in the room when present.
+  assert.equal(await hostPage.getByRole('button', { name: 'Roxy', exact: true }).count(), 0)
+  assert.equal(await hostPage.getByRole('button', { name: 'Luna', exact: true }).count(), 0)
+  assert.equal(await hostPage.getByRole('button', { name: 'Frankie', exact: true }).count(), 0)
 
   // MU0c: the room stays hosted by the custom DJ (issue #139); the deletion
   // coverage moves later in the journey, after the guest context has asserted
@@ -596,12 +600,8 @@ try {
   await hostPage.getByRole('button', { name: 'Resolve & start party' }).click()
   await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
   await hostPage.getByText(/Party started\./).waitFor()
+  await hostPage.getByText('Steel DJ’s mix').waitFor()
 
-  await hostPage.getByRole('button', { name: 'Roxy', exact: true }).click()
-  await hostPage.getByText('Room DJ set to Roxy.').waitFor()
-  // Issue #139: the room is hosted by the custom DJ for the guest journey.
-  await hostPage.getByRole('button', { name: 'Steel DJ', exact: true }).click()
-  await hostPage.getByText('Room DJ set to Steel DJ.').waitFor()
   await hostPage.getByRole('button', { name: 'Ask DJ for next' }).click()
   await hostPage.getByText('Model insight · grounded evidence').waitFor()
   await hostPage
