@@ -64,6 +64,8 @@ export function createAuth(options: {
   clock?: () => number
   accountRepo?: AccountRepository
   sessionRepo?: SessionRepository
+  /** Invoked after Spotify or demo account upsert so callers can seed defaults. */
+  onAccountReady?: (account: Account) => Promise<void> | void
 }) {
   const {
     clientId,
@@ -71,9 +73,18 @@ export function createAuth(options: {
     authorizeUrl = 'https://accounts.spotify.com/authorize',
     fetcher = fetch,
     clock = Date.now,
+    onAccountReady,
   } = options
   const accountRepo = options.accountRepo ?? new InMemoryAccountRepository()
   const sessionRepo = options.sessionRepo ?? new InMemorySessionRepository(accountRepo)
+  const notifyAccountReady = async (account: Account) => {
+    if (!onAccountReady) return
+    try {
+      await onAccountReady(account)
+    } catch {
+      // Isolate optional post-login hooks from the auth flow.
+    }
+  }
   const secure = redirectUri.startsWith('https://')
   const pending = new Map<string, Pending>()
   const inFlightRefreshes = new Map<string, Promise<string | null>>()
@@ -169,6 +180,7 @@ export function createAuth(options: {
       const now = clock()
       await sessionRepo.sweepExpired(now)
       const account = await accountRepo.upsertBySpotifyId('demo-evaluator', 'Evaluator Demo')
+      await notifyAccountReady(account)
       const key = randomBase64Url()
       await sessionRepo.create(key, {
         accountId: account.id,
@@ -265,6 +277,7 @@ export function createAuth(options: {
           ? profile.display_name
           : 'Music fan'
       const account = await accountRepo.upsertBySpotifyId(profile.id, name)
+      await notifyAccountReady(account)
       const now = clock()
       await sessionRepo.sweepExpired(now)
       const key = randomBase64Url()

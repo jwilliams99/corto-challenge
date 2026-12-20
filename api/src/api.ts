@@ -99,7 +99,12 @@ import {
   type RoomTrackRecord,
   InMemoryRoomTrackRepository,
 } from './repositories/room-track-repository.ts'
-import { type DjRepository, InMemoryDjRepository } from './repositories/dj-repository.ts'
+import {
+  type DjRepository,
+  InMemoryDjRepository,
+  ensureInitialCustomDj,
+  INITIAL_CUSTOM_DJ,
+} from './repositories/dj-repository.ts'
 import {
   type ProfileRepository,
   InMemoryProfileRepository,
@@ -127,6 +132,8 @@ import {
 import type { Auth } from './auth.ts'
 import { isTrustedOrigin } from './auth.ts'
 import { prunePendingStates } from './oauth.ts'
+
+export { ensureInitialCustomDj, INITIAL_CUSTOM_DJ }
 
 type ListeningConnection = { username: string; shareForAi: boolean }
 // Per-room session sharing grants for multi-participant consensus (MU7).
@@ -361,6 +368,14 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const partySharing = new Map<string, PartySharingGrant>()
   const initializedDemoAccounts = new Set<string>()
   const partySharingKey = (roomId: string, accountId: string) => `${roomId}:${accountId}`
+  // Accounts already considered for first-time custom DJ seeding. Prevents
+  // re-seeding after the user intentionally deletes every custom DJ.
+  const initialDjSeededAccounts = new Set<string>()
+  const seedInitialDjIfNeeded = async (accountId: string) => {
+    if (initialDjSeededAccounts.has(accountId)) return
+    await ensureInitialCustomDj(djRepo, accountId)
+    initialDjSeededAccounts.add(accountId)
+  }
   const playerTokenBuckets = options.playerTokenBuckets ?? new Map<string, PlayerTokenBucket>()
   const pendingRecommendations =
     options.pendingRecommendations ?? new Map<string, PendingRecommendation>()
@@ -481,7 +496,10 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (isDemoAccount(account) && !initializedDemoAccounts.has(account.id)) {
       initializedDemoAccounts.add(account.id)
       listening.set(account.id, { username: 'evaluator-demo', shareForAi: true })
+      await seedInitialDjIfNeeded(account.id)
     }
+    // First authenticated request for a new account seeds one editable custom DJ.
+    await seedInitialDjIfNeeded(account.id)
     if (req.method === 'GET') {
       for (const feature of features) {
         if (path === '/api/' + feature)
@@ -636,6 +654,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (djMatch) {
       const id = djMatch[1]
       if (!id && req.method === 'GET') {
+        await seedInitialDjIfNeeded(account.id)
         const djs = await djRepo.listByAccount(account.id)
         return Response.json({ djs, total: djs.length, maxAllowed: MAX_CUSTOM_DJS_PER_ACCOUNT })
       }

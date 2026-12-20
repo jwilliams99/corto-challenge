@@ -264,7 +264,14 @@ export default function Home() {
           sessionStorage.removeItem('encore-invite')
         }
         call<{ djs: CustomDj[] }>('djs')
-          .then((res) => setCustomDjs(res.djs))
+          .then((res) => {
+            setCustomDjs(res.djs)
+            if (res.djs.length > 0) {
+              setSelectedDj((current) =>
+                res.djs.some((dj) => dj.name === current) ? current : res.djs[0].name,
+              )
+            }
+          })
           .catch(() => {})
       })
       .catch(() => {
@@ -1037,6 +1044,12 @@ export default function Home() {
         'PUT',
       )
       setCustomDjs((prev) => prev.map((d) => (d.id === id ? updated : d)))
+      // Keep room selection in sync when the active custom DJ is renamed.
+      setSelectedDj((current) => {
+        const previous = customDjs.find((d) => d.id === id)
+        if (previous && current === previous.name) return updated.name
+        return current
+      })
       setEditingDjId(null)
       setDjMessage(`Updated DJ ${updated.name}.`)
     } catch (err: unknown) {
@@ -1900,29 +1913,32 @@ export default function Home() {
           )}
           <div className="columns">
             <section className="dj">
-              <span className="eyebrow">DJ presets</span>
+              <span className="eyebrow">{customDjs.length > 0 ? 'Your DJs' : 'DJ presets'}</span>
               <h3>{activeDj}’s mix</h3>
               <p>{resolveActiveDjReason(customDjs, activeDj)}</p>
               {!guest && (
                 <div className="presets">
-                  {presetDjs.map((preset) => (
-                    <button
-                      key={preset.dj}
-                      aria-pressed={activeDj === preset.dj}
-                      onClick={() => (keys ? selectRoomDj(preset.dj) : setSelectedDj(preset.dj))}
-                    >
-                      {preset.dj}
-                    </button>
-                  ))}
-                  {customDjs.map((dj) => (
-                    <button
-                      key={dj.id}
-                      aria-pressed={activeDj === dj.name}
-                      onClick={() => (keys ? selectRoomDj(dj.name) : setSelectedDj(dj.name))}
-                    >
-                      {dj.name}
-                    </button>
-                  ))}
+                  {customDjs.length > 0
+                    ? customDjs.map((dj) => (
+                        <button
+                          key={dj.id}
+                          aria-pressed={activeDj === dj.name}
+                          onClick={() => (keys ? selectRoomDj(dj.name) : setSelectedDj(dj.name))}
+                        >
+                          {dj.name}
+                        </button>
+                      ))
+                    : presetDjs.map((preset) => (
+                        <button
+                          key={preset.dj}
+                          aria-pressed={activeDj === preset.dj}
+                          onClick={() =>
+                            keys ? selectRoomDj(preset.dj) : setSelectedDj(preset.dj)
+                          }
+                        >
+                          {preset.dj}
+                        </button>
+                      ))}
                 </div>
               )}
               {keys && (
