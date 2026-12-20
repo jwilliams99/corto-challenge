@@ -1,0 +1,692 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import type { AddressInfo } from 'node:net'
+import { WebSocket } from 'ws'
+import {
+  MAX_HTTP_BODY_BYTES,
+  djChatResponseSchema,
+  type DjChatErrorCode,
+  type DjChatMessage,
+  type DjChatResponse,
+} from '@encore/contracts'
+import { createAuth } from './auth.ts'
+import { createEncoreServer } from './http.ts'
+import { CHAT_PATH, createPartyChat, type DjPipelineSink } from './chat.ts'
+import {
+  InMemoryAccountRepository,
+  KnexAccountRepository,
+} from './repositories/account-repository.ts'
+import {
+  InMemorySessionRepository,
+  KnexSessionRepository,
+  hashSessionKey,
+} from './repositories/session-repository.ts'
+import { InMemoryRoomRepository, KnexRoomRepository } from './repositories/room-repository.ts'
+import {
+  InMemoryInvitationRepository,
+  KnexInvitationRepository,
+} from './repositories/invitation-repository.ts'
+import { createDb, createDbConfig, getDb, closeDb } from './db/connection.ts'
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+type SignedIn = { cookie: string; account: { id: string; name: string } }
+type PresenceFrame = Extract<DjChatResponse, { type: 'presence' }>
+type ErrorFrame = Extract<DjChatResponse, { type: 'error' }>
+
+type Client = {
+  ws: WebSocket
+  frames: DjChatResponse[]
+  messages: DjChatMessage[]
+  closed: Promise<{ code: number; reason: string }>
+  waitFor(
+    predicate: (frame: DjChatResponse) => boolean,
+    timeoutMs?: number,
+  ): Promise<DjChatResponse>
+  waitForMessage(
+    predicate?: (message: DjChatMessage) => boolean,
+    timeoutMs?: number,
+  ): Promise<DjChatMessage>
+  waitForPresence(humans?: number, timeoutMs?: number): Promise<PresenceFrame>
+  waitForError(code: DjChatErrorCode, timeoutMs?: number): Promise<ErrorFrame>
+  send(text: string): void
+  sendRaw(payload: string | Buffer): void
+}
+
+class UpgradeRejected extends Error {
+  status: number
+  constructor(status: number) {
+    super(`upgrade rejected with status ${status}`)
+    this.status = status
+  }
+}
+
+function buildClient(ws: WebSocket): Client {
+  const client: Client = {
+    ws,
+    frames: [],
+    messages: [],
+    closed: new Promise((resolve) => {
+      ws.on('close', (code, reason) => resolve({ code, reason: reason.toString() }))
+    }),
+    waitFor: (predicate, timeoutMs = 3000) =>
+      new Promise<DjChatResponse>((resolve, reject) => {
+        const found = () => client.frames.find(predicate)
+        const existing = found()
+        if (existing) return resolve(existing)
+        const timer = setTimeout(() => {
+          ws.off('message', onMessage)
+          reject(new Error('timed out waiting for chat frame'))
+        }, timeoutMs)
+        const onMessage = () => {
+          const frame = found()
+          if (frame) {
+            clearTimeout(timer)
+            ws.off('message', onMessage)
+            resolve(frame)
+          }
+        }
+        ws.on('message', onMessage)
+      }),
+    waitForMessage: async (predicate = () => true, timeoutMs = 3000) => {
+      const frame = await client.waitFor(
+        (candidate) => candidate.type === 'message' && predicate(candidate.message),
+        timeoutMs,
+      )
+      assert.ok(frame.type === 'message')
+      return frame.message
+    },
+    waitForPresence: async (humans, timeoutMs = 3000) => {
+      const frame = await client.waitFor(
+        (candidate) =>
+          candidate.type === 'presence' && (humans === undefined || candidate.humans === humans),
+        timeoutMs,
+      )
+      assert.ok(frame.type === 'presence')
+      return frame
+    },
+    waitForError: async (code, timeoutMs = 3000) => {
+      const frame = await client.waitFor(
+        (candidate) => candidate.type === 'error' && candidate.code === code,
+        timeoutMs,
+      )
+      assert.ok(frame.type === 'error')
+      return frame
+    },
+    send: (text) => ws.send(JSON.stringify({ type: 'send', text })),
+    sendRaw: (payload) => ws.send(payload),
+  }
+  ws.on('message', (data) => {
+    // Every server frame must satisfy the shared envelope contract; a frame
+    // that fails to parse fails the test loudly.
+    const frame = djChatResponseSchema.parse(JSON.parse(String(data)))
+    client.frames.push(frame)
+    if (frame.type === 'message') client.messages.push(frame.message)
+  })
+  return client
+}
+
+function openChat(port: number, roomId: string | null, cookie?: string): Promise<Client> {
+  return new Promise((resolve, reject) => {
+    const query = roomId === null ? '' : `?room=${encodeURIComponent(roomId)}`
+    const ws = new WebSocket(`ws://127.0.0.1:${port}${CHAT_PATH}${query}`, {
+      headers: cookie ? { cookie } : undefined,
+    })
+    ws.on('open', () => resolve(buildClient(ws)))
+    ws.on('unexpected-response', (_req, res) => {
+      const status = res.statusCode ?? 0
+      ws.terminate()
+      reject(new UpgradeRejected(status))
+    })
+    ws.on('error', reject)
+  })
+}
+
+async function expectUpgradeStatus(
+  port: number,
+  roomId: string | null,
+  cookie: string | undefined,
+  expected: number,
+): Promise<void> {
+  try {
+    const client = await openChat(port, roomId, cookie)
+    client.ws.terminate()
+    assert.fail('expected the upgrade to be rejected, but the connection opened')
+  } catch (err) {
+    assert.ok(err instanceof UpgradeRejected, `expected UpgradeRejected, got ${String(err)}`)
+    assert.equal(err.status, expected)
+  }
+}
+
+type HubOptions = {
+  presenceGraceMs?: number
+  rateLimitPerMinute?: number
+  djPipeline?: DjPipelineSink
+}
+
+function setupChatHub(options: HubOptions = {}) {
+  let now = 1_750_000_000_000
+  const clock = () => now
+  const accountRepo = new InMemoryAccountRepository()
+  const sessionRepo = new InMemorySessionRepository(accountRepo)
+  const roomRepo = new InMemoryRoomRepository()
+  const invitationRepo = new InMemoryInvitationRepository()
+  const auth = createAuth({
+    clientId: 'cid',
+    redirectUri: 'http://app.test/api/auth/spotify/callback',
+    clock,
+    accountRepo,
+    sessionRepo,
+  })
+  const chat = createPartyChat({
+    auth,
+    roomRepo,
+    invitationRepo,
+    clock,
+    ...(options.presenceGraceMs === undefined ? {} : { presenceGraceMs: options.presenceGraceMs }),
+    ...(options.rateLimitPerMinute === undefined
+      ? {}
+      : { rateLimitPerMinute: options.rateLimitPerMinute }),
+    ...(options.djPipeline === undefined ? {} : { djPipeline: options.djPipeline }),
+  })
+  return {
+    chat,
+    accountRepo,
+    sessionRepo,
+    roomRepo,
+    invitationRepo,
+    now: () => now,
+    advance(ms: number) {
+      now += ms
+    },
+  }
+}
+
+type ChatHub = ReturnType<typeof setupChatHub>
+
+async function withChatServer<T>(
+  options: HubOptions,
+  run: (context: {
+    port: number
+    hub: ChatHub
+    signIn: (name: string) => Promise<SignedIn>
+    createRoom: (ownerId: string, memberIds: string[], id?: string) => Promise<string>
+  }) => Promise<T>,
+): Promise<T> {
+  const hub = setupChatHub(options)
+  const server = createEncoreServer(async () => Response.json({ ok: true }), {
+    onUpgrade: hub.chat.handleUpgrade,
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+  const { port } = server.address() as AddressInfo
+  const signIn = async (name: string): Promise<SignedIn> => {
+    const account = await hub.accountRepo.upsertBySpotifyId(`sp-${name}`, name)
+    const key = randomBytes(18).toString('base64url')
+    await hub.sessionRepo.create(key, {
+      accountId: account.id,
+      expires: hub.now() + 3_600_000,
+      access: 'at-test',
+      refresh: 'rt-test',
+      tokenExpires: hub.now() + 3_600_000,
+    })
+    return { cookie: `encore_session=${key}`, account: { id: account.id, name: account.name } }
+  }
+  const createRoom = async (ownerId: string, memberIds: string[], id?: string) => {
+    const room = await hub.roomRepo.create(
+      {
+        ...(id ? { id } : {}),
+        ownerId,
+        hostKey: randomBytes(12).toString('base64url'),
+        guestKey: randomBytes(12).toString('base64url'),
+        dj: 'Roxy',
+        currentTrack: 'sp-1',
+        revision: 1,
+        expiresAt: hub.now() + 3_600_000,
+      },
+      { now: hub.now() },
+    )
+    await hub.invitationRepo.recordMembership(room.id, ownerId, 'host')
+    for (const memberId of memberIds) {
+      await hub.invitationRepo.recordMembership(room.id, memberId, 'guest')
+    }
+    return room.id
+  }
+  try {
+    return await run({ port, hub, signIn, createRoom })
+  } finally {
+    await hub.chat.close()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+}
+
+test('party chat relays human and DJ messages to every member and the DJ pipeline entry point', async () => {
+  const delivered: DjChatMessage[] = []
+  const djPipeline: DjPipelineSink = {
+    onHumanMessage: (message) => {
+      delivered.push(message)
+    },
+  }
+  await withChatServer({ djPipeline }, async ({ port, hub, signIn, createRoom }) => {
+    const host = await signIn('Host')
+    const guest = await signIn('Guest')
+    const roomId = await createRoom(host.account.id, [guest.account.id], 'room-relay')
+
+    const hostClient = await openChat(port, roomId, host.cookie)
+    const guestClient = await openChat(port, roomId, guest.cookie)
+    try {
+      // Both members see the settled presence count on join.
+      await hostClient.waitForPresence(1)
+      await guestClient.waitForPresence(2)
+
+      // Human-to-human relay: the message reaches every room participant with
+      // server-derived sender identity, room binding and parsed mentions.
+      hostClient.send('Hey @Roxy play @Luna next')
+      const message = await guestClient.waitForMessage()
+      assert.equal(message.roomId, roomId)
+      assert.equal(message.sender, 'human')
+      assert.equal(message.senderId, host.account.id)
+      assert.equal(message.senderName, 'Host')
+      assert.equal(message.text, 'Hey @Roxy play @Luna next')
+      assert.deepEqual(message.mentions, ['Roxy', 'Luna'])
+      assert.ok(message.id)
+      assert.ok(message.createdAt)
+      // The sender receives its own message on the same ordered stream.
+      await hostClient.waitForMessage((candidate) => candidate.id === message.id)
+
+      // The DJ pipeline entry point receives the same relayed message (MU2
+      // wires the conversational engine onto this hook).
+      assert.equal(delivered.length, 1)
+      assert.deepEqual(delivered[0], message)
+
+      // DJ relay: the hub entry point broadcasts a DJ-sender message to every
+      // human connection in the room.
+      const sent = await hub.chat.sendDjMessage(roomId, { text: 'Queueing something loud @Guest' })
+      assert.equal(sent, true)
+      for (const client of [hostClient, guestClient]) {
+        const djMessage = await client.waitForMessage((candidate) => candidate.sender === 'dj')
+        assert.equal(djMessage.senderId, 'Roxy')
+        assert.equal(djMessage.senderName, 'Roxy')
+        assert.equal(djMessage.roomId, roomId)
+        assert.equal(djMessage.text, 'Queueing something loud @Guest')
+        assert.deepEqual(djMessage.mentions, ['Guest'])
+      }
+
+      // DJ relay to an unknown or expired room is refused honestly.
+      assert.equal(await hub.chat.sendDjMessage('room-not-here', { text: 'hello' }), false)
+    } finally {
+      hostClient.ws.terminate()
+      guestClient.ws.terminate()
+    }
+  })
+})
+
+test('party chat rejects unauthenticated, unknown-room, expired-room and non-member upgrades', async () => {
+  await withChatServer({}, async ({ port, hub, signIn, createRoom }) => {
+    const host = await signIn('Host')
+    const stranger = await signIn('Stranger')
+    const roomId = await createRoom(host.account.id, [], 'room-gate')
+
+    // Negative authorisation: no session cookie and a bogus cookie are 401.
+    await expectUpgradeStatus(port, roomId, undefined, 401)
+    await expectUpgradeStatus(port, roomId, 'encore_session=not-a-real-key', 401)
+
+    // Room binding: a missing room parameter is 400; unknown rooms are 404.
+    await expectUpgradeStatus(port, null, host.cookie, 400)
+    await expectUpgradeStatus(port, 'room-does-not-exist', host.cookie, 404)
+
+    // Membership scope: a signed-in non-member is 403 — session auth alone
+    // never grants room access.
+    await expectUpgradeStatus(port, roomId, stranger.cookie, 403)
+
+    // Expired rooms are gone: findById with the clock rejects them as 404.
+    const expiredRoom = await hub.roomRepo.create(
+      {
+        id: 'room-expired',
+        ownerId: host.account.id,
+        hostKey: 'hk-expired',
+        guestKey: 'gk-expired',
+        dj: 'Roxy',
+        currentTrack: 'sp-1',
+        revision: 1,
+        expiresAt: hub.now() - 1000,
+      },
+      { now: hub.now() },
+    )
+    await hub.invitationRepo.recordMembership(expiredRoom.id, host.account.id, 'host')
+    await expectUpgradeStatus(port, expiredRoom.id, host.cookie, 404)
+
+    // Positive control: the member still connects after all rejections.
+    const client = await openChat(port, roomId, host.cookie)
+    await client.waitForPresence(1)
+    client.ws.terminate()
+  })
+})
+
+test('party chat keeps room channels isolated with no cross-room scope leak', async () => {
+  await withChatServer({}, async ({ port, signIn, createRoom }) => {
+    const hostA = await signIn('HostA')
+    const guestA = await signIn('GuestA')
+    const hostB = await signIn('HostB')
+    const roomA = await createRoom(hostA.account.id, [guestA.account.id], 'room-a')
+    const roomB = await createRoom(hostB.account.id, [], 'room-b')
+
+    const clientA1 = await openChat(port, roomA, hostA.cookie)
+    const clientA2 = await openChat(port, roomA, guestA.cookie)
+    const clientB = await openChat(port, roomB, hostB.cookie)
+    try {
+      await clientA2.waitForPresence(2)
+      await clientB.waitForPresence(1)
+
+      // Messages in room A never reach the room B connection.
+      clientA1.send('room A only chatter')
+      await clientA2.waitForMessage()
+      await sleep(50)
+      assert.equal(
+        clientB.frames.filter((frame) => frame.type === 'message').length,
+        0,
+        'room B must never receive room A messages',
+      )
+
+      // Messages in room B never reach the room A connections.
+      clientB.send('room B only chatter')
+      await sleep(50)
+      assert.equal(
+        clientA1.frames.filter((frame) => frame.type === 'message').length,
+        1,
+        'room A must never receive room B messages',
+      )
+      assert.equal(clientA2.frames.filter((frame) => frame.type === 'message').length, 1)
+
+      // A member of room A cannot attach to room B (cross-room scope leak).
+      await expectUpgradeStatus(port, roomB, hostA.cookie, 403)
+      await expectUpgradeStatus(port, roomB, guestA.cookie, 403)
+    } finally {
+      clientA1.ws.terminate()
+      clientA2.ws.terminate()
+      clientB.ws.terminate()
+    }
+  })
+})
+
+test('party chat enforces per-connection rate limits and rejects abusive frames', async () => {
+  await withChatServer({ rateLimitPerMinute: 5 }, async ({ port, hub, signIn, createRoom }) => {
+    const host = await signIn('Host')
+    const guest = await signIn('Guest')
+    const roomId = await createRoom(host.account.id, [guest.account.id], 'room-rate')
+
+    const hostClient = await openChat(port, roomId, host.cookie)
+    const guestClient = await openChat(port, roomId, guest.cookie)
+    try {
+      await guestClient.waitForPresence(2)
+
+      // Five sends inside the minute bucket all relay.
+      for (let i = 1; i <= 5; i++) hostClient.send(`message ${i}`)
+      await guestClient.waitForMessage((message) => message.text === 'message 5')
+      assert.equal(guestClient.messages.length, 5)
+
+      // The sixth frame trips the limit: an error frame then a policy close.
+      hostClient.send('message 6')
+      await hostClient.waitForError('rate_limited')
+      const closed = await hostClient.closed
+      assert.equal(closed.code, 1008)
+      assert.equal(closed.reason, 'rate_limited')
+      // The abusive connection stops relaying; the other member is unaffected.
+      assert.equal(guestClient.messages.length, 5)
+
+      // A fresh connection in a later minute bucket is allowed again.
+      hub.advance(60_000)
+      const hostClient2 = await openChat(port, roomId, host.cookie)
+      try {
+        hostClient2.send('after the minute rolled over')
+        const relayed = await guestClient.waitForMessage(
+          (message) => message.text === 'after the minute rolled over',
+        )
+        assert.equal(relayed.senderId, host.account.id)
+      } finally {
+        hostClient2.ws.terminate()
+      }
+    } finally {
+      hostClient.ws.terminate()
+      guestClient.ws.terminate()
+    }
+
+    // Invalid and binary frames are rejected with honest error frames and the
+    // connection stays open; every inbound frame counts against the limit, so
+    // abuse cannot probe the schema for free.
+    const abuser = await openChat(port, roomId, guest.cookie)
+    try {
+      abuser.sendRaw('this is not json')
+      await abuser.waitForError('invalid_frame')
+
+      abuser.sendRaw(JSON.stringify({ type: 'send' }))
+      abuser.sendRaw(JSON.stringify({ type: 'send', text: 'hi', sender: 'dj' }))
+      abuser.sendRaw(Buffer.from([0xff, 0xfe, 0xfd]))
+      await abuser.waitForError('binary_unsupported')
+      assert.equal(abuser.ws.readyState, WebSocket.OPEN)
+
+      // The four frames above plus two more trip the five-frame bucket.
+      abuser.sendRaw('still not json')
+      abuser.sendRaw('nor this')
+      await abuser.waitForError('rate_limited')
+      const closed = await abuser.closed
+      assert.equal(closed.code, 1008)
+    } finally {
+      abuser.ws.terminate()
+    }
+  })
+})
+
+test('party chat caps frame payloads at MAX_HTTP_BODY_BYTES', async () => {
+  await withChatServer({}, async ({ port, signIn, createRoom }) => {
+    const host = await signIn('Host')
+    const roomId = await createRoom(host.account.id, [], 'room-cap')
+    const client = await openChat(port, roomId, host.cookie)
+    await client.waitForPresence()
+
+    // An oversized payload is closed with 1009 (message too big) at the
+    // protocol layer, aligned with the HTTP body limit.
+    client.sendRaw(JSON.stringify({ type: 'send', text: 'x'.repeat(MAX_HTTP_BODY_BYTES + 1024) }))
+    const closed = await client.closed
+    assert.equal(closed.code, 1009)
+
+    // A payload within the frame cap but over the message bound is an honest
+    // schema error, not a transport close.
+    const client2 = await openChat(port, roomId, host.cookie)
+    try {
+      client2.sendRaw(JSON.stringify({ type: 'send', text: 'x'.repeat(4096) }))
+      await client2.waitForError('invalid_frame')
+      assert.equal(client2.ws.readyState, WebSocket.OPEN)
+    } finally {
+      client2.ws.terminate()
+    }
+  })
+})
+
+test('party chat settles presence through the grace window against flapping', async () => {
+  await withChatServer({ presenceGraceMs: 120 }, async ({ port, hub, signIn, createRoom }) => {
+    const host = await signIn('Host')
+    const guest = await signIn('Guest')
+    const roomId = await createRoom(host.account.id, [guest.account.id], 'room-presence')
+
+    const hostClient = await openChat(port, roomId, host.cookie)
+    try {
+      // Joins settle immediately: the first human sees 1, the second 2.
+      await hostClient.waitForPresence(1)
+      const guestClient = await openChat(port, roomId, guest.cookie)
+      await hostClient.waitForPresence(2)
+      assert.equal(hub.chat.humansPresent(roomId), 2)
+
+      // A second connection for the same account never inflates the count.
+      const hostSecond = await openChat(port, roomId, host.cookie)
+      await hostSecond.waitForPresence(2)
+      await sleep(30)
+      assert.equal(hub.chat.humansPresent(roomId), 2)
+      const presenceFramesBefore = hostClient.frames.filter((f) => f.type === 'presence').length
+      hostSecond.ws.terminate()
+      await sleep(30)
+      // Closing the duplicate connection changes nothing: the account is still
+      // connected and no flap is broadcast.
+      assert.equal(
+        hostClient.frames.filter((f) => f.type === 'presence').length,
+        presenceFramesBefore,
+      )
+      assert.equal(hub.chat.humansPresent(roomId), 2)
+
+      // Flap protection: a disconnect followed by a reconnect inside the grace
+      // window never decrements the settled count — no departure frame is
+      // broadcast to the remaining member.
+      const framesBeforeFlap = hostClient.frames.length
+      guestClient.ws.close()
+      await sleep(40)
+      const guestAgain = await openChat(port, roomId, guest.cookie)
+      await guestAgain.waitForPresence(2)
+      await sleep(40)
+      assert.equal(hub.chat.humansPresent(roomId), 2)
+      assert.ok(
+        !hostClient.frames
+          .slice(framesBeforeFlap)
+          .some((frame) => frame.type === 'presence' && frame.humans === 1),
+        'a reconnect inside the grace window must not flap the presence count',
+      )
+
+      // After the grace window elapses with no reconnect, the departure
+      // settles and the remaining member sees the decremented count.
+      guestAgain.ws.close()
+      const settled = await hostClient.waitForPresence(1)
+      assert.equal(settled.roomId, roomId)
+      assert.equal(hub.chat.humansPresent(roomId), 1)
+    } finally {
+      hostClient.ws.terminate()
+    }
+
+    // The last human leaving settles to zero after the grace window.
+    await sleep(200)
+    assert.equal(hub.chat.humansPresent(roomId), 0)
+  })
+})
+
+test('party chat disconnects and reconnects cleanly with relay intact', async () => {
+  await withChatServer({ presenceGraceMs: 60 }, async ({ port, signIn, createRoom }) => {
+    const host = await signIn('Host')
+    const guest = await signIn('Guest')
+    const roomId = await createRoom(host.account.id, [guest.account.id], 'room-reconnect')
+
+    const hostClient = await openChat(port, roomId, host.cookie)
+    const guestClient = await openChat(port, roomId, guest.cookie)
+    try {
+      await guestClient.waitForPresence(2)
+      guestClient.ws.close()
+      const closed = await guestClient.closed
+      assert.ok(
+        closed.code === 1000 || closed.code === 1005,
+        `client-initiated close must be clean, got ${closed.code}`,
+      )
+
+      // Reconnect after the departure settled: presence and relay both work.
+      await sleep(120)
+      await hostClient.waitForPresence(1)
+      const guestAgain = await openChat(port, roomId, guest.cookie)
+      try {
+        await hostClient.waitForPresence(2)
+        guestAgain.send('I am back @Roxy')
+        const relayed = await hostClient.waitForMessage(
+          (message) => message.text === 'I am back @Roxy',
+        )
+        assert.equal(relayed.senderId, guest.account.id)
+        assert.deepEqual(relayed.mentions, ['Roxy'])
+      } finally {
+        guestAgain.ws.terminate()
+      }
+    } finally {
+      hostClient.ws.terminate()
+    }
+  })
+})
+
+test('party chat binds to persisted Postgres rooms, memberships and hashed session keys', async () => {
+  // Isolated schema (the migrations.test.ts pattern) keeps this suite
+  // independent of concurrent migrate.latest() calls and leaves no residue.
+  const db = getDb()
+  const schemaName = 'chat_test_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+  const testDb = createDb({ ...createDbConfig(), searchPath: [schemaName] })
+  await testDb.migrate.latest()
+  const accountRepo = new KnexAccountRepository(testDb)
+  const sessionRepo = new KnexSessionRepository(testDb)
+  const roomRepo = new KnexRoomRepository(testDb)
+  const invitationRepo = new KnexInvitationRepository(testDb)
+  const auth = createAuth({
+    clientId: 'cid',
+    redirectUri: 'http://app.test/api/auth/spotify/callback',
+    accountRepo,
+    sessionRepo,
+  })
+  const chat = createPartyChat({ auth, roomRepo, invitationRepo })
+  const server = createEncoreServer(async () => Response.json({ ok: true }), {
+    onUpgrade: chat.handleUpgrade,
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+  const { port } = server.address() as AddressInfo
+  try {
+    const host = await accountRepo.upsertBySpotifyId('sp-chat-host', 'Chat Host')
+    const stranger = await accountRepo.upsertBySpotifyId('sp-chat-stranger', 'Chat Stranger')
+    const hostKey = randomBytes(18).toString('base64url')
+    const strangerKey = randomBytes(18).toString('base64url')
+    const now = Date.now()
+    await sessionRepo.create(hostKey, {
+      accountId: host.id,
+      expires: now + 3_600_000,
+      access: 'at-chat',
+      refresh: 'rt-chat',
+      tokenExpires: now + 3_600_000,
+    })
+    await sessionRepo.create(strangerKey, {
+      accountId: stranger.id,
+      expires: now + 3_600_000,
+      access: 'at-chat',
+      refresh: 'rt-chat',
+      tokenExpires: now + 3_600_000,
+    })
+
+    // The persisted session row stores only the SHA-256 digest of the key.
+    const sessionRow = await testDb('sessions')
+      .where({ key: hashSessionKey(hostKey) })
+      .first()
+    assert.ok(sessionRow, 'the session must be stored under its hashed key')
+    const rawRow = await testDb('sessions').where({ key: hostKey }).first()
+    assert.equal(rawRow, undefined, 'the raw session key must never be persisted')
+
+    const room = await roomRepo.create({
+      id: 'room-pg-chat',
+      ownerId: host.id,
+      hostKey: 'hk-chat',
+      guestKey: 'gk-chat',
+      dj: 'Roxy',
+      currentTrack: 'sp-1',
+      revision: 1,
+      expiresAt: now + 3_600_000,
+    })
+    await invitationRepo.recordMembership(room.id, host.id, 'host')
+
+    // Positive authorisation against persisted rooms and memberships.
+    const hostClient = await openChat(port, room.id, `encore_session=${hostKey}`)
+    await hostClient.waitForPresence(1)
+    hostClient.send('persisted room relay')
+    const echoed = await hostClient.waitForMessage()
+    assert.equal(echoed.roomId, room.id)
+    assert.equal(echoed.senderName, 'Chat Host')
+    hostClient.ws.terminate()
+
+    // Negative authorisation: a signed-in non-member is rejected against the
+    // persisted membership set; no session is 401.
+    await expectUpgradeStatus(port, room.id, `encore_session=${strangerKey}`, 403)
+    await expectUpgradeStatus(port, room.id, undefined, 401)
+  } finally {
+    await chat.close()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})

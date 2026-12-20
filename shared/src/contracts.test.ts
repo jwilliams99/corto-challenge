@@ -482,3 +482,153 @@ test('playlist contracts are bounded, strict and display-only', async () => {
   assert.deepEqual(shared.playlistDeleteResponseSchema.parse({ deleted: 1 }), { deleted: 1 })
   assert.equal(shared.playlistDeleteResponseSchema.safeParse({ deleted: -1 }).success, false)
 })
+
+// MU1 surfaces: the WebSocket party chat transport contracts — a bounded
+// message with human and DJ senders, room binding and parsed mentions, the
+// server→client frame envelope and the client→server send frame.
+test('dj chat message schema binds room, sender class and bounded text and mentions', async () => {
+  const shared = await import('./index.ts')
+  const message = {
+    id: 'msg-1',
+    roomId: 'room-1',
+    sender: 'human',
+    senderId: 'acc-host',
+    senderName: 'Host',
+    text: 'Hey @Roxy play something loud',
+    mentions: ['Roxy'],
+    createdAt: '2026-12-20T00:00:00.000Z',
+  }
+  assert.deepEqual(shared.djChatMessageSchema.parse(message), message)
+  // DJ senders carry the room's DJ identity; both sender classes share the shape.
+  assert.equal(
+    shared.djChatMessageSchema.parse({
+      ...message,
+      sender: 'dj',
+      senderId: 'Roxy',
+      senderName: 'Roxy',
+    }).sender,
+    'dj',
+  )
+  assert.equal(
+    shared.djChatMessageSchema.safeParse({ ...message, sender: 'system' }).success,
+    false,
+  )
+  assert.equal(shared.djChatMessageSchema.safeParse({ ...message, extra: true }).success, false)
+  assert.equal(shared.djChatMessageSchema.safeParse({ ...message, text: '' }).success, false)
+  assert.equal(
+    shared.djChatMessageSchema.safeParse({
+      ...message,
+      text: 'x'.repeat(shared.MAX_CHAT_MESSAGE_LENGTH),
+    }).success,
+    true,
+  )
+  assert.equal(
+    shared.djChatMessageSchema.safeParse({
+      ...message,
+      text: 'x'.repeat(shared.MAX_CHAT_MESSAGE_LENGTH + 1),
+    }).success,
+    false,
+  )
+  assert.equal(shared.djChatMessageSchema.safeParse({ ...message, roomId: '' }).success, false)
+  assert.equal(
+    shared.djChatMessageSchema.safeParse({
+      ...message,
+      mentions: Array.from({ length: shared.MAX_CHAT_MENTIONS + 1 }, (_, i) => `name${i}`),
+    }).success,
+    false,
+  )
+})
+
+test('dj chat frame envelopes discriminate message, presence and error frames', async () => {
+  const shared = await import('./index.ts')
+  const message = {
+    id: 'msg-1',
+    roomId: 'room-1',
+    sender: 'human',
+    senderId: 'acc-host',
+    senderName: 'Host',
+    text: 'hello',
+    mentions: [],
+    createdAt: '2026-12-20T00:00:00.000Z',
+  }
+  assert.deepEqual(shared.djChatResponseSchema.parse({ type: 'message', message }), {
+    type: 'message',
+    message,
+  })
+  assert.deepEqual(
+    shared.djChatResponseSchema.parse({ type: 'presence', roomId: 'room-1', humans: 2 }),
+    {
+      type: 'presence',
+      roomId: 'room-1',
+      humans: 2,
+    },
+  )
+  assert.equal(
+    shared.djChatResponseSchema.safeParse({ type: 'presence', roomId: 'room-1', humans: -1 })
+      .success,
+    false,
+  )
+  assert.deepEqual(
+    shared.djChatResponseSchema.parse({
+      type: 'error',
+      code: 'rate_limited',
+      message: 'Slow down',
+    }),
+    { type: 'error', code: 'rate_limited', message: 'Slow down' },
+  )
+  assert.equal(
+    shared.djChatResponseSchema.safeParse({ type: 'error', code: 'unknown_code', message: 'x' })
+      .success,
+    false,
+  )
+  assert.equal(shared.djChatResponseSchema.safeParse({ type: 'message' }).success, false)
+  assert.equal(shared.djChatResponseSchema.safeParse({ type: 'unknown' }).success, false)
+  // The client→server envelope is a single bounded send frame; sender identity
+  // and room binding are server-derived, never client-asserted.
+  assert.deepEqual(shared.djChatRequestSchema.parse({ type: 'send', text: ' hi ' }), {
+    type: 'send',
+    text: 'hi',
+  })
+  assert.equal(shared.djChatRequestSchema.safeParse({ type: 'send', text: '' }).success, false)
+  assert.equal(
+    shared.djChatRequestSchema.safeParse({
+      type: 'send',
+      text: 'x'.repeat(shared.MAX_CHAT_MESSAGE_LENGTH + 1),
+    }).success,
+    false,
+  )
+  assert.equal(
+    shared.djChatRequestSchema.safeParse({ type: 'send', text: 'hi', sender: 'dj' }).success,
+    false,
+  )
+  assert.equal(shared.djChatRequestSchema.safeParse({ type: 'presence', humans: 1 }).success, false)
+})
+
+test('canonical mention parser dedupes, caps and bounds @tokens', async () => {
+  const shared = await import('./index.ts')
+  assert.deepEqual(shared.parseChatMentions('Hey @Roxy play @Luna after @Roxy'), ['Roxy', 'Luna'])
+  assert.deepEqual(shared.parseChatMentions('@Roxy at the start'), ['Roxy'])
+  assert.deepEqual(shared.parseChatMentions('no mentions here'), [])
+  assert.deepEqual(shared.parseChatMentions('@ alone is not a mention'), [])
+  // Email addresses are not mentions: the @ must not follow a word character.
+  assert.deepEqual(shared.parseChatMentions('mail bob@example.com'), [])
+  // Tokens stop at the first character outside the bounded mention alphabet.
+  assert.deepEqual(shared.parseChatMentions('@Roxy! @Steel-DJ_2?'), ['Roxy', 'Steel-DJ_2'])
+  // Unicode DJ names stay mentionable (arbitrary renaming is a Phase 4 contract).
+  assert.deepEqual(shared.parseChatMentions('ola @Ünïcode'), ['Ünïcode'])
+  const capped = shared.parseChatMentions(
+    Array.from({ length: shared.MAX_CHAT_MENTIONS + 5 }, (_, i) => `@name${i}`).join(' '),
+  )
+  assert.equal(capped.length, shared.MAX_CHAT_MENTIONS)
+})
+
+test('chat transport constants are canonical and aligned with the frame cap', async () => {
+  const shared = await import('./index.ts')
+  assert.equal(shared.MAX_CHAT_MESSAGE_LENGTH, 2048)
+  assert.equal(shared.MAX_CHAT_MENTIONS, 10)
+  assert.equal(shared.CHAT_RATE_LIMIT_PER_MINUTE, 30)
+  assert.equal(shared.PRESENCE_SETTLE_GRACE_MS, 5000)
+  // Worst-case UTF-8 text (4 bytes per character) plus envelope overhead must
+  // stay inside the MAX_HTTP_BODY_BYTES frame cap the transport enforces.
+  assert.ok(shared.MAX_CHAT_MESSAGE_LENGTH * 4 < shared.MAX_HTTP_BODY_BYTES)
+})
