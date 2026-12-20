@@ -110,6 +110,38 @@ test('playAnnouncement handles utterance error as degraded speech without cancel
   assert.equal(result.cancelled, false)
 })
 
+test('playAnnouncement treats synthesis-failed and audio-busy as degraded speech', async () => {
+  for (const code of ['synthesis-failed', 'audio-busy'] as const) {
+    const synth = new FakeSpeechSynthesis()
+    const promise = playAnnouncement({
+      text: `Roxy: ${code}`,
+      voiceEnabled: true,
+      speechSynthesis: synth,
+      utteranceFactory: (text) => new FakeUtterance(text),
+    })
+    synth.spoken[0].onerror?.({ error: code })
+    const result = await promise
+    assert.equal(result.spoken, false, code)
+    assert.equal(result.cancelled, false, code)
+  }
+})
+
+test('playAnnouncement treats interrupted and canceled as explicit cancellation', async () => {
+  for (const code of ['interrupted', 'canceled'] as const) {
+    const synth = new FakeSpeechSynthesis()
+    const promise = playAnnouncement({
+      text: `Roxy: ${code}`,
+      voiceEnabled: true,
+      speechSynthesis: synth,
+      utteranceFactory: (text) => new FakeUtterance(text),
+    })
+    synth.spoken[0].onerror?.({ error: code })
+    const result = await promise
+    assert.equal(result.spoken, false, code)
+    assert.equal(result.cancelled, true, code)
+  }
+})
+
 test('cancelAnnouncement stops speech synthesis', () => {
   const synth = new FakeSpeechSynthesis()
   cancelAnnouncement(synth)
@@ -238,6 +270,88 @@ test('executeQueueTransition still initiates playback when announcement fails or
     },
   })
 
+  assert.equal(result.success, true)
+  assert.deepEqual(callOrder, [
+    'stopPriorAudio',
+    'playAnnouncement',
+    'changeTrack',
+    'initiatePlayback',
+    'status:Playing via Spotify Web Playback (Premium)',
+  ])
+})
+
+test('executeQueueTransition aborts when real playAnnouncement reports canceled error', async () => {
+  const synth = new FakeSpeechSynthesis()
+  const callOrder: string[] = []
+
+  const transition = executeQueueTransition({
+    announcementText: 'Roxy announcing Sun Room: Great song.',
+    voiceEnabled: true,
+    stopPriorAudio: () => {
+      callOrder.push('stopPriorAudio')
+    },
+    playAnnouncement: (opts) => {
+      callOrder.push('playAnnouncement')
+      const promise = playAnnouncement({
+        ...opts,
+        speechSynthesis: synth,
+        utteranceFactory: (text) => new FakeUtterance(text),
+      })
+      queueMicrotask(() => synth.spoken[0]?.onerror?.({ error: 'canceled' }))
+      return promise
+    },
+    changeTrack: async () => {
+      callOrder.push('changeTrack')
+    },
+    initiatePlayback: async () => {
+      callOrder.push('initiatePlayback')
+      return { label: 'Playing' }
+    },
+    isStale: () => false,
+    onStatus: (status) => {
+      callOrder.push(`status:${status}`)
+    },
+  })
+
+  const result = await transition
+  assert.equal(result.success, false)
+  assert.deepEqual(callOrder, ['stopPriorAudio', 'playAnnouncement', 'status:'])
+})
+
+test('executeQueueTransition continues when real playAnnouncement reports synthesis-failed', async () => {
+  const synth = new FakeSpeechSynthesis()
+  const callOrder: string[] = []
+
+  const transition = executeQueueTransition({
+    announcementText: 'Roxy announcing Sun Room: Great song.',
+    voiceEnabled: true,
+    stopPriorAudio: () => {
+      callOrder.push('stopPriorAudio')
+    },
+    playAnnouncement: (opts) => {
+      callOrder.push('playAnnouncement')
+      const promise = playAnnouncement({
+        ...opts,
+        speechSynthesis: synth,
+        utteranceFactory: (text) => new FakeUtterance(text),
+      })
+      queueMicrotask(() => synth.spoken[0]?.onerror?.({ error: 'synthesis-failed' }))
+      return promise
+    },
+    changeTrack: async () => {
+      callOrder.push('changeTrack')
+    },
+    initiatePlayback: async () => {
+      callOrder.push('initiatePlayback')
+      return { label: 'Playing via Spotify Web Playback (Premium)' }
+    },
+    isStale: () => false,
+    onStatus: (status) => {
+      callOrder.push(`status:${status}`)
+    },
+  })
+
+  const result = await transition
   assert.equal(result.success, true)
   assert.deepEqual(callOrder, [
     'stopPriorAudio',
