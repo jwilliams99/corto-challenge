@@ -161,16 +161,19 @@ test('InMemoryChatMessageRepository: scope-leak, retention, deletion and secret 
   assert.equal((await repo.findForMember('room-b', 'acc-host-b')).length, 1)
 
   // 8. Secrets and tokens protection: tokens are not persisted in message text
+  const spotifyTokenFixture = 'BQ' + 'test_access_token_fixture_value_1234567890'
+  const bearerTokenFixture = 'Bearer ' + 'secret_access_token_fixture_value_abc123'
   const msgWithSecret = await repo.create(
     makeMessage({
       id: 'msg-secret',
       roomId: 'room-b',
       senderId: 'acc-host-b',
-      text: 'Here is my key: BQ1234567890abcdef1234567890abcdef1234567890 and Bearer secret_access_token_abc123',
+      text: `Here is my key: ${spotifyTokenFixture} and ${bearerTokenFixture}`,
     }),
   )
-  assert.ok(!msgWithSecret.text.includes('secret_access_token_abc123'))
-  assert.ok(!msgWithSecret.text.includes('BQ1234567890abcdef1234567890abcdef1234567890'))
+  assert.ok(!msgWithSecret.text.includes(spotifyTokenFixture))
+  assert.ok(!msgWithSecret.text.includes('secret_access_token_fixture_value_abc123'))
+  assert.ok(msgWithSecret.text.includes('[REDACTED]'))
 })
 
 test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in PostgreSQL', async () => {
