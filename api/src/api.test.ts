@@ -2882,7 +2882,7 @@ test('POST /api/insights returns verified Musical DNA when sharing is permitted'
       body: { kind: 'connection' },
     }),
   )
-  assert.equal(invalid.status, 400)
+  assert.equal(invalid.status, 400, 'connection insights require currentTrackId')
 
   const response = await stack.api(
     makeRequest('/api/insights', {
@@ -2930,4 +2930,130 @@ test('POST /api/insights returns simulated Musical DNA in evaluator demo mode', 
   const kinds = body.dna.patterns.map((pattern: { kind: string }) => pattern.kind)
   assert.ok(kinds.includes('repeated_artist'))
   assert.ok(kinds.includes('genre_breadth'))
+})
+
+// Phase 8 MU3: unexpected track connection discovery.
+test('POST /api/insights connection requires authentication', async () => {
+  const stack = setup()
+  const unauthenticated = await stack.api(
+    makeRequest('/api/insights', {
+      method: 'POST',
+      body: { kind: 'connection', currentTrackId: 'sp-red-1' },
+    }),
+  )
+  assert.equal(unauthenticated.status, 401)
+})
+
+test('POST /api/insights returns a verified room connection without mutating the queue', async () => {
+  const stack = setup()
+  const { sessionCookie } = await signIn(stack, 'connection-ready')
+  const keys = await createRoom(stack, sessionCookie, { dj: 'Roxy', current: realTrack() })
+  const linked = nightTrack({ artist: 'The Afterhours', genre: 'house' })
+  await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: sessionCookie,
+      token: keys.guest,
+      body: { track: linked },
+    }),
+  )
+
+  const before = await (
+    await stack.api(
+      makeRequest('/api/party', { cookie: sessionCookie, token: keys.guest, hostKey: keys.host }),
+    )
+  ).json()
+
+  const response = await stack.api(
+    makeRequest('/api/insights', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { kind: 'connection', currentTrackId: 'sp-red-1' },
+    }),
+  )
+  assert.equal(response.status, 200)
+  const body = await response.json()
+  assert.equal(body.status, 'ready')
+  assert.equal(body.origin, 'connected')
+  assert.equal(body.method, 'rules')
+  assert.ok(body.connection)
+  assert.equal(body.connection.kind, 'artist_credit_match')
+  assert.equal(body.connection.connectedTrack.id, 'sp-night-1')
+  assert.equal(body.connection.targetTrackId, 'sp-red-1')
+  assert.match(body.connection.description, /The Afterhours/)
+
+  const after = await (
+    await stack.api(
+      makeRequest('/api/party', { cookie: sessionCookie, token: keys.guest, hostKey: keys.host }),
+    )
+  ).json()
+  assert.equal(after.revision, before.revision)
+  assert.deepEqual(after.requests, before.requests)
+  assert.equal(after.current, before.current)
+})
+
+test('POST /api/insights connection exclusion and exhausted state', async () => {
+  const stack = setup()
+  const { sessionCookie } = await signIn(stack, 'connection-exclude')
+  const keys = await createRoom(stack, sessionCookie, { dj: 'Roxy', current: realTrack() })
+  const linked = nightTrack({ artist: 'The Afterhours', genre: 'house' })
+  await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: sessionCookie,
+      token: keys.guest,
+      body: { track: linked },
+    }),
+  )
+
+  const first = await stack.api(
+    makeRequest('/api/insights', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { kind: 'connection', currentTrackId: 'sp-red-1' },
+    }),
+  )
+  assert.equal(first.status, 200)
+  const firstBody = await first.json()
+  assert.equal(firstBody.status, 'ready')
+  const linkKey = firstBody.connection.linkKey as string
+  assert.ok(linkKey)
+
+  const exhausted = await stack.api(
+    makeRequest('/api/insights', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { kind: 'connection', currentTrackId: 'sp-red-1', excludeKeys: [linkKey] },
+    }),
+  )
+  assert.equal(exhausted.status, 200)
+  assert.deepEqual(await exhausted.json(), {
+    status: 'exhausted',
+    origin: 'connected',
+    method: 'rules',
+    connection: null,
+  })
+})
+
+test('POST /api/insights returns simulated connection in evaluator demo mode', async () => {
+  const stack = setup()
+  const demoResponse = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
+  assert.equal(demoResponse.status, 302)
+  const sessionCookie = readCookie(demoResponse, 'encore_session')!
+
+  const response = await stack.api(
+    makeRequest('/api/insights', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { kind: 'connection', currentTrackId: 'sp-red-1' },
+    }),
+  )
+  assert.equal(response.status, 200)
+  const body = await response.json()
+  assert.equal(body.status, 'ready')
+  assert.equal(body.origin, 'demo')
+  assert.equal(body.method, 'rules')
+  assert.ok(body.connection)
+  assert.equal(body.connection.connectedTrack.id, 'demo-night-1')
+  assert.equal(body.connection.kind, 'artist_credit_match')
 })

@@ -183,10 +183,10 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 ### Implementation steps
 
 - Step: P8.3
-  Status: ⏳ In Progress
-  Implementation action: Create `api/src/insights/connections.ts`. Export `trackConnectionSchema` and `TrackConnection` in `shared/src/index.ts`. Implement `findTrackConnections(targetTrack: RoomTrack, candidatePool: RoomTrack[], excludedKeys: string[])`. Compute candidate links using verified artist credits, genre bridges, and verified recording/work relationships (e.g. cover versions). Generate canonical, session-scoped link keys `hash([idA, idB].sort().join(':'))` to prevent duplicate or reversed connection repeats. Extend `POST /api/insights` to handle `{ kind: 'connection', currentTrackId: string, excludeKeys?: string[] }`. Use OpenRouter to rank eligible links for novelty and relevance; verify the chosen link against ground-truth facts using the MU1 verifier. If no unvisited links remain, return an honest `status: 'exhausted'` state. Coordinate single-owner agreement with Phase 5 MU3 for unexpected connection discovery (_Since U Been Gone_). In `ui/app/page.tsx`, add "Find another connection" button and connection card display.
+  Status: 🧪 Testing
+  Implementation action: Create `api/src/insights/connections.ts`. Export `trackConnectionSchema` and `TrackConnection` in `shared/src/index.ts`. Implement `findTrackConnections(targetTrack: RoomTrack, candidatePool: RoomTrack[], excludedKeys: string[])`. Compute candidate links using verified artist credits, genre bridges, and verified recording/work relationships (e.g. cover versions). Generate canonical, session-scoped link keys `hash([idA, idB].sort().join(':') + ':' + kind)` to prevent duplicate or reversed connection repeats. Extend `POST /api/insights` to handle `{ kind: 'connection', currentTrackId: string, excludeKeys?: string[] }`. Rank eligible links deterministically by kind priority then stable track id; identical titles alone never establish a cover. If no unvisited links remain, return an honest `status: 'exhausted'` state. Coordinate single-owner agreement with Phase 5 MU3 for unexpected connection discovery (_Since U Been Gone_). In `ui/app/page.tsx`, add "Find another connection" button and connection card display.
   Verification action: Add unit tests in `api/src/insights/connections.test.ts` testing: unrelated tracks with identical titles (must reject), ambiguous credits, exhausted connections, and bidirectional exclusion; assert viewing a connection never mutates the room queue; verify E2E journey in `tests/e2e/party.mjs`; `npm run check`.
-  Evidence: pending
+  Evidence: suite pending final gate run on branch `plan/encore/p8-mu3-connections` (contract + connections unit + API integration + Playwright).
 
 ### Validation boundary
 
@@ -303,7 +303,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 | -------------------------------------------------------- | ---------- | -------------------- |
 | Fact-checking verifier rejects false artist/genre claims | MU1        | 🟢 Complete          |
 | Musical DNA private insight in Listening view            | MU2        | 🟡 In Progress       |
-| Verified unexpected connection discovery                 | MU3        | 📝 Pending Approval  |
+| Verified unexpected connection discovery                 | MU3        | 🟡 In Progress       |
 | Offline DJ evaluation harness and frozen benchmarks      | MU4        | 🟡 In Progress       |
 | Listening event timestamp persistence & UTC windows      | MU5        | 📝 Pending Approval  |
 | Private authenticated Q&A endpoint                       | MU6        | ⏸️ On Hold (Roadmap) |

@@ -768,6 +768,36 @@ small {
 .recommendation .eyebrow {
   font-size: 10px;
 }
+.track-connection {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+.connection-card {
+  background: #f7f6f0;
+  padding: 16px;
+  border-radius: 12px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+.connection-card h3 {
+  margin: 0;
+  font-size: 22px;
+}
+.connection-artist,
+.connection-genre,
+.connection-description {
+  margin: 0;
+  font-size: 14px;
+}
+.connection-description {
+  color: #4d494b;
+}
 .announcement-banner {
   background: #2a252c;
   color: #f8f5ef;
