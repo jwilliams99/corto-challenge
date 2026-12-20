@@ -1,12 +1,12 @@
 # 🎵 Encore phase 4 user profile and custom DJs plan
 
 Created: 2026-12-18 15:55 Australia/Sydney
-Completed: Not completed
+Completed: 2026-12-20 Australia/Sydney
 Approved by: Jason Williams
 Approved date: 2026-12-19 Australia/Sydney
 Mirrors: None
 
-This document breaks Phase 4 of [`encore.md`](encore.md) into bounded merge units,
+This document breaks Phase 4 of [`encore.md`](../encore.md) into bounded merge units,
 acceptance criteria and required validation. Where this document and the parent plan differ, the parent plan
 is authoritative until the deviation process reconciles them.
 
@@ -18,13 +18,23 @@ a heavy-metal persona that announces each song with interesting facts); maximum 
 arbitrary name; song history is saved per user (delivered by Phase 2 MU6). The design constraints below follow the fresh
 Spotify terms review of 18 December 2026 (Developer Policy III.3, III.7, III.13–III.14, IV.1 and the access tiers).
 
-## 🟡 Phase status
+## 🟢 Phase status
 
-🟡 In Progress
+🟢 Complete
 
-Phase 4 was approved by Jason Williams on 19 December 2026 Australia/Sydney.
-Phase 4 follows the merged completion of Phase 3 ([`complete/encore_phase_3_room_queue_persistence.md`](complete/encore_phase_3_room_queue_persistence.md)).
-Work proceeds merge unit by merge unit, starting with MU1 (Profile and custom DJ schema migration).
+Phase 4 was approved by Jason Williams on 19 December 2026 Australia/Sydney and completed on 20 December 2026 Australia/Sydney.
+Phase 4 followed the merged completion of Phase 3 ([`encore_phase_3_room_queue_persistence.md`](encore_phase_3_room_queue_persistence.md)).
+All merge units are complete and merged to main:
+
+- MU1: Profile and custom DJ schema migration (max 3 DJs) merged via PR #97 (commit `c8a6c38`).
+- MU2: Profile generation & DJ management API merged via PR #104 (commit `2fe0b31`).
+- MU2b: Liked songs sync, DJ telemetry & track muting merged via PR #110 (commit `de1ada9`).
+- MU3: Real-song proposals, genre continuity and prompt integration merged via PR #112 (commit `c35f475`).
+- MU4: Spotify resolution and Web Playback engine merged via PR #118 (commit `6800226`).
+- MU5: Announcements and presentation merged via PR #126 (commit `f01af8f`).
+- MU6: Profile & DJ management UI merged via PR #134 (commit `9248633`).
+
+Obligations deferred at close-out are hosted by the Phase 5 plan ([`encore_phase_5_conversational_dj.md`](../encore_phase_5_conversational_dj.md)) per the recorded deviations: Web Playback SDK device lifecycle and player-token exchange (MU0b, absorbing the issue #120 re-consent path), complete synth-tier removal and the real-track room contract (MU0a), and the real-track room UI with guest-context e2e coverage (MU0c, absorbing issue #139). Issue #138 (`Party.dj` contract type) remains an open non-blocking follow-up.
 
 ## 🎯 Outcome
 
@@ -239,19 +249,19 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 - PR #126 merged to `main` (commit `f01af8f`).
 
-### 🟡 🖥️ MU6 · Profile & DJ management UI
+### ✅ 🖥️ MU6 · Profile & DJ management UI
 
 ### Status
 
-🟡 In Progress
+✅ Complete
 
 ### Implementation steps
 
 - Step: P4.6
-  Status: 🧪 Testing
+  Status: ✅ Complete
   Implementation action: Add UI screens for viewing user taste fingerprint, listing active DJs (with 3-slot indicator), creating/renaming/editing custom DJ prompts, and selecting room DJ.
   Verification action: Component tests and Playwright browser journey check.
-  Evidence: ui/app/page.tsx, ui/app/logic.ts, and ui/app/style.css adding dedicated Profile & DJs view displaying user musical taste fingerprint, discovery posture, and genre affinities; 3-slot custom DJ indicator and list with inline rename and delete using centralized MAX_CUSTOM_DJS_PER_ACCOUNT; creation form enforcing 3-slot quota; host room DJ selector integrating custom DJs alongside presets with non-negative programme index resolution and harmonized brief copy; Spotify track attribution backlinks; 133 tests passing cleanly, Playwright e2e green exercising host-side profile and custom-DJ journeys (including host-action persistence of a custom room DJ across track changes, plus the preset-hosted guest journey; guest-side coverage while a custom DJ hosts is deferred under issue #139).
+  Evidence: PR #134 merged to `main` (commit `9248633`); ui/app/page.tsx, ui/app/logic.ts, and ui/app/style.css adding dedicated Profile & DJs view displaying user musical taste fingerprint, discovery posture, and genre affinities; 3-slot custom DJ indicator and list with inline rename and delete using centralized MAX_CUSTOM_DJS_PER_ACCOUNT; creation form enforcing 3-slot quota; host room DJ selector integrating custom DJs alongside presets with non-negative programme index resolution and harmonized brief copy; Spotify track attribution backlinks; 133 tests passing cleanly — independent reviewer observed `npm run check` exit 0 at head `b0fcdbe` (133/133 tests, jscpd Total 0.82%, build clean) — and Playwright e2e green, reviewer-observed exit 0 at `58a3059` (head `b0fcdbe` is a docs-only delta with an identical code tree), exercising host-side profile and custom-DJ journeys (including host-action persistence of a custom room DJ across track changes, plus the preset-hosted guest journey; guest-side coverage while a custom DJ hosts is deferred under issue #139).
 
 ### Validation boundary
 
@@ -259,19 +269,19 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 
 ### Merge boundary
 
-- PR merged to `main`.
+- PR #134 merged to `main` (commit `9248633`).
 
 ## 📊 Verification matrix
 
-| Evidence required                             | Merge unit | Current state  |
-| --------------------------------------------- | ---------- | -------------- |
-| Max 3 DJs database constraint enforcement     | MU1        | ✅ Complete    |
-| DJ CRUD and rename endpoints with validation  | MU2        | ✅ Complete    |
-| Liked songs sync, DJ telemetry & track muting | MU2b       | ✅ Complete    |
-| Real-song proposals with genre continuity     | MU3        | ✅ Complete    |
-| Spotify resolution and Web Playback journey   | MU4        | ✅ Complete    |
-| Announcements with voice-off and labelling    | MU5        | ✅ Complete    |
-| Profile and DJ management UI flow             | MU6        | 🟡 In Progress |
+| Evidence required                             | Merge unit | Current state |
+| --------------------------------------------- | ---------- | ------------- |
+| Max 3 DJs database constraint enforcement     | MU1        | ✅ Complete   |
+| DJ CRUD and rename endpoints with validation  | MU2        | ✅ Complete   |
+| Liked songs sync, DJ telemetry & track muting | MU2b       | ✅ Complete   |
+| Real-song proposals with genre continuity     | MU3        | ✅ Complete   |
+| Spotify resolution and Web Playback journey   | MU4        | ✅ Complete   |
+| Announcements with voice-off and labelling    | MU5        | ✅ Complete   |
+| Profile and DJ management UI flow             | MU6        | ✅ Complete   |
 
 ## ⚠️ Risks and unresolved decisions
 
@@ -294,11 +304,11 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
   2. **Real audio synthesis for synth-loop tier**: Retained as labelled fallback stubs in Phase 4; full multi-track Web Audio synthesis is deferred to Phase 5.
   3. **Spotify attribution & backlinks**: Delivered in MU6 via `https://open.spotify.com/track/...` backlinks and Spotify attribution badges in the room view.
   4. **OAuth re-consent for pre-expansion sessions**: Tracked under Issue #120 and scheduled for delivery in Phase 5.
-- Reason: Disposition recorded in commit 1ca32f1 in response to Round 1 review findings; owner approval confirmed by comment on PR #134.
+- Reason: Disposition recorded in commit 1ca32f1 in response to Round 1 review findings; owner approval confirmed by comment on PR #134 (issuecomment-7876909814, posted 2026-12-19T23:46:19Z).
 - Impact: Clarifies and reconciles MU6 acceptance criteria with the plan deviation register.
 - Requires approval: yes
 - Approved by: Jason Williams
-- Approved date: 2026-12-20T10:52:00+11:00 Australia/Sydney (2026-12-19T23:52:00Z UTC)
+- Approved date: 2026-12-20T10:46:19+11:00 Australia/Sydney (2026-12-19T23:46:19Z UTC) — reconciled at Phase 4 close-out from the initially recorded 2026-12-20T10:52:00+11:00 (23:52:00Z) to match the actual timestamp of the owner confirmation comment on PR #134; see the round-3 review's residual Minor finding.
 
 ### Spotify Web Playback SDK device lifecycle deferral to MU6
 
@@ -329,4 +339,4 @@ Execution order: **MU1 → MU2 → MU2b → MU3 → MU4 → MU5 → MU6**.
 - Deviation: Phase 4 re-scoped per owner direction — DJs propose real songs resolved via Spotify Search and played through the Web Playback SDK; the fictional synth catalogue ceases to be the primary experience; announcements and arbitrary renaming added; merge units restructured from 4 to 6 (document was preparation-only, no completed steps affected).
 - Reason: Jason Williams's product direction in conversation on 19 December 2026, recorded with the fresh Spotify terms review findings (Developer Policy III.3, III.7, III.13–III.14, IV.1, access tiers).
 - Impact: Parent-plan Audio decision (synth catalogue “while rights for other recordings are unresolved”), `api/src/providers` catalogue boundaries, DJ validation pipeline, UI player (Web Audio synth to Web Playback SDK plus fallbacks), Phase 5 conversational DJ assumptions.
-- Requires approval: yes — pending Jason Williams's explicit approval of the re-scoped Phase 4 plan and re-approval of the parent-plan deviation.
+- Requires approval: yes — satisfied: Jason Williams approved the re-scoped Phase 4 plan (plan header above, 19 December 2026 Australia/Sydney) and re-approved the parent-plan deviation on 2026-12-20 11:06 Australia/Sydney (recorded in [`encore.md`](../encore.md)).

@@ -15,7 +15,7 @@ is authoritative until the deviation process reconciles them.
 
 🔵 Not Started
 
-Phase 5 follows the merged completion of Phase 4 ([`encore_phase_4_profile_and_djs.md`](encore_phase_4_profile_and_djs.md)).
+Phase 5 follows the merged completion of Phase 4 ([`encore_phase_4_profile_and_djs.md`](complete/encore_phase_4_profile_and_djs.md)).
 It is prepared here for review and explicit human approval; no Phase 5 implementation may begin until this plan
 is approved with its pre-implementation gates confirmed.
 
