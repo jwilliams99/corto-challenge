@@ -133,13 +133,20 @@ test('connectSpotifyPlayer refuses to instantiate the SDK without a session play
   const urls: string[] = []
   const fetcher = (async (url: RequestInfo | URL) => {
     urls.push(String(url))
-    return Response.json({ error: 'Evaluator Demo Mode has no live Spotify playback' }, { status: 409 })
+    return Response.json(
+      { error: 'Evaluator Demo Mode has no live Spotify playback' },
+      { status: 409 },
+    )
   }) as typeof fetch
   installMockSdk()
   try {
     const handle = await connectSpotifyPlayer({ fetcher })
     assert.equal(handle, null)
-    assert.deepEqual(urls, [SPOTIFY_PLAYER_TOKEN_PATH], 'the probe must hit the token endpoint once')
+    assert.deepEqual(
+      urls,
+      [SPOTIFY_PLAYER_TOKEN_PATH],
+      'the probe must hit the token endpoint once',
+    )
     assert.equal(MockSpotifyPlayer.instances.length, 0, 'demo sessions never touch the SDK')
   } finally {
     uninstallMockSdk()
@@ -162,7 +169,11 @@ test('connectSpotifyPlayer resolves the SDK device id and feeds it session-bound
     player.emit('ready', { device_id: 'sdk-device-1' })
     const handle = await pending
     assert.equal(handle?.deviceId, 'sdk-device-1')
-    assert.equal(player.tokenReceived, 'at-sdk', 'getOAuthToken must fetch the session-bound endpoint')
+    assert.equal(
+      player.tokenReceived,
+      'at-sdk',
+      'getOAuthToken must fetch the session-bound endpoint',
+    )
     assert.deepEqual(urls, [SPOTIFY_PLAYER_TOKEN_PATH, SPOTIFY_PLAYER_TOKEN_PATH])
     await handle?.setVolume(0.4)
     assert.equal(player.volume, 0.4)
@@ -176,14 +187,21 @@ test('connectSpotifyPlayer resolves the SDK device id and feeds it session-bound
     const reconnect = connectSpotifyPlayer({ fetcher })
     const player2 = await waitForPlayerAt(1)
     player2.emit('ready', { device_id: 'sdk-device-2' })
-    assert.equal((await reconnect)?.deviceId, 'sdk-device-2')
+    const handle2 = await reconnect
+    assert.equal(handle2?.deviceId, 'sdk-device-2')
+    handle2?.disconnect()
   } finally {
     uninstallMockSdk()
   }
 })
 
 test('connectSpotifyPlayer resolves null and cleans up on SDK error events', async () => {
-  for (const event of ['initialization_error', 'authentication_error', 'account_error', 'not_ready']) {
+  for (const event of [
+    'initialization_error',
+    'authentication_error',
+    'account_error',
+    'not_ready',
+  ]) {
     installMockSdk()
     try {
       const errors: string[] = []
@@ -214,18 +232,27 @@ test('playback errors after ready keep the device and surface through onError', 
     player.emit('playback_error', {})
     assert.deepEqual(errors, ['playback_error'])
     assert.equal(player.disconnected, false, 'a transient playback error must not kill the device')
+    handle.disconnect()
   } finally {
     uninstallMockSdk()
   }
 })
 
 test('connectSpotifyPlayer gives up honestly when the device never becomes ready', async () => {
-  assert.equal(PLAYER_READY_TIMEOUT_MS, 10000, 'the canonical ready timeout comes from shared constants')
+  assert.equal(
+    PLAYER_READY_TIMEOUT_MS,
+    10000,
+    'the canonical ready timeout comes from shared constants',
+  )
   installMockSdk()
   try {
     const handle = await connectSpotifyPlayer({ fetcher: tokenOk, readyTimeoutMs: 20 })
     assert.equal(handle, null)
-    assert.equal(MockSpotifyPlayer.instances[0]?.disconnected, true, 'timed-out players are disposed')
+    assert.equal(
+      MockSpotifyPlayer.instances[0]?.disconnected,
+      true,
+      'timed-out players are disposed',
+    )
   } finally {
     uninstallMockSdk()
   }
@@ -238,9 +265,10 @@ test('player state changes surface through onStateChange', async () => {
     const pending = connectSpotifyPlayer({ fetcher: tokenOk, onStateChange: (s) => states.push(s) })
     const player = await waitForPlayerAt(0)
     player.emit('ready', { device_id: 'd1' })
-    await pending
+    const handle = await pending
     player.emit('player_state_changed', { paused: false })
     assert.deepEqual(states, [{ paused: false }])
+    handle?.disconnect()
   } finally {
     uninstallMockSdk()
   }
@@ -266,7 +294,11 @@ test('initiateTrackPlayback wires the SDK device id into the play request', asyn
 test('initiateTrackPlayback surfaces discriminated playback failures', async () => {
   const insufficientScope = (async () =>
     Response.json(
-      { played: false, reason: 'insufficient_scope', error: 'Spotify permissions are missing playback scopes' },
+      {
+        played: false,
+        reason: 'insufficient_scope',
+        error: 'Spotify permissions are missing playback scopes',
+      },
       { status: 403 },
     )) as typeof fetch
   const scopeResult = await initiateTrackPlayback({
@@ -280,7 +312,10 @@ test('initiateTrackPlayback surfaces discriminated playback failures', async () 
   assert.equal(scopeResult.error, 'Spotify permissions are missing playback scopes')
 
   const premium = (async () =>
-    Response.json({ played: false, reason: 'premium_required', error: 'Spotify playback requires Premium' }, { status: 403 })) as typeof fetch
+    Response.json(
+      { played: false, reason: 'premium_required', error: 'Spotify playback requires Premium' },
+      { status: 403 },
+    )) as typeof fetch
   const premiumResult = await initiateTrackPlayback({
     uri: 'spotify:track:456',
     previewUrl: 'https://p.scdn.co/preview/456',
@@ -290,7 +325,14 @@ test('initiateTrackPlayback surfaces discriminated playback failures', async () 
   assert.equal(premiumResult.needsReconsent, undefined)
 
   const noDevice = (async () =>
-    Response.json({ played: false, reason: 'no_active_device', error: 'No active Spotify playback device found' }, { status: 404 })) as typeof fetch
+    Response.json(
+      {
+        played: false,
+        reason: 'no_active_device',
+        error: 'No active Spotify playback device found',
+      },
+      { status: 404 },
+    )) as typeof fetch
   const unavailable = await initiateTrackPlayback({
     uri: 'spotify:track:456',
     fetcher: noDevice,

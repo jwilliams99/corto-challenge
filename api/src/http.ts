@@ -13,13 +13,15 @@ const types: Record<string, string> = {
   '.json': 'application/json',
 }
 
+// MU0b: the Web Playback SDK script loads from Spotify's CDN and the SDK talks to
+// Spotify's playback API over HTTPS and WebSockets; everything else stays same-origin.
 const contentSecurityPolicy = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
+  "script-src 'self' 'unsafe-inline' https://sdk.scdn.co",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self'",
   "img-src 'self' data:",
-  "connect-src 'self'",
+  "connect-src 'self' https://api.spotify.com wss://api.spotify.com",
   "media-src 'self' blob:",
   "frame-ancestors 'none'",
   "base-uri 'self'",

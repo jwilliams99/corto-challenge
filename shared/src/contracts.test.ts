@@ -326,7 +326,13 @@ test('playback failure contract discriminates upstream Spotify failures', async 
   const shared = await import('./index.ts')
   assert.deepEqual(
     [...shared.PLAYBACK_FAILURE_REASONS],
-    ['no_active_device', 'rate_limited', 'insufficient_scope', 'premium_required', 'upstream_error'],
+    [
+      'no_active_device',
+      'rate_limited',
+      'insufficient_scope',
+      'premium_required',
+      'upstream_error',
+    ],
     'issue #120 requires every upstream failure class to be distinguishable',
   )
   const failure = { played: false, reason: 'rate_limited', error: 'Spotify is rate-limiting' }

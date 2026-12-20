@@ -140,7 +140,10 @@ test('reconsent completes through the callback and issues a fresh session for th
   })
   // An existing session created before the scope expansion.
   const firstStart = await start(auth)
-  const firstCallback = await handle(auth, callbackRequest(firstStart.state, firstStart.stateCookie))
+  const firstCallback = await handle(
+    auth,
+    callbackRequest(firstStart.state, firstStart.stateCookie),
+  )
   const oldCookie = cookies(firstCallback, 'encore_session')!
   assert.ok(oldCookie)
   // The account re-consents through the dedicated path.
@@ -155,7 +158,9 @@ test('reconsent completes through the callback and issues a fresh session for th
   assert.ok(newCookie)
   assert.notEqual(newCookie, oldCookie, 're-consent issues a fresh session key')
   // The fresh session resolves to the same account and carries the re-consented token.
-  const account = await auth.current(new Request(base + '/api/x', { headers: { cookie: newCookie } }))
+  const account = await auth.current(
+    new Request(base + '/api/x', { headers: { cookie: newCookie } }),
+  )
   assert.equal(account?.name, 'Alex')
   assert.equal(
     await auth.accessToken(new Request(base + '/api/x', { headers: { cookie: newCookie } })),

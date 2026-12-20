@@ -10,6 +10,8 @@ export const MAX_TOTAL_ACTIVE_ROOMS = 100
 export const MAX_PROVIDER_RECENT_ITEMS = 20
 export const PROVIDER_TIMEOUT_MS = 10000
 export const OPENROUTER_TIMEOUT_MS = 15000
+// Web Playback SDK token exchange is rate-limited per account per minute (MU0b).
+export const PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE = 12
 export const GENRE_CONTINUITY_PROMPT =
   'Maintain genre and musical continuity with the currently playing track and room vibe. Propose real songs that seamlessly fit the mood and energy while respecting listeners’ permitted listening tastes.'
 
@@ -170,6 +172,35 @@ export const playSpotifyInputSchema = z
   })
   .strict()
 export type PlaySpotifyInput = z.infer<typeof playSpotifyInputSchema>
+
+// MU0b: the player-token exchange carries the short-lived Spotify access token only.
+// Strict and data-minimal: refresh tokens and extra fields never leave the server.
+export const playerTokenResponseSchema = z
+  .object({
+    token: z.string().min(1).max(MAX_HTTP_BODY_BYTES),
+  })
+  .strict()
+export type PlayerTokenResponse = z.infer<typeof playerTokenResponseSchema>
+
+// MU0b (issue #120): upstream Spotify playback failures are discriminated so the UI
+// stops conflating rate limits, missing scopes and Premium requirements.
+export const PLAYBACK_FAILURE_REASONS = [
+  'no_active_device',
+  'rate_limited',
+  'insufficient_scope',
+  'premium_required',
+  'upstream_error',
+] as const
+export type PlaybackFailureReason = (typeof PLAYBACK_FAILURE_REASONS)[number]
+export const playbackFailureReasonSchema = z.enum(PLAYBACK_FAILURE_REASONS)
+export const playFailureResponseSchema = z
+  .object({
+    played: z.literal(false),
+    reason: playbackFailureReasonSchema,
+    error: z.string().min(1).max(200),
+  })
+  .strict()
+export type PlayFailureResponse = z.infer<typeof playFailureResponseSchema>
 
 export const customDjSchema = z.object({
   id: z.string().min(1).max(64),

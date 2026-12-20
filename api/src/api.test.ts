@@ -1702,9 +1702,7 @@ test('GET /api/spotify/player-token refuses demo sessions without outbound calls
   })
   const demoRes = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
   const demoCookie = readCookie(demoRes, 'encore_session')!
-  const res = await stack.api(
-    makeRequest('/api/spotify/player-token', { cookie: demoCookie }),
-  )
+  const res = await stack.api(makeRequest('/api/spotify/player-token', { cookie: demoCookie }))
   assert.equal(res.status, 409)
   assert.match((await res.json()).error, /Demo Mode/)
   assert.equal(outboundCalled, false)
@@ -1767,8 +1765,7 @@ test('POST /api/spotify/play discriminates upstream failures into the shared rea
     },
     {
       name: 'rate limited',
-      upstream: () =>
-        new Response('{}', { status: 429, headers: { 'retry-after': '30' } }),
+      upstream: () => new Response('{}', { status: 429, headers: { 'retry-after': '30' } }),
       status: 429,
       reason: 'rate_limited',
     },

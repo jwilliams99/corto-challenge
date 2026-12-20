@@ -16,7 +16,12 @@ import {
   type UserProfile,
   type CustomDj,
 } from '@encore/contracts'
-import { initiateTrackPlayback } from './spotify-player'
+import {
+  connectSpotifyPlayer,
+  initiateTrackPlayback,
+  SPOTIFY_RECONSENT_PATH,
+  type SpotifyPlayerHandle,
+} from './spotify-player'
 import {
   formatAnnouncement,
   playAnnouncement,
@@ -156,6 +161,9 @@ export default function Home() {
   const [updatingDj, setUpdatingDj] = useState(false)
   const trackPlaybackStop = useRef<(() => void) | null>(null)
   const queueGeneration = useRef(0)
+  // MU0b: the host's in-browser Web Playback SDK device, when one is connected.
+  const spotifyDeviceId = useRef<string | null>(null)
+  const [needsReconsent, setNeedsReconsent] = useState(false)
   const guest = !!keys && !keys.host
   const activeDj = party?.dj ?? selectedDj
   const currentTrack = party?.currentTrack ?? null
@@ -215,6 +223,29 @@ export default function Home() {
       clearInterval(timer)
     }
   }, [keys])
+
+  // MU0b: host-side Web Playback SDK device lifecycle. Audio plays on the host's
+  // browser; guests never instantiate a device. Demo sessions are refused by the
+  // token probe and never touch the SDK. The device is disposed on room exit,
+  // sign-out and tab teardown.
+  useEffect(() => {
+    if (session !== 'signed-in' || !keys?.host) return
+    let handle: SpotifyPlayerHandle | null = null
+    let cancelled = false
+    void connectSpotifyPlayer().then((connected) => {
+      if (cancelled) {
+        connected?.disconnect()
+        return
+      }
+      handle = connected
+      spotifyDeviceId.current = connected?.deviceId ?? null
+    })
+    return () => {
+      cancelled = true
+      handle?.disconnect()
+      spotifyDeviceId.current = null
+    }
+  }, [session, keys])
 
   useEffect(() => {
     if (session !== 'signed-in' || tab !== 'listening') return
@@ -294,6 +325,7 @@ export default function Home() {
     trackPlaybackStop.current?.()
     trackPlaybackStop.current = null
     setPlaying(false)
+    setNeedsReconsent(false)
   }
 
   // Honest playback tiers only: Spotify Web Playback first, then preview clips.
@@ -303,10 +335,15 @@ export default function Home() {
     stopPlayback()
     setPlaybackStatus('Starting playback…')
     try {
-      const result = await initiateTrackPlayback({ uri: track.uri, previewUrl: track.previewUrl })
+      const result = await initiateTrackPlayback({
+        uri: track.uri,
+        previewUrl: track.previewUrl,
+        deviceId: spotifyDeviceId.current,
+      })
       trackPlaybackStop.current = result.stop ?? null
       setPlaying(result.playing)
       setPlaybackStatus(result.label)
+      setNeedsReconsent(result.needsReconsent === true)
     } catch {
       setPlaybackStatus('')
       tell('Audio could not start.')
@@ -1123,6 +1160,11 @@ export default function Home() {
                           <small>{playbackStatus}</small>
                         </span>
                       )}
+                      {needsReconsent && (
+                        <a className="reconsent" href={SPOTIFY_RECONSENT_PATH}>
+                          Update Spotify permissions <span aria-hidden="true">↗</span>
+                        </a>
+                      )}
                     </>
                   )}
                 </div>
@@ -1287,10 +1329,13 @@ export default function Home() {
                                   }
                                 },
                                 initiatePlayback: async () => {
-                                  return initiateTrackPlayback({
+                                  const result = await initiateTrackPlayback({
                                     uri: recommendedTrack.uri,
                                     previewUrl: recommendedTrack.previewUrl,
+                                    deviceId: spotifyDeviceId.current,
                                   })
+                                  setNeedsReconsent(result.needsReconsent === true)
+                                  return result
                                 },
                                 onStatus: (status) => setPlaybackStatus(status),
                               })

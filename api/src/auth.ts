@@ -180,7 +180,10 @@ export function createAuth(options: {
       const cookieHeader = sessionCookie(key, 4 * 60 * 60)
       return redirectResponse('/', [cookieHeader])
     }
-    if (path === '/api/auth/spotify/start' && request.method === 'GET') {
+    if (
+      (path === '/api/auth/spotify/start' || path === '/api/auth/spotify/reconsent') &&
+      request.method === 'GET'
+    ) {
       if (!clientId || !redirectUri)
         return json({ error: 'Spotify sign-in is not configured' }, 503)
       const now = clock()
@@ -202,6 +205,9 @@ export function createAuth(options: {
         code_challenge: challenge,
       }))
         authorise.searchParams.set(key, value)
+      // MU0b: re-consent re-runs the current full scope list with show_dialog so
+      // Spotify always prompts, even for sessions created before a scope expansion.
+      if (path === '/api/auth/spotify/reconsent') authorise.searchParams.set('show_dialog', 'true')
       return redirectResponse(authorise.toString(), [stateCookie(state, 600)])
     }
     if (path === '/api/auth/spotify/callback' && request.method === 'GET') {

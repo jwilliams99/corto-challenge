@@ -478,9 +478,7 @@ try {
   await demoPage.getByRole('button', { name: 'Resolve & start party' }).click()
   await demoPage.locator('.hero h1').getByText('Solar Echoes').waitFor()
   await demoPage.getByRole('button', { name: '▶ Play' }).click()
-  await demoPage
-    .getByText('Playing in Evaluator Demo Mode (Simulated Spotify Playback)')
-    .waitFor()
+  await demoPage.getByText('Playing in Evaluator Demo Mode (Simulated Spotify Playback)').waitFor()
   assert.ok(demoTokenRefusals >= 1, 'demo sessions must be refused player tokens honestly')
   assert.equal(
     await demoPage.evaluate(() => window.Spotify),
