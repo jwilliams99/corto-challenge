@@ -31,6 +31,7 @@ import {
   musicalDnaSchema,
   insightRequestSchema,
   trackConnectionSchema,
+  connectionCardSchema,
   partySharingInputSchema,
   consensusCandidateSchema,
   roomConsensusSchema,
@@ -889,6 +890,50 @@ test('Phase 8 MU3 track connection schemas validate connection payloads and insi
   ] as const) {
     assert.equal(trackConnectionSchema.safeParse({ ...connection, kind }).success, true)
   }
+
+  // Phase 5 MU3: structured connection cards for cross-participant unexpected connections.
+  const connectionCard = {
+    kind: 'cover_version' as const,
+    title: 'Since U Been Gone',
+    description: 'Verified cover relationship for "Since U Been Gone" connects Host and Guest 1.',
+    participants: ['Host', 'Guest 1'],
+    evidenceCitations: ['lb-kelly-1', 'lb-adtr-1'],
+    tracks: [
+      {
+        id: 'sp-kelly-1',
+        provider: 'spotify' as const,
+        uri: 'spotify:track:spkelly1',
+        title: 'Since U Been Gone',
+        artist: 'Kelly Clarkson',
+        previewUrl: null,
+        durationMs: 188960,
+        genre: 'pop rock',
+      },
+      {
+        id: 'sp-adtr-1',
+        provider: 'spotify' as const,
+        uri: 'spotify:track:spadtr1',
+        title: 'Since U Been Gone',
+        artist: 'A Day to Remember',
+        previewUrl: null,
+        durationMs: 198000,
+        genre: 'post-hardcore',
+      },
+    ],
+    linkKey: 'b'.repeat(64),
+  }
+  assert.deepEqual(connectionCardSchema.parse(connectionCard), connectionCard)
+  assert.equal(connectionCardSchema.safeParse({ ...connectionCard, extra: true }).success, false)
+  assert.equal(
+    connectionCardSchema.safeParse({ ...connectionCard, participants: ['OnlyOne'] }).success,
+    false,
+    'must require at least two participants',
+  )
+  assert.equal(
+    connectionCardSchema.safeParse({ ...connectionCard, evidenceCitations: [] }).success,
+    false,
+    'must require at least one verifiable evidence citation',
+  )
 
   assert.deepEqual(
     insightRequestSchema.parse({
