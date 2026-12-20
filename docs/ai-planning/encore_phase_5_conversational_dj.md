@@ -45,6 +45,11 @@ recorded in the deviations section below and in the parent plan.
 **Instruction (01:12:21Z):** park the old Phase 5 plan and create this new plan with what was discussed and approved,
 compliant with the development framework rules and `AGENTS.md`.
 
+**Operator-prompt governance (~01:33Z, recorded after plan creation):** the operator DJ prompt must never be visible,
+and it provides governance that must never be overridden or contradicted in any way. Owner clarification amending the
+approved plan in place; carried through the preserved contracts, threat-model item 3, MU2 and the operator-prompt
+deviation below.
+
 **Interpretations recorded:**
 
 - Actor-attributed telemetry naming guests as actors means joined guests can manipulate the shared room player's
@@ -84,7 +89,8 @@ interactive conversational DJ over a WebSocket chat pane beside a manipulable pl
 - **WebSocket Party Chat**: a room-scoped, persisted chat shared by the host, invited guests and the room's active DJ,
   with `@<dj name>` addressing rules, presence-driven auto-addressing, retention limits and deletion controls.
 - **Layered Prompts**: an operator platform prompt above the standard genre-continuity prompt above user personality
-  prompts, with prompt-injection mitigation across every untrusted vector.
+  prompts, with prompt-injection mitigation across every untrusted vector. The operator prompt is never visible to
+  users and its governance is never overridden or contradicted.
 - **Dynamic Adaptation and Connections**: the DJ adapts song choices and running orders from conversation, and surfaces
   verifiable unexpected connections (the _Since U Been Gone_ Kelly Clarkson ↔ A Day to Remember demonstration).
 
@@ -143,6 +149,9 @@ issues #120 (absorbed by MU0b), #138 (tracked, may be resolved opportunistically
 - Chat access is room-membership scoped; any cross-room or non-member leak is a defect requiring scope-leak tests.
 - Chat content, mentions, user persona prompts, request payloads and ingested playlist text are untrusted input;
   prompts never change permissions, access restricted data, or bypass validation bounds.
+- The operator platform prompt is never visible — not in any API response, UI surface, chat message, log or rendered
+  model output — and its governance takes precedence over every other prompt layer and input; no user personality
+  prompt, chat content, playlist text or model output may override or contradict it in any way.
 - Private listening history stays separate from party context; connection discovery and party sharing use only
   evidence each participant has permitted for party sharing.
 - Phase 4 DJ contracts carry through: maximum 3 active DJs per account, arbitrary renaming with renamed DJs remaining
@@ -206,9 +215,13 @@ API key, and the Spotify API licence itself (Decision B).
    privileged instructions; the interpolated persona moves out of the privileged system message; bounded lengths via
    shared constants; strict output-schema validation with deterministic fallback; injection-guard tests per vector
    (MU2, MU2b).
-3. **Operator-prompt privilege escalation** — the operator prompt is the only trusted layer: server-side config only,
-   never client-settable, bounded; prompts never change permissions; composition order operator → standard
-   genre-continuity → user persona; layering tests assert permission invariance.
+3. **Operator-prompt escalation, disclosure and override** — the operator prompt is the only trusted layer:
+   server-side config only, never client-settable, bounded; prompts never change permissions; composition order
+   operator → standard genre-continuity → user persona; layering tests assert permission invariance. It is never
+   visible to users and never exposed in any API response, chat message, log or echoed model output — enforced by
+   non-disclosure tests using a unique marker in the operator prompt. Its governance takes precedence in every
+   conflict: hostile persona prompts, chat content, playlist text or model output attempting to override or contradict
+   it must not alter behaviour — enforced by override-resistance tests (MU2).
 4. **Persisted-chat PII leakage** — membership-scoped reads with scope-leak tests; retention limits; deletion controls
    (room-scoped purge on party close plus user-facing deletion); no secrets or tokens in stored messages.
 5. **Telemetry attribution spoofing** — actor class (host/guest/DJ) is derived server-side from the session and the
@@ -404,13 +417,13 @@ takes the next free number, recording the actual name in its evidence.
 
 - Step: P5.2
   Status: ⚪ Not Started
-  Implementation action: Build the OpenRouter conversational chat pipeline with layered prompt composition — operator platform prompt (server-side config, trusted layer) → standard genre-continuity prompt → active DJ personality prompt (Phase 4 custom prompts, untrusted, bounded) — moving the interpolated persona out of the privileged system message; implement the addressing policy: `@<dj name>` mention parsing normalised against the DJ's current arbitrary name, auto-addressing while exactly one human (the owner) is present, mention-only once two or more humans are present (applied to every human including the owner), silence on unaddressed chatter; dynamic music adaptation — the DJ adapts song choices and running orders from conversational instructions and audience feedback, validated against the real-song resolution path and queued only through user-confirmed action cards; deterministic DJ-genre fallback (MU0a design) on invalid output, timeout or unavailable service; per-room and per-user inference budgets; DJ-originated queue actions emit actor-attributed telemetry (MU0e contract, actor class DJ); only the room's active DJ is present and addressable — guests do not summon their own DJs.
-  Verification action: Unit tests in `api/src/dj/dj.test.ts` covering mention parsing, solo auto-addressing, mention-only with two or more humans, renamed-DJ mentions, silence on unaddressed messages, prompt-injection guard cases per vector, operator-prompt layering with permission-invariance assertions, adaptation fallback determinism; budget and rate tests; DJ-actor telemetry tests; `npm run check`.
+  Implementation action: Build the OpenRouter conversational chat pipeline with layered prompt composition — operator platform prompt (server-side config, trusted layer) → standard genre-continuity prompt → active DJ personality prompt (Phase 4 custom prompts, untrusted, bounded) — moving the interpolated persona out of the privileged system message; enforce the operator-governance properties — the operator prompt is never visible to users and never exposed in any API response, chat message, log or echoed model output, and its governance takes precedence over every lower layer and input, so no personality prompt, chat content, playlist text or model output can override or contradict it (owner clarification 20 December 2026); implement the addressing policy: `@<dj name>` mention parsing normalised against the DJ's current arbitrary name, auto-addressing while exactly one human (the owner) is present, mention-only once two or more humans are present (applied to every human including the owner), silence on unaddressed chatter; dynamic music adaptation — the DJ adapts song choices and running orders from conversational instructions and audience feedback, validated against the real-song resolution path and queued only through user-confirmed action cards; deterministic DJ-genre fallback (MU0a design) on invalid output, timeout or unavailable service; per-room and per-user inference budgets; DJ-originated queue actions emit actor-attributed telemetry (MU0e contract, actor class DJ); only the room's active DJ is present and addressable — guests do not summon their own DJs.
+  Verification action: Unit tests in `api/src/dj/dj.test.ts` covering mention parsing, solo auto-addressing, mention-only with two or more humans, renamed-DJ mentions, silence on unaddressed messages, prompt-injection guard cases per vector, operator-prompt layering with permission-invariance assertions, operator-prompt non-disclosure tests (a unique marker in the operator prompt never appears in any API response, chat message, log or rendered output), override-resistance tests (hostile persona prompts and chat attempts to contradict operator governance do not alter behaviour), adaptation fallback determinism; budget and rate tests; DJ-actor telemetry tests; `npm run check`.
   Evidence: pending
 
 ### Validation boundary
 
-- The DJ replies in character when addressed and stays silent on unaddressed party chatter; addressing mode follows presence changes; renamed DJs remain addressable; suggestions validate against the real-song resolution path and queue only via user-confirmed action cards; failures fall back deterministically in the DJ's genres; the operator prompt layer cannot be set or altered by clients; prompts never change permissions.
+- The DJ replies in character when addressed and stays silent on unaddressed party chatter; addressing mode follows presence changes; renamed DJs remain addressable; suggestions validate against the real-song resolution path and queue only via user-confirmed action cards; failures fall back deterministically in the DJ's genres; the operator prompt layer cannot be set or altered by clients, is never visible to users or exposed in any response, log or rendered output, and its governance is never overridden or contradicted by user prompts, chat content, playlist text or model output; prompts never change permissions.
 
 ### Merge boundary
 
@@ -506,20 +519,20 @@ takes the next free number, recording the actual name in its evidence.
 
 ## 📊 Verification matrix
 
-| Evidence required                                                        | Merge unit | Current state  |
-| ------------------------------------------------------------------------ | ---------- | -------------- |
-| Real-track room contract; synth/catalogue removed; DJ-genre fallback     | MU0a       | ⚪ Not Started |
-| Player token exchange, SDK device lifecycle, re-consent (#120)           | MU0b       | ⚪ Not Started |
-| Actor-attributed playback telemetry with server-derived actor class      | MU0e       | ⚪ Not Started |
-| Real-track room UI, transport controls, guest tiers, guest e2e (#139)    | MU0c       | ⚪ Not Started |
-| Playlist sync, browse and room seeding within bounds                     | MU0d       | ⚪ Not Started |
-| Membership-scoped WebSocket chat transport with presence and rate limits | MU1        | ⚪ Not Started |
-| Persisted party chat with retention and deletion controls                | MU1b       | ⚪ Not Started |
-| Prompt layering, addressing policy, dynamic adaptation, injection guards | MU2        | ⚪ Not Started |
-| Playlist-derived evidence with kill-switch and forbidden-surface tests   | MU2b       | ⚪ Not Started |
-| Grounded unexpected connection discovery (_Since U Been Gone_)           | MU3        | ⚪ Not Started |
-| Chat pane UI with mentions, action cards and user-confirmed queuing      | MU4        | ⚪ Not Started |
-| Full suite green (`check` + `e2e`) and evidence record                   | MU5        | ⚪ Not Started |
+| Evidence required                                                                 | Merge unit | Current state  |
+| --------------------------------------------------------------------------------- | ---------- | -------------- |
+| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | ⚪ Not Started |
+| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | ⚪ Not Started |
+| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | ⚪ Not Started |
+| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | ⚪ Not Started |
+| Playlist sync, browse and room seeding within bounds                              | MU0d       | ⚪ Not Started |
+| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | ⚪ Not Started |
+| Persisted party chat with retention and deletion controls                         | MU1b       | ⚪ Not Started |
+| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started |
+| Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started |
+| Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started |
+| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started |
+| Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started |
 
 ## ⚠️ Risks and unresolved decisions
 
@@ -614,14 +627,22 @@ takes the next free number, recording the actual name in its evidence.
 
 ### Operator platform-prompt layer
 
-- Date: 2026-12-20 12:15 Australia/Sydney (2026-12-20T01:15:00Z UTC)
+- Date: 2026-12-20 12:15 Australia/Sydney (2026-12-20T01:15:00Z UTC); amended 2026-12-20 12:35 Australia/Sydney
+  (~2026-12-20T01:35:00Z UTC)
 - Recorded by: Oz agent (Warp)
 - Deviation: The platform operator can apply a prompt layer above the standard genre-continuity and user personality
   prompts, via server-side configuration (no admin UI in Phase 5); the operator layer is the only trusted prompt
-  source and prompts never change permissions.
+  source and prompts never change permissions. As amended: the operator DJ prompt is never visible — not in any API
+  response, UI surface, chat message, log or rendered model output — and the governance it provides must never be
+  overridden or contradicted in any way by any other prompt layer, user input or model output.
 - Reason: Owner expectation 4 (2026-12-20T01:04:57Z): "as the operator of the platform i want to be able to apply a
-  prompt, and have a user add their own prompts for their Dj personality".
-- Impact: Prompt composition in MU2; threat-model item 3; the parent-plan Phase 5 scope row.
+  prompt, and have a user add their own prompts for their Dj personality"; owner clarification (~2026-12-20T01:33Z
+  UTC): "the operator DJ prompt should never be visible and provides governance that must never be over-ridden or
+  contradicted in any way".
+- Impact: Prompt composition, non-disclosure and override-resistance tests in MU2; threat-model item 3; the
+  parent-plan Phase 5 scope and evidence rows.
 - Requires approval: yes
-- Approved by: Jason Williams — as part of this plan's approval
-- Approved date: 2026-12-20 12:12 Australia/Sydney (2026-12-20T01:12:21Z UTC)
+- Approved by: Jason Williams — layer as part of this plan's approval; never-visible/never-overridden governance
+  properties by the owner clarification itself
+- Approved date: 2026-12-20 12:12 Australia/Sydney (2026-12-20T01:12:21Z UTC); clarification ~2026-12-20 12:33
+  Australia/Sydney (~2026-12-20T01:33Z UTC)
