@@ -422,3 +422,38 @@ export const verificationResultSchema = z
   })
   .strict()
 export type VerificationResult = z.infer<typeof verificationResultSchema>
+
+// Musical DNA private insight contracts (Phase 8 MU2).
+// Deterministic summary metrics and verified patterns derived from a
+// permitted listening sample; never speculative model prose.
+export const musicalDnaPatternSchema = z
+  .object({
+    kind: z.enum(['repeated_artist', 'genre_breadth', 'style_evolution']),
+    description: z.string().max(300),
+    contributingTrackIds: z.array(z.string().max(64)),
+    count: z.number().int().min(1),
+  })
+  .strict()
+export type MusicalDnaPattern = z.infer<typeof musicalDnaPatternSchema>
+
+export const musicalDnaSchema = z
+  .object({
+    totalTracks: z.number().int().min(0),
+    uniqueArtists: z.number().int().min(0),
+    topGenres: z.array(
+      z
+        .object({
+          genre: z.string().max(60),
+          count: z.number().int().min(1),
+        })
+        .strict(),
+    ),
+    patterns: z.array(musicalDnaPatternSchema),
+  })
+  .strict()
+export type MusicalDna = z.infer<typeof musicalDnaSchema>
+
+export const insightRequestSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('dna') }).strict(),
+])
+export type InsightRequest = z.infer<typeof insightRequestSchema>
