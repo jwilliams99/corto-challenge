@@ -1,250 +1,648 @@
-# 🎵 Encore phase 5 conversational AI DJ and unexpected connections plan
+# 🎵 Encore phase 5 real music, playlists and conversational DJ plan (v2)
 
-Created: 2026-12-18 15:58 Australia/Sydney
+Created: 2026-12-20 12:15 Australia/Sydney
 Completed: Not completed
-Approved by: Pending — explicit human approval required
-Approved date: Pending
+Approved by: Jason Williams
+Approved date: 2026-12-20 12:12 Australia/Sydney (2026-12-20T01:12:21Z UTC)
 Mirrors: None
 
-This document breaks Phase 5 of [`encore.md`](encore.md) into bounded merge units,
-acceptance criteria and required validation. It is **preparation only** and does not
-authorise implementation. Where this document and the parent plan differ, the parent plan
-is authoritative until the deviation process reconciles them.
+This document breaks Phase 5 of [`encore.md`](encore.md) into bounded merge units, acceptance criteria and required
+validation. It is plan v2: it supersedes and parks the preparation-only draft at
+[`parked/encore_phase_5_conversational_dj_v1.md`](parked/encore_phase_5_conversational_dj_v1.md) (never approved, never
+implemented). Where this document and the parent plan differ, the parent plan is authoritative until the deviation
+process reconciles them.
+
+## 📌 Requirements record (20 December 2026)
+
+Recorded from Jason Williams in conversation on 20 December 2026 (Australia/Sydney; message timestamps UTC):
+
+**Expectations (01:04:57Z):**
+
+1. A live chat with a DJ and optional friends. The DJ of the chat room chooses tracks based on user preferences
+   inspired by the users' Spotify playlists.
+2. A chat pane with a music player the user can manipulate. Manipulation telemetry is recorded against the user and
+   distinguishes who made each change — the guest, the user (host), or the DJ.
+3. All synth stubs removed from the codebase.
+4. The DJ is AI powered. The platform operator can apply a prompt, and users add their own prompts for their DJ's
+   personality.
+5. User input and prompt injection vectors are addressed and mitigated.
+
+**Genre specialisation and renaming (01:06:16Z):** multiple DJs curate music from different genres and specialise in
+those genres; DJs are renamable by the user. Both are delivered in Phase 4 (style affinities plus the standard
+genre-continuity prompt layered under custom personas, arbitrary renaming via the bounded `djNameSchema`) and are
+inherited here as preserved contracts; playlist-derived preference evidence (below) strengthens the specialisation.
+
+**Explicit inclusions (01:11:49Z):** chat persistence; unexpected connection discovery; dynamic music adaptation;
+Premium Spotify gating; the app's first WebSocket surface; the catalogue-free fallback source — **based on the
+personality of the DJ and the genre it plays**; and resolution of the governance state.
+
+**Decision B — playlist ingestion (01:11:49Z, explicit):** synced Spotify playlist content is ingested as model input
+for DJ preference evidence. The owner chose direct ingestion ("the explicit decision is B ingest") after the Spotify
+Developer Policy III.13–III.14 constraints, the automatic-termination-on-breach consequence and the sole-account-path
+blast radius were presented in this conversation. Owner responsibility for Spotify Developer Terms compliance is
+recorded in the deviations section below and in the parent plan.
+
+**Instruction (01:12:21Z):** park the old Phase 5 plan and create this new plan with what was discussed and approved,
+compliant with the development framework rules and `AGENTS.md`.
+
+**Operator-prompt governance (~01:33Z, recorded after plan creation):** the operator DJ prompt must never be visible,
+and it provides governance that must never be overridden or contradicted in any way. Owner clarification amending the
+approved plan in place; carried through the preserved contracts, threat-model item 3, MU2 and the operator-prompt
+deviation below.
+
+**Interpretations recorded:**
+
+- Actor-attributed telemetry naming guests as actors means joined guests can manipulate the shared room player's
+  transport controls (play/pause/skip/volume); queue acceptance remains host-authoritative — guests request tracks and
+  DJ suggestions queue only through user-confirmed action cards.
+- Decision B is narrowly scoped to synced Spotify **playlist** metadata (playlist names, track titles/artists and
+  genre signals derived from them). Other Spotify surfaces — recently played, liked songs, search results, audio
+  features — remain display-only and non-model input unless a further deviation is recorded.
+- Operator prompt mechanism: server-side configuration (environment/database), no admin UI in Phase 5. Recorded as a
+  design decision; the owner may revise it through the deviation process.
 
 ## 🔵 Phase status
 
 🔵 Not Started
 
-Phase 5 follows the merged completion of Phase 4 ([`encore_phase_4_profile_and_djs.md`](complete/encore_phase_4_profile_and_djs.md)).
-It is prepared here for review and explicit human approval; no Phase 5 implementation may begin until this plan
-is approved with its pre-implementation gates confirmed.
+Phase 5 was approved by Jason Williams on 20 December 2026 Australia/Sydney in the conversation recorded above.
+Phase 5 follows the merged completion of Phase 4
+([`complete/encore_phase_4_profile_and_djs.md`](complete/encore_phase_4_profile_and_djs.md), PR #134 merged as commit
+`9248633`) — the recorded Phase 5 dependency is satisfied. The pre-implementation gates below are complete in this
+document; the phase flips to 🟡 In Progress when MU0a implementation begins, per the pre-implementation phase gate.
 
 ## 🎯 Outcome
 
-A live party room playing real music end to end, with an interactive conversational AI DJ operating over a WebSocket
-chat panel, party-wide chat, music adaptation and connection discovery:
+A live party room playing real music end to end, curated by an AI DJ inspired by the users' Spotify playlists, with an
+interactive conversational DJ over a WebSocket chat pane beside a manipulable player:
 
-- **Real-Track Playback (MU0 group)**: Rooms carry resolved real Spotify tracks; the synth engine and the fictional
-  catalogue are removed completely; in-browser playback via the Web Playback SDK for Premium allowlisted users, with
-  Audio Preview Clips and honest labelled states for everyone else.
-- **WebSocket Party Chat Panel**: A room-scoped chat shared by the host, invited guests and the room's active DJ.
-  Listeners can chat with the DJ and with each other.
-- **DJ Addressing Rules**: The DJ replies only when directly addressed as `@<dj name>`, except when the chat room
-  contains only the owner and the DJ — then every message is treated as addressed to the DJ. Once any invited guest
-  has joined (more than two participants in the chat room), the DJ responds only to `@<dj name>` mentions.
-- **Dynamic Music Adaptation**: The DJ adapts song choices and running orders based on conversational instructions and audience feedback.
-- **Unexpected Connection Discovery**: The signature feature identifying surprising cross-genre or cover-song links
-  between participants' histories (specifically demonstrating the _Since U Been Gone_ Kelly Clarkson vs A Day to Remember link).
-- **Interactive UI Chat Drawer**: Slide-out in-room chat interface with message stream, `@<dj name>` mention support
-  and one-click action cards ("Queue suggestion", "Accept running order").
-
-## 📋 Requirements record
-
-Recorded from Jason Williams in conversation on 19 December 2026 (Australia/Sydney):
-
-- A WebSockets chat panel lets a user chat with their DJ.
-- If the user invites people to a listening party, any invited user can use the same chat box to talk to the DJ and
-  to the other listeners in the party.
-- To talk directly to a DJ, a user writes `@<dj name>`; the DJ replies only when asked directly.
-- If the chat room contains only the user and the DJ (no invited party), the DJ automatically assumes the user is
-  talking to it.
-- The DJ responds only to `@<dj name>` once there are more than two people in the chat room.
-
-Interpretation recorded: the two readings of "more than two people" (counting humans only, or counting the DJ as a
-participant) converge on one deterministic rule — the DJ auto-responds while exactly one human (the owner) is
-present, and is mention-only once two or more humans are present. The mention rule applies to every human in the
-room, including the owner. Presence changes are handled as guests join or leave.
-
-Recorded from Jason Williams in conversation on 20 December 2026 (Australia/Sydney):
-
-- Real music is the product priority: DJs propose real songs and rooms must queue and play them end to end; the
-  real-playback obligations deferred from Phase 4 land in this phase ahead of the chat merge units.
-- Remove the synth tier completely: no synth-loop audio and no fictional catalogue as playable content. This
-  supersedes the Phase 4 resolution retaining the fictional catalogue as an offline/development fallback.
-- Chat persistence is important: party chat messages are persisted, with a migration and deletion controls.
-- Guests are invited by the user and can interact with the DJ: invited guests address the room's active DJ under
-  the same mention rules; guests do not summon their own DJs into the room.
+- **Real-Track Playback**: rooms carry resolved real Spotify tracks; the synth engine and fictional catalogue are
+  removed completely; in-browser playback via the Web Playback SDK for Premium allowlisted users, with Audio Preview
+  Clips and honest labelled states for everyone else.
+- **Playlist-Inspired Curation**: users' Spotify playlists sync (display and seeding), users seed rooms from them, and
+  playlist-derived preference evidence informs the DJ's proposals under the owner-accepted Decision B deviation.
+- **DJ Specialisation**: each DJ specialises in its genres (Phase 4 style affinities plus the standard
+  genre-continuity prompt); the catalogue-free deterministic fallback selects from in-app pools filtered and ranked by
+  the active DJ's personality and genres.
+- **Actor-Attributed Telemetry**: every player manipulation and queue action is recorded against the acting account
+  with the actor class — host, guest, or DJ — server-derived.
+- **WebSocket Party Chat**: a room-scoped, persisted chat shared by the host, invited guests and the room's active DJ,
+  with `@<dj name>` addressing rules, presence-driven auto-addressing, retention limits and deletion controls.
+- **Layered Prompts**: an operator platform prompt above the standard genre-continuity prompt above user personality
+  prompts, with prompt-injection mitigation across every untrusted vector. The operator prompt is never visible to
+  users and its governance is never overridden or contradicted.
+- **Dynamic Adaptation and Connections**: the DJ adapts song choices and running orders from conversation, and surfaces
+  verifiable unexpected connections (the _Since U Been Gone_ Kelly Clarkson ↔ A Day to Remember demonstration).
 
 ## 📦 Scope and non-goals
 
 **In scope (Phase 5):**
 
-- Real-track room contract: rooms, queues and requests carry resolved Spotify tracks; the catalogue-only
-  `isPlayable` gate is replaced by a policy gate; the fictional catalogue and synth engine are removed completely
-  from `api` and `ui`.
-- Web Playback SDK in-browser device lifecycle with a session-authenticated short-lived player-token exchange
-  endpoint, the OAuth re-consent path and playback error-contract discrimination (closes issue #120).
-- Real-track room experience UI with attribution, guest playback tiers and guest-context e2e coverage for
-  custom-DJ-hosted rooms (closes issue #139).
-- Party chat persistence: migration, repository, retention limits and deletion controls for chat messages.
-- Schema definitions in `shared/src/index.ts` for `DjChatMessage` (human and DJ senders, room binding, parsed
-  mentions), `DjChatResponse`, `MusicalConnection`, and the WebSocket frame envelope.
-- A WebSocket chat surface in `api`: session-authenticated connections, room-scoped channels bound to the persisted
-  rooms and memberships from Phase 3, message relay between listeners and the DJ pipeline, human presence counting,
-  and per-connection rate limits. This is the app's first WebSocket surface.
-- DJ addressing policy: `@<dj name>` mention parsing against the room's active DJ (including arbitrary renamed names
-  from Phase 4), solo-room auto-addressing, and mention-only behaviour once two or more humans are present.
-- Multi-turn conversational processing with the active DJ personality prompts (standard plus custom, per Phase 4).
-- Structured action and connection parsing: track recommendations, transition reasoning, and verifiable evidence citation.
-- Interactive chat drawer component in Next.js UI (`ui/app/`) with WebSocket client, reconnection handling and a
-  mention affordance.
-- Fallback rotation when conversational inference fails or times out.
+- Real-track room contract, policy gate replacing the catalogue-only `isPlayable` gate, complete synth and fictional
+  catalogue removal from `api` and `ui`, and the DJ-personality/genre-based deterministic fallback.
+- Session-authenticated short-lived player-token exchange, Web Playback SDK `Player` device lifecycle, OAuth
+  re-consent, and playback error-contract discrimination (closes issue #120).
+- Actor-attributed playback telemetry: canonical event schema, repository, API, retention and deletion controls.
+- Real-track room UI: queue action for resolved recommendations, attribution, artwork independent of catalogue
+  fields, player transport controls for host and joined guests, guest playback tiers, guest-context e2e (closes
+  issue #139).
+- Spotify playlist sync (`playlist-read-private` scope, migration `0006_spotify_playlists`), browse UI, user-driven
+  room/queue seeding from playlists.
+- Playlist-derived preference evidence as model input (Decision B) with kill-switch, aggregate-only audit,
+  `providerPolicy` and README data-boundaries reconciliation, and forbidden-surface red-first tests.
+- Party chat: WebSocket transport with presence and rate limits (the app's first WebSocket surface), persistence
+  (migration `0008_chat_messages`), membership-scoped reads, retention and deletion controls.
+- Conversational DJ engine: layered operator/standard/user prompts, addressing policy, dynamic music adaptation,
+  injection mitigations, inference budgets, deterministic fallback.
+- Unexpected connection discovery over party-permitted evidence.
+- Interactive chat-pane UI with mentions, action cards and reconnection handling.
+- Full verification and the Phase 5 evidence record.
 
 **Out of scope:**
 
-- WebSocket transport for playback or queue synchronisation; those surfaces remain polling-based and are a separate
-  later decision.
-- Cloud deployment and CI/CD (Phase 6).
+- Admin UI for the operator prompt (server-side config only in Phase 5).
+- Model ingestion of any Spotify surface beyond synced playlist metadata (recently played, liked songs and search
+  metadata remain display-only).
+- WebSocket transport for playback or queue synchronisation; those surfaces remain polling-based.
+- Horizontal scale-out of the WebSocket surface (sticky sessions / pub-sub) — recorded for Phase 6 review.
+- Cloud deployment and CI/CD (Phase 6); listening insights and AI evaluation (Phase 8 proposal); ticketing or
+  commerce (never).
 
-**Dependencies:** Phase 3 persisted rooms, memberships and invitations; Phase 4 DJ names, prompts and the real-song
-proposal pipeline; Phase 2 MU6 `track_plays` genre labels as one permitted discovery evidence source; the Phase 4
-"Forward obligations disposition and Web Playback SDK device lifecycle deferral" deviation recorded on PR #134,
-which defers the SDK device lifecycle, re-consent (#120) and the synth-tier disposition to this phase; PR #134 merged.
+**Dependencies:** Phase 3 persisted rooms, memberships and invitations; Phase 4 DJs, profiles, real-song proposal
+pipeline and announcements (PR #134 merged, commit `9248633` — satisfied); Phase 2 MU6 `track_plays` genre labels and
+the migrations framework; the Phase 4 "Forward obligations disposition" deviation register (merged with PR #134);
+issues #120 (absorbed by MU0b), #138 (tracked, may be resolved opportunistically in MU0a's contract work) and #139
+(absorbed by MU0c).
 
 ## 📜 Preserved contracts and invariants
 
-- Spotify data remains strictly display-only and is never model input, consistent with the Phase 4 re-scope.
-- Chat access is room-membership scoped: only registered members who host or have joined the room may read or send;
-  any cross-room or non-member leak is a defect requiring scope-leak test coverage.
-- Chat content — including mentions, guest messages and custom prompts — is untrusted input. Chat input cannot
-  override room permissions; queue mutations still respect host authority and the Phase 4 user-confirmed queuing flow.
-- DJ suggestions are real songs resolved through the Phase 4 Spotify Search and Web Playback pipeline. The
-  fictional catalogue is removed completely (owner direction, 20 December 2026); deterministic fallbacks operate
-  over resolved real tracks and requests, never over fictional content, and the fallback source is a recorded
-  design decision of MU0a.
-- Real-track playback is sequential and user-confirmed; no segueing or mixing (Developer Policy III.7). Streaming
-  is Premium-gated (IV.1); every non-Premium, non-allowlisted, unresolved or preview-less path lands in an honest
-  labelled state rather than failing silently.
-- Spotify metadata (search results, previews, recent plays, liked songs) never becomes model input (III.13–III.14);
-  `ui` never holds provider secrets — the SDK receives short-lived player tokens only through the
+**Preserved unchanged:**
+
+- Real-track playback is sequential and user-confirmed; no segueing, mixing or crossfading (Developer Policy III.7).
+- Streaming is Premium-gated (IV.1); every non-Premium, non-allowlisted, unresolved or preview-less path lands in an
+  honest labelled state rather than failing silently. The Development Mode allowlist cap (~25 users) is reported
+  honestly.
+- `ui` never holds provider or OpenRouter secrets; the SDK receives short-lived player tokens only through the
   session-authenticated exchange endpoint.
-- Factual claims must cite verifiable evidence IDs (MusicBrainz/ListenBrainz CC0 sources); anything else is labelled
-  generated flavour.
-- Cross-participant connection discovery uses only evidence each participant has permitted for party sharing, per the
-  `AGENTS.md` boundary keeping private listening history separate from party context.
-- Only the room's active DJ (the host's selected DJ) is present and addressable in room chat; guests' own DJs do not
-  join the room. Confirmed by owner direction on 20 December 2026: invited guests interact with the room's active DJ.
+- Queue mutations respect host authority and queue revisions; guests request tracks; DJ suggestions queue only via
+  user-confirmed action cards (the III.3 AI-agent mitigation).
+- Chat access is room-membership scoped; any cross-room or non-member leak is a defect requiring scope-leak tests.
+- Chat content, mentions, user persona prompts, request payloads and ingested playlist text are untrusted input;
+  prompts never change permissions, access restricted data, or bypass validation bounds.
+- The operator platform prompt is never visible — not in any API response, UI surface, chat message, log or rendered
+  model output — and its governance takes precedence over every other prompt layer and input; no user personality
+  prompt, chat content, playlist text or model output may override or contradict it in any way.
+- Private listening history stays separate from party context; connection discovery and party sharing use only
+  evidence each participant has permitted for party sharing.
+- Phase 4 DJ contracts carry through: maximum 3 active DJs per account, arbitrary renaming with renamed DJs remaining
+  addressable, genre specialisation via style affinities plus the standard genre-continuity prompt, muted tracks
+  excluded from every curation path.
+- Factual claims cite verifiable evidence IDs; anything else is labelled generated flavour.
+- Knex parameterised queries, AES-256-GCM token encryption at rest, hashed session keys, atomic mutations, isolated
+  test schemas, reversible migrations, canonical shared constants (no scattered magic numbers).
+
+**Modified by owner decision (recorded as deviations below):**
+
+- The display-only invariant for Spotify data is modified **for synced Spotify playlist metadata only**: it becomes
+  model-eligible preference evidence under Decision B (owner-accepted compliance responsibility, 20 December 2026).
+  All other Spotify surfaces remain display-only. `providerPolicy` in `api/src/providers/index.ts`, the README
+  data-boundaries section and downstream invariant text are reconciled in MU2b; the archived Phase 2 plan's
+  display-only invariant is a historical record — its divergence is noted in the parent plan, not edited.
+
+## 🚦 Pre-implementation gates
+
+### 🔎 Prior-art and reuse check
+
+Verified against `main` at `558aa81` on 20 December 2026:
+
+- **Existing modules reused:** `recommendNext` with strict evidence validation and `fallbackRecommendation`
+  (`api/src/dj/openrouter.ts`, `api/src/dj/index.ts`); `resolveSpotifyTrack` with match verification
+  (`api/src/providers/index.ts:149-204`); `/api/party/recommendation`, `/api/spotify/resolve` and
+  `POST /api/spotify/play` with `playSpotifyInputSchema` and 404/403 discrimination (`api/src/api.ts`); the SDK
+  loader and tiered `initiateTrackPlayback` (`ui/app/spotify-player.ts` — the `spotify-sdk` tier currently
+  Connect-to-external-device and becomes the in-browser Player path); announcement sequencing
+  (`ui/app/announcements.ts`); the liked-songs sync, `dj_track_events` telemetry and muted-tracks repository patterns
+  (Phase 4 MU2b, migration `0005`); Knex repositories with isolated test schemas (`api/src/repositories`); session
+  auth with hashed keys and encrypted tokens (`api/src/auth.ts` — the scope list at `:199-200` gains
+  `playlist-read-private` in MU0d); bounded shared schemas and canonical constants (`shared/src/index.ts`); Phase 3
+  room/membership/queue repositories with revision-conflict handling; the two-context e2e harness
+  (`tests/e2e/party.mjs`).
+- **New abstractions introduced:** migrations `0006_spotify_playlists`, `0007_playback_events`, `0008_chat_messages`
+  (next free numbers after `0005`, verified against `api/src/db/migrations/`); `PlaylistRepository`,
+  `PlaybackEventRepository`, `ChatMessageRepository`; `GET /api/spotify/player-token`; the WebSocket chat surface in
+  `api` (the app's first); the Web Playback SDK `Player` device wrapper in `ui`; the operator-prompt config layer;
+  the playlist-evidence pipeline in `api/src/dj`.
+- **Existing patterns preserved:** red-first security tests (positive/negative authorisation, scope-leak); atomic
+  upserts (`onConflict(...).merge()`); Zod-bounded inputs with shared constants; deterministic fallback; honest
+  labelling; reversible migrations; demo-mode simulation with zero external calls.
+- **Duplication discipline:** playlist sync follows the liked-songs sync pattern rather than a new provider pattern;
+  actor-attributed telemetry extends the `dj_track_events` shape into one canonical playback-event schema with an
+  actor class rather than a parallel event system; the playlist-evidence pipeline reuses the existing evidence-ID
+  validation in `api/src/dj` rather than a new validation path.
+
+### 🛡️ Threat model
+
+**Assets at risk:** provider OAuth tokens (at rest), player tokens (in flight), synced playlist metadata, persisted
+chat messages (PII), actor-attributed playback telemetry (behavioural data), operator and user prompts, the OpenRouter
+API key, and the Spotify API licence itself (Decision B).
+
+**Threats and mitigations:**
+
+1. **Player-token endpoint abuse** — session-bound, short-lived, minimal-scope tokens; red-first positive/negative
+   authorisation and cross-account scope-leak tests; rate limiting; tokens never logged.
+2. **Prompt injection** — vectors: chat text, mention payloads, user persona prompts, playlist names and track
+   metadata (untrusted even though ingested), track-request text. Mitigations: all treated as untrusted data outside
+   privileged instructions; the interpolated persona moves out of the privileged system message; bounded lengths via
+   shared constants; strict output-schema validation with deterministic fallback; injection-guard tests per vector
+   (MU2, MU2b).
+3. **Operator-prompt escalation, disclosure and override** — the operator prompt is the only trusted layer:
+   server-side config only, never client-settable, bounded; prompts never change permissions; composition order
+   operator → standard genre-continuity → user persona; layering tests assert permission invariance. It is never
+   visible to users and never exposed in any API response, chat message, log or echoed model output — enforced by
+   non-disclosure tests using a unique marker in the operator prompt. Its governance takes precedence in every
+   conflict: hostile persona prompts, chat content, playlist text or model output attempting to override or contradict
+   it must not alter behaviour — enforced by override-resistance tests (MU2).
+4. **Persisted-chat PII leakage** — membership-scoped reads with scope-leak tests; retention limits; deletion controls
+   (room-scoped purge on party close plus user-facing deletion); no secrets or tokens in stored messages.
+5. **Telemetry attribution spoofing** — actor class (host/guest/DJ) is derived server-side from the session and the
+   room role, never from client assertion; users generate events only against their own account.
+6. **WebSocket abuse** — authentication at connect (hashed session keys), per-connection rate limits, frame-size caps
+   aligned with `MAX_HTTP_BODY_BYTES`, per-room and per-user inference budgets, settled-presence grace window against
+   presence flapping.
+7. **Decision B terms risk (accepted)** — playlist ingestion contravenes Spotify Developer Policy III.13–III.14;
+   licences terminate automatically and without notice on breach, and Spotify sign-in is the sole account path, so the
+   blast radius is the entire product. Owner acceptance is recorded as a deviation. Mitigations: ingestion narrowly
+   scoped to synced playlist metadata; a server-side kill-switch config flag disables playlist evidence without a
+   redeploy; aggregate-only audit of evidence categories sent (no raw playlist content in logs); red-first
+   forbidden-surface tests (MU2b); this risk is re-presented to the owner at every merge-unit gate touching ingestion
+   (MU0d, MU2b).
+8. **Secret exposure** — `ui` never holds provider secrets; the SDK receives short-lived player tokens only; no
+   tokens, keys or raw model credentials in logs or error responses.
+9. **Demo-mode isolation** — Evaluator Demo Mode makes zero external calls; resolution is simulated and labelled;
+   after synth removal demo parties have no playable audio and say so honestly.
+
+Gate status: prior-art and reuse check complete (above); threat model complete (above). Implementation may begin when
+the phase flips to 🟡 In Progress.
 
 ## 🧩 Merge units
 
-Execution order: **MU0a → MU0b → MU0c → MU1 → MU1b → MU2 → MU3 → MU4 → MU5**.
+Execution order: **MU0a → MU0b → MU0e → MU0c → MU0d → MU1 → MU1b → MU2 → MU2b → MU3 → MU4 → MU5**. One branch and one
+PR per merge unit (`plan/encore/p5-<mu>-<short-name>`), following the Phase 4 convention. MU0e precedes MU0c so the
+canonical telemetry contract exists before the manipulation UI emits events; DJ-actor events are wired in MU2.
+Migration numbers `0006`–`0008` named below are the expected next free numbers at plan time (verified against
+`api/src/db/migrations/` at `558aa81`); if MU0a requires a schema migration it takes `0006` and each subsequent MU
+takes the next free number, recording the actual name in its evidence.
 
-### 📝 🎧 MU0a · Real-track room contract and synth removal
+### ⚪ 🗄️ MU0a · Real-track room contract, synth removal and DJ-genre fallback
 
-- **Status:** 📝 Pending Approval
-- **Scope:** Extend `shared/src/index.ts` so room state, queues and requests carry resolved real tracks (Spotify URI, preview URL, display metadata, attribution) instead of catalogue IDs; replace the catalogue-only `isPlayable` gate on `POST /api/party/current` and `POST /api/party/requests` with a policy gate over resolved tracks; persist real-track identifiers in room and queue state (migrations where the existing schema does not accommodate them); record real plays in `track_plays` telemetry with provider source; redesign the deterministic fair-rotation fallback for a catalogue-free room and record the chosen fallback source as a design decision in the plan; remove the fictional catalogue and synth programme construction from `api` (`api/src/providers`, `api/src/dj`), keeping demo-mode resolution simulation; state the replacement room-entry and queue-seeding flow explicitly before implementation.
-- **Acceptance criteria:** a resolved real song can become the room's current track and renders for host and guests; guests request resolved real tracks; revision-conflict and host-authority behaviour is unchanged; unresolved proposals fall back deterministically without fictional content; no Spotify metadata reaches the model; demo mode still functions with simulated resolution.
-- **Required validation:** red-first API integration tests for real-track current/requests (positive authorisation, negative authorisation, room scope-leak), contract tests for the extended schemas, fallback-determinism unit tests, and migration reversibility tests where migrations are added.
+### Status
 
-### 📝 🔊 MU0b · Player token exchange, Web Playback SDK device lifecycle and re-consent
+⚪ Not Started
 
-- **Status:** 📝 Pending Approval
-- **Scope:** Add a session-authenticated `GET /api/spotify/player-token` endpoint issuing short-lived player tokens so `ui` never holds provider secrets; instantiate the Web Playback SDK `Player` with full device lifecycle (connect, ready, player-state and error listeners, volume, disconnect and cleanup on sign-out and room exit); wire the SDK `device_id` into `POST /api/spotify/play`; deliver the OAuth re-consent path for sessions created before the scope expansion; discriminate playback failures — 404 no-active-device, 429 rate-limit, 403 insufficient-scope/Premium, upstream 5xx — closing issue #120.
-- **Acceptance criteria:** Premium allowlisted users play audio in-browser through the SDK device; non-Premium, no-device and insufficient-scope states produce honest labelled outcomes and a re-consent prompt; the token endpoint returns only short-lived tokens bound to the requesting session; sign-out and room exit dispose of the player cleanly.
-- **Required validation:** red-first security tests for the token endpoint (positive authorisation, negative authorisation, cross-account scope-leak), error-contract discrimination unit tests, re-consent integration tests, and demo-mode e2e coverage with a mocked SDK.
+### Implementation steps
 
-### 📝 🎛️ MU0c · Real-track room experience UI and synth excision
+- Step: P5.0a
+  Status: ⚪ Not Started
+  Implementation action: Extend `shared/src/index.ts` so room state, queues and requests carry resolved real tracks (Spotify URI, preview URL, display metadata, attribution) instead of catalogue IDs; replace the catalogue-only `isPlayable` gate on `POST /api/party/current` and `POST /api/party/requests` with a policy gate over resolved tracks; persist real-track identifiers in room and queue state (migration where the existing schema does not accommodate them); record real plays in `track_plays` with provider source; remove the fictional catalogue and synth programme construction from `api/src/providers` and `api/src/dj`, keeping demo-mode simulated resolution; implement the resolved fallback design decision — deterministic fair rotation selects from in-app pools (recently resolved tracks, queued requests, play history) filtered and ranked by the active DJ's genre affinities and personality style, never fictional content (owner direction 20 December 2026); state the replacement room-entry and queue-seeding flow in this plan before implementation, and opportunistically reconcile the `Party.dj` contract type (issue #138) if the contract work allows.
+  Verification action: Red-first API integration tests for real-track current/requests (positive authorisation, negative authorisation, room scope-leak); contract tests for the extended schemas; fallback-determinism unit tests asserting DJ genre/personality alignment; migration reversibility tests where migrations are added; `npm run check` plus a synth-free grep of the tree.
+  Evidence: pending
 
-- **Status:** 📝 Pending Approval
-- **Scope:** Rebuild the room view around real tracks: Queue action for resolved real-song recommendations (today the button renders only on catalogue matches in `ui/app/page.tsx`), room and queue rendering of real-track metadata with Spotify attribution, artwork independent of catalogue colour/root fields, removal of the synth engine (`playLoop`) and the static demo disclaimer copy, guest playback tiers (Audio Preview Clip → honest labelled "playback unavailable" state), and guest-context e2e journeys covering custom-DJ-hosted rooms (closes issue #139).
-- **Acceptance criteria:** a host queues a resolved real song and the room transitions to it with announcement sequencing intact; guests see real-track metadata with attribution and receive their labelled playback tier; every playback mode is honestly labelled; demo mode renders simulated resolution without implying live streaming.
-- **Required validation:** component tests for real-track rendering and fallback tiers; Playwright journeys for the host real-track queue transition, the guest view of a real-track room including custom-DJ hosting, and the demo-mode journey.
+### Validation boundary
 
-### 📝 🌉 MU1 · WebSocket party chat transport and presence
+- A resolved real song can become the room's current track and renders for host and guests; guests request resolved real tracks; revision-conflict and host-authority behaviour is unchanged; unresolved proposals fall back deterministically in the DJ's genres without fictional content; no synth or catalogue code path remains in `api`; demo mode functions with simulated resolution; no Spotify metadata beyond resolved display fields reaches the model.
 
-- **Status:** 📝 Pending Approval
-- **Scope:** Add the WebSocket chat surface to `api`: session-authenticated connections (hashed session keys per Phase 2 MU7), room-scoped channels bound to persisted rooms and memberships, relay of human-to-human and DJ messages, human presence counting per room, per-connection rate limits, and the shared message/frame schemas in `shared/src/index.ts`.
-- **Acceptance criteria:** Only room members can connect, read and send; non-members are rejected; presence reflects the humans currently joined; messages reach every room participant including the DJ pipeline entry point; disconnect and reconnect behave cleanly; rate limits reject abuse.
-- **Required validation:** Transport integration tests covering positive authorisation, negative authorisation and room scope-leak, plus a rate-limit/abuse test.
+### Merge boundary
 
-### 📝 🗄️ MU1b · Party chat persistence and deletion controls
+- PR merged to `main`. Record PR number and merge commit hash at completion.
 
-- **Status:** 📝 Pending Approval
-- **Scope:** Persist party chat messages per owner direction (20 December 2026): reversible migration for a room-scoped chat-messages table, repository layer following the Knex parameterised-query and isolated-test-schema patterns, retention limits, and deletion controls consistent with the privacy invariant (room-scoped deletion on party close, plus user-facing deletion controls); message reads remain room-membership scoped.
-- **Acceptance criteria:** messages survive reconnection within a room session and are readable only by room members; retention limits and deletion controls work; the migration runs cleanly up, back and re-run in an isolated test schema.
-- **Required validation:** migration reversibility tests, repository scope-leak tests (cross-room and non-member reads rejected), and retention/deletion unit tests.
+### ⚪ 🔊 MU0b · Player token exchange, SDK device lifecycle and re-consent
 
-### 📝 🧠 MU2 · Conversational DJ engine and addressing policy
+### Status
 
-- **Status:** 📝 Pending Approval
-- **Scope:** Build the OpenRouter conversational chat pipeline with the active DJ persona (Phase 4 standard and custom prompts), structured action parsing, and the deterministic addressing policy: `@<dj name>` mention parsing normalised against the DJ's current arbitrary name, auto-addressing while exactly one human is present, mention-only once two or more humans are present, chat text treated as untrusted input with injection mitigation, bounded output tokens, and deterministic fallback rotation.
-- **Acceptance criteria:** DJ replies in character when addressed and stays silent on unaddressed party chatter; addressing mode follows presence changes; renamed DJs remain addressable; suggestions validate against the real-song resolution path; failures fall back deterministically.
-- **Required validation:** Unit tests in `api/src/dj/dj.test.ts` covering mention parsing, solo auto-addressing, mention-only with two or more humans, renamed-DJ mentions, silence on unaddressed messages, and prompt-injection guard cases.
+⚪ Not Started
 
-### 📝 🔗 MU3 · Unexpected connection discovery engine
+### Implementation steps
 
-- **Status:** 📝 Pending Approval
-- **Scope:** Implement cross-participant connection discovery finding common ground (such as shared covers or cross-genre roots) between listeners, using only party-permitted evidence: ListenBrainz CC0 data, MusicBrainz metadata, and Phase 2 MU6 `track_plays` genre labels.
-- **Acceptance criteria:** Identifies and explains verifiable musical links with evidence citations; returns a structured connection card; never draws on unshared private history.
-- **Required validation:** Test case verifying the Kelly Clarkson ↔ A Day to Remember _Since U Been Gone_ cover link.
+- Step: P5.0b
+  Status: ⚪ Not Started
+  Implementation action: Add a session-authenticated `GET /api/spotify/player-token` endpoint issuing short-lived player tokens so `ui` never holds provider secrets; instantiate the Web Playback SDK `Player` with the full device lifecycle (connect, ready, player-state and error listeners, volume, disconnect and cleanup on sign-out and room exit) replacing the Connect-to-external-device tier in `ui/app/spotify-player.ts`; wire the SDK `device_id` into `POST /api/spotify/play`; deliver a generic OAuth re-consent path for sessions created before any scope expansion (covering the MU0d playlist scope); discriminate playback failures — 404 no-active-device, 429 rate-limit, 403 insufficient-scope/Premium, upstream 5xx — closing issue #120.
+  Verification action: Red-first security tests for the token endpoint (positive authorisation, negative authorisation, cross-account scope-leak); error-contract discrimination unit tests; re-consent integration tests; demo-mode e2e coverage with a mocked SDK; `npm run check`.
+  Evidence: pending
 
-### 📝 💬 MU4 · Interactive room chat panel UI
+### Validation boundary
 
-- **Status:** 📝 Pending Approval
-- **Scope:** Implement the live chat drawer in `ui/app/page.tsx`: WebSocket client with reconnection handling, party message stream with sender attribution (human or DJ), `@<dj name>` mention input affordance, typing indicator, and one-click action cards.
-- **Acceptance criteria:** Host and guests can chat with each other and address the DJ; DJ replies appear only per the addressing rules; "Queue suggestion" action cards queue through the user-confirmed flow; the panel recovers from socket drops.
-- **Required validation:** Component tests and Playwright browser journey checks with host and guest in separate contexts (`tests/e2e`).
+- Premium allowlisted users play audio in-browser through the SDK device; non-Premium, no-device and insufficient-scope states produce honest labelled outcomes and a re-consent prompt; the token endpoint returns only short-lived tokens bound to the requesting session; sign-out and room exit dispose of the player cleanly; issue #120 acceptance criteria are met.
 
-### 📝 📋 MU5 · Verification and Phase 5 evidence record
+### Merge boundary
 
-- **Status:** 📝 Pending Approval
-- **Scope:** Run the full verification suite (`npm run check` and `npm run test:e2e`), record evidence, and transition Phase 5 to `🟢 Complete`.
-- **Acceptance criteria:** All tests pass, build succeeds, and documentation is updated.
-- **Required validation:** `npm run check`, `npm run test:e2e`.
+- PR merged to `main`. Record PR number and merge commit hash at completion.
+
+### ⚪ 📈 MU0e · Actor-attributed playback telemetry
+
+### Status
+
+⚪ Not Started
+
+### Implementation steps
+
+- Step: P5.0e
+  Status: ⚪ Not Started
+  Implementation action: Create reversible migration `0007_playback_events` and `PlaybackEventRepository` implementing one canonical playback-event schema extending the `dj_track_events` pattern: event kind (play, pause, resume, skip, volume, queue-add, request, accept, skip-suggestion), acting account, server-derived actor class (host, guest, DJ), room binding, track reference and timestamp; add the telemetry API surface; retention limits and deletion controls consistent with the privacy invariant (user-facing deletion plus room-scoped purge on party close); keep party telemetry separate from private listening history; DJ-actor emission points are wired in MU2, manipulation emission points in MU0c.
+  Verification action: Migration reversibility tests (up, rollback, re-run in an isolated schema); actor-attribution tests asserting the actor class is server-derived (client-asserted classes rejected); scope-leak tests (users read/delete only their own events); retention/deletion unit tests; `npm run check`.
+  Evidence: pending
+
+### Validation boundary
+
+- Every recorded playback event carries a server-derived actor class and acting account; guests' events record against their own accounts; retention limits and deletion controls work; no raw model output or secrets stored in events.
+
+### Merge boundary
+
+- PR merged to `main`. Record PR number and merge commit hash at completion.
+
+### ⚪ 🎛️ MU0c · Real-track room UI, player controls and synth excision
+
+### Status
+
+⚪ Not Started
+
+### Implementation steps
+
+- Step: P5.0c
+  Status: ⚪ Not Started
+  Implementation action: Rebuild the room view around real tracks: Queue action for resolved real-song recommendations (today the button renders only on catalogue matches in `ui/app/page.tsx`); room and queue rendering of real-track metadata with Spotify attribution; artwork independent of catalogue colour/root fields; remove the `playLoop` synth engine and the static demo disclaimer copy; add player transport controls (play/pause/resume/skip/volume) on the shared room player for the host and joined guests, emitting actor-attributed events through the MU0e contract; queue acceptance remains host-authoritative; guest playback tiers (Audio Preview Clip → honest labelled "playback unavailable"); announcement sequencing intact against SDK playback; guest-context e2e journeys covering custom-DJ-hosted rooms, closing issue #139.
+  Verification action: Component tests for real-track rendering, fallback tiers and transport controls; telemetry emission tests (host and guest actor classes); Playwright journeys for the host real-track queue transition, the guest view of a real-track room including custom-DJ hosting, and the demo-mode journey; `npm run check` and `npm run test:e2e`.
+  Evidence: pending
+
+### Validation boundary
+
+- A host queues a resolved real song and the room transitions to it with announcement sequencing intact; guests see real-track metadata with attribution and receive their labelled playback tier; host and joined guests manipulate transport controls with events recorded against the correct actor; every playback mode is honestly labelled; no synth code path remains in `ui`; demo mode renders simulated resolution without implying live streaming; issue #139 acceptance criteria are met.
+
+### Merge boundary
+
+- PR merged to `main`. Record PR number and merge commit hash at completion.
+
+### ⚪ 📚 MU0d · Spotify playlist sync, browse and room seeding
+
+### Status
+
+⚪ Not Started
+
+### Implementation steps
+
+- Step: P5.0d
+  Status: ⚪ Not Started
+  Implementation action: Add `playlist-read-private` to the OAuth scope list (`api/src/auth.ts:199-200`) with the MU0b re-consent path; create reversible migration `0006_spotify_playlists` persisting synced playlists and their track metadata per account (bounded by new shared constants for maximum synced playlists and tracks per playlist); implement `PlaylistRepository` following the Knex and isolated-test-schema patterns; playlist browse UI (the user's playlists and tracks with Spotify attribution); user-driven room and queue seeding from playlist tracks entering the MU0a real-track contract; playlist retention and deletion controls; playlist sync stays display-and-seed only in this MU — model ingestion lands in MU2b behind the kill-switch. Re-present the Decision B terms risk to the owner at this merge-unit gate.
+  Verification action: Migration reversibility tests; scope-leak tests (users read only their own playlists); seeding integration tests against the real-track contract; e2e browse-and-seed journey; demo-mode zero-external-call assertion; `npm run check`.
+  Evidence: pending
+
+### Validation boundary
+
+- A signed-in user syncs, browses and seeds a room from their Spotify playlists within the bounded limits; other accounts' playlists are never readable; seeded tracks flow through the real-track contract with attribution; deletion controls remove synced playlist data; no playlist content reaches the model in this MU.
+
+### Merge boundary
+
+- PR merged to `main`. Record PR number and merge commit hash at completion.
+
+### ⚪ 🌉 MU1 · WebSocket party chat transport and presence
+
+### Status
+
+⚪ Not Started
+
+### Implementation steps
+
+- Step: P5.1
+  Status: ⚪ Not Started
+  Implementation action: Add the WebSocket chat surface to `api` (the app's first): session-authenticated connections using hashed session keys; room-scoped channels bound to the persisted rooms and memberships from Phase 3; relay of human-to-human and DJ messages; human presence counting per room with a settled-presence grace window; per-connection rate limits and frame-size caps aligned with `MAX_HTTP_BODY_BYTES`; shared message and frame-envelope schemas in `shared/src/index.ts` (`DjChatMessage` with human and DJ senders, room binding and parsed mentions; `DjChatResponse`).
+  Verification action: Transport integration tests covering positive authorisation, negative authorisation and room scope-leak; rate-limit and abuse tests; presence-flap tests against the grace window; `npm run check`.
+  Evidence: pending
+
+### Validation boundary
+
+- Only room members can connect, read and send; non-members are rejected; presence reflects the humans currently joined with flap protection; messages reach every room participant including the DJ pipeline entry point; disconnect and reconnect behave cleanly; rate limits reject abuse.
+
+### Merge boundary
+
+- PR merged to `main`. Record PR number and merge commit hash at completion.
+
+### ⚪ 🗄️ MU1b · Party chat persistence and deletion controls
+
+### Status
+
+⚪ Not Started
+
+### Implementation steps
+
+- Step: P5.1b
+  Status: ⚪ Not Started
+  Implementation action: Persist party chat messages per owner direction (20 December 2026): reversible migration `0008_chat_messages` for a room-scoped chat-messages table; `ChatMessageRepository` following the Knex parameterised-query and isolated-test-schema patterns; retention limits; deletion controls (room-scoped purge on party close plus user-facing deletion of own messages); message reads remain room-membership scoped; reconnection continuity replays persisted history within the retention window.
+  Verification action: Migration reversibility tests; repository scope-leak tests (cross-room and non-member reads rejected); retention and deletion unit tests; reconnection continuity integration test; `npm run check`.
+  Evidence: pending
+
+### Validation boundary
+
+- Messages survive reconnection within a room session and are readable only by room members; retention limits and deletion controls work; the migration runs cleanly up, back and re-run in an isolated test schema; no secrets or tokens persist in message content.
+
+### Merge boundary
+
+- PR merged to `main`. Record PR number and merge commit hash at completion.
+
+### ⚪ 🧠 MU2 · Conversational DJ engine, prompt layering and addressing policy
+
+### Status
+
+⚪ Not Started
+
+### Implementation steps
+
+- Step: P5.2
+  Status: ⚪ Not Started
+  Implementation action: Build the OpenRouter conversational chat pipeline with layered prompt composition — operator platform prompt (server-side config, trusted layer) → standard genre-continuity prompt → active DJ personality prompt (Phase 4 custom prompts, untrusted, bounded) — moving the interpolated persona out of the privileged system message; enforce the operator-governance properties — the operator prompt is never visible to users and never exposed in any API response, chat message, log or echoed model output, and its governance takes precedence over every lower layer and input, so no personality prompt, chat content, playlist text or model output can override or contradict it (owner clarification 20 December 2026); implement the addressing policy: `@<dj name>` mention parsing normalised against the DJ's current arbitrary name, auto-addressing while exactly one human (the owner) is present, mention-only once two or more humans are present (applied to every human including the owner), silence on unaddressed chatter; dynamic music adaptation — the DJ adapts song choices and running orders from conversational instructions and audience feedback, validated against the real-song resolution path and queued only through user-confirmed action cards; deterministic DJ-genre fallback (MU0a design) on invalid output, timeout or unavailable service; per-room and per-user inference budgets; DJ-originated queue actions emit actor-attributed telemetry (MU0e contract, actor class DJ); only the room's active DJ is present and addressable — guests do not summon their own DJs.
+  Verification action: Unit tests in `api/src/dj/dj.test.ts` covering mention parsing, solo auto-addressing, mention-only with two or more humans, renamed-DJ mentions, silence on unaddressed messages, prompt-injection guard cases per vector, operator-prompt layering with permission-invariance assertions, operator-prompt non-disclosure tests (a unique marker in the operator prompt never appears in any API response, chat message, log or rendered output), override-resistance tests (hostile persona prompts and chat attempts to contradict operator governance do not alter behaviour), adaptation fallback determinism; budget and rate tests; DJ-actor telemetry tests; `npm run check`.
+  Evidence: pending
+
+### Validation boundary
+
+- The DJ replies in character when addressed and stays silent on unaddressed party chatter; addressing mode follows presence changes; renamed DJs remain addressable; suggestions validate against the real-song resolution path and queue only via user-confirmed action cards; failures fall back deterministically in the DJ's genres; the operator prompt layer cannot be set or altered by clients, is never visible to users or exposed in any response, log or rendered output, and its governance is never overridden or contradicted by user prompts, chat content, playlist text or model output; prompts never change permissions.
+
+### Merge boundary
+
+- PR merged to `main`. Record PR number and merge commit hash at completion.
+
+### ⚪ 📥 MU2b · Playlist-derived preference evidence (Decision B ingestion)
+
+### Status
+
+⚪ Not Started
+
+### Implementation steps
+
+- Step: P5.2b
+  Status: ⚪ Not Started
+  Implementation action: Build the bounded playlist-evidence pipeline under the owner-accepted Decision B deviation: synced playlist metadata (MU0d) becomes preference signals (genre affinities, artist signals per playlist) supplied as model-eligible evidence to `recommendNext` and the conversational engine, reusing the existing evidence-ID validation pattern; strict bounds via shared constants; server-side kill-switch config flag disabling playlist evidence without a redeploy; aggregate-only audit of evidence categories sent (no raw playlist content in logs); treat playlist names and track metadata as untrusted prompt input (injection vector 2); reconcile `providerPolicy` in `api/src/providers/index.ts` (playlist-derived sources become `aiEligible` within the narrow scope; every other Spotify surface stays display-only) and update the README data-boundaries section; red-first forbidden-surface tests proving recently-played, liked-songs and search metadata never enter model input (unique-marker tests). Re-present the Decision B terms risk to the owner at this merge-unit gate.
+  Verification action: Red-first forbidden-surface marker tests; playlist-evidence validation tests (bounded, kill-switch off/on); injection-guard tests with hostile playlist names; audit-log tests asserting aggregate-only output; providerPolicy contract tests; `npm run check`.
+  Evidence: pending
+
+### Validation boundary
+
+- With the kill-switch on, DJ proposals draw on playlist-derived preference evidence and remain grounded and bounded; with the kill-switch off, behaviour reverts to the pre-ingestion evidence set; no non-playlist Spotify surface reaches model input in any test; logs contain no raw playlist content; README and `providerPolicy` match the reconciled boundaries.
+
+### Merge boundary
+
+- PR merged to `main`. Record PR number and merge commit hash at completion.
+
+### ⚪ 🔗 MU3 · Unexpected connection discovery engine
+
+### Status
+
+⚪ Not Started
+
+### Implementation steps
+
+- Step: P5.3
+  Status: ⚪ Not Started
+  Implementation action: Implement cross-participant connection discovery finding common ground (shared covers, cross-genre roots) between listeners using only party-permitted evidence: ListenBrainz CC0 data, MusicBrainz metadata, Phase 2 MU6 `track_plays` genre labels, and playlist-derived signals only where the participant has opted that playlist into party sharing; return a structured connection card with verifiable evidence citations; never draw on unshared private history; coordinate the single owner of the connection verifier with the Phase 8 proposal before either phase changes it.
+  Verification action: The fixture test verifying the Kelly Clarkson ↔ A Day to Remember _Since U Been Gone_ cover link; scope-leak tests asserting unshared private history is never used; evidence-citation assertions; `npm run check`.
+  Evidence: pending
+
+### Validation boundary
+
+- Identifies and explains verifiable musical links with evidence citations; returns a structured connection card; never draws on unshared private history; playlist-derived signals appear only with explicit party-sharing opt-in.
+
+### Merge boundary
+
+- PR merged to `main`. Record PR number and merge commit hash at completion.
+
+### ⚪ 💬 MU4 · Interactive room chat pane UI
+
+### Status
+
+⚪ Not Started
+
+### Implementation steps
+
+- Step: P5.4
+  Status: ⚪ Not Started
+  Implementation action: Implement the live chat pane beside the player in `ui/app/`: WebSocket client with reconnection handling and persisted-history replay; party message stream with sender attribution (human or DJ); `@<dj name>` mention input affordance; typing indicator; one-click action cards ("Queue suggestion" queuing through the user-confirmed flow, "Accept running order"); the player manipulation controls from MU0c remain visible per role alongside the chat pane.
+  Verification action: Component tests; Playwright browser journeys with host and guest in separate contexts (`tests/e2e`) covering chat, mentions, action-card queuing and socket-drop recovery; `npm run check` and `npm run test:e2e`.
+  Evidence: pending
+
+### Validation boundary
+
+- Host and guests chat with each other and address the DJ; DJ replies appear only per the addressing rules; action cards queue through the user-confirmed flow; the pane recovers from socket drops and replays persisted history within retention.
+
+### Merge boundary
+
+- PR merged to `main`. Record PR number and merge commit hash at completion.
+
+### ⚪ 📋 MU5 · Verification and Phase 5 evidence record
+
+### Status
+
+⚪ Not Started
+
+### Implementation steps
+
+- Step: P5.5
+  Status: ⚪ Not Started
+  Implementation action: Run the full verification suite (`npm run check` and `npm run test:e2e`) against the completed phase tree, record observed evidence in this plan, reconcile every step's evidence to reality, and transition Phase 5 to 🟢 Complete per the completion gate; archive this plan to `docs/ai-planning/complete/` when the close-out merges.
+  Verification action: `npm run check` and `npm run test:e2e` observed exit 0; plan evidence reconciled against repository state.
+  Evidence: pending
+
+### Validation boundary
+
+- All tests pass, the build succeeds, documentation is updated, and the plan's statuses and evidence match the repository.
+
+### Merge boundary
+
+- Close-out PR merged to `main`. Record PR number and merge commit hash at completion.
 
 ## 📊 Verification matrix
 
-| Evidence required                                                              | Merge unit | Current state       |
-| ------------------------------------------------------------------------------ | ---------- | ------------------- |
-| Real-track room contract; catalogue and synth removed                          | MU0a       | 📝 Pending Approval |
-| Player token exchange, SDK device lifecycle, re-consent (#120)                 | MU0b       | 📝 Pending Approval |
-| Real-track room UI, guest fallback tiers, guest e2e (#139)                     | MU0c       | 📝 Pending Approval |
-| Membership-scoped WebSocket party chat transport with presence                 | MU1        | 📝 Pending Approval |
-| Persisted party chat with retention and deletion controls                      | MU1b       | 📝 Pending Approval |
-| DJ addressing policy: solo auto-address, mention-only with guests, renamed DJs | MU2        | 📝 Pending Approval |
-| Grounded unexpected connection discovery (_Since U Been Gone_)                 | MU3        | 📝 Pending Approval |
-| Chat panel UI with mentions, action cards and user-confirmed queuing           | MU4        | 📝 Pending Approval |
-| Full test suite green (`check` + `e2e`)                                        | MU5        | 📝 Pending Approval |
+| Evidence required                                                                 | Merge unit | Current state  |
+| --------------------------------------------------------------------------------- | ---------- | -------------- |
+| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | ⚪ Not Started |
+| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | ⚪ Not Started |
+| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | ⚪ Not Started |
+| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | ⚪ Not Started |
+| Playlist sync, browse and room seeding within bounds                              | MU0d       | ⚪ Not Started |
+| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | ⚪ Not Started |
+| Persisted party chat with retention and deletion controls                         | MU1b       | ⚪ Not Started |
+| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started |
+| Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started |
+| Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started |
+| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started |
+| Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started |
 
 ## ⚠️ Risks and unresolved decisions
 
-- **Chat latency:** Bounding output tokens and providing instant typing indicators keeps the conversational flow responsive.
-- **Mention ambiguity with arbitrary names:** Phase 4 allows any DJ name, so a name could collide with ordinary words ("everyone", "thanks"). Mitigation: normalised exact-name matching plus an explicit mention affordance in the UI; edge cases are covered by MU2 tests.
-- **Presence flapping:** brief disconnects change the human count and therefore the addressing mode. MU1 must define a settled-presence rule (for example a short grace window) before the DJ switches between auto and mention-only behaviour.
-- **Inference cost and abuse:** party guests can repeatedly mention the DJ. Per-room and per-user inference budgets with rate limiting are required (MU1 transport limits, MU2 pipeline limits).
-- **WebSocket scale-out:** a single local process is sufficient now; horizontal scaling in later delivery needs sticky sessions or a pub/sub layer. Recorded for Phase 6 review, not solved here.
-- **Resolved — chat persistence:** owner direction 20 December 2026 — party chat is persisted; MU1b adds the migration, retention limits and deletion controls.
-- **Resolved — addressable DJs:** owner direction 20 December 2026 — guests are invited by the user and interact with the room's active DJ under the mention rules; guests do not summon their own DJs into a party.
-- **Resolved — catalogue fallback:** owner direction 20 December 2026 — the synth tier and fictional catalogue are removed completely, superseding the Phase 4 resolution retaining them as an offline/development fallback. When Spotify resolution fails, MU2 and MU4 validate suggestions against the deterministic real-track fallback recorded in MU0a.
-- **Demo-mode audio after synth removal:** Evaluator Demo Mode cannot call Spotify and synth audio is removed, so demo parties will have simulated resolution and metadata without playable audio unless a preview-tier simulation is added. MU0c must label this honestly; the reviewer-experience impact is recorded for owner awareness.
-- **Preview availability:** Spotify `preview_url` is frequently null; after synth removal the fallback tier ends at an honest labelled "playback unavailable" state rather than audio.
-- **Fallback source design point:** with the catalogue removed, deterministic fair rotation needs a new source (for example recently resolved tracks, queued requests and play history). The choice is recorded in MU0a and must never draw Spotify metadata into model input.
-- **Room-model redesign breadth:** the programmes/shows room-entry flow is built on the fictional catalogue; removing it changes how a room starts and how queues are seeded. MU0a and MU0c must state the replacement flow explicitly before implementation.
-- **Token-exchange surface:** a new endpoint issuing playback tokens is security-sensitive; least privilege (short-lived, session-bound, minimal scopes) and red-first negative tests are mandatory.
-- **Dependency on PR #134:** the Phase 4 deviation register hosting the deferred obligations lands with PR #134; MU0 execution requires that merge.
+- **Decision B terms risk (accepted, largest):** playlist ingestion contravenes Developer Policy III.13–III.14; breach
+  terminates licences automatically and without notice, disabling Spotify sign-in — the sole account path. Owner
+  acceptance recorded; kill-switch, narrow scoping and gate-time re-presentation mitigate but do not eliminate it.
+- **Demo-mode audio after synth removal:** Evaluator Demo Mode cannot call Spotify and synth audio is removed, so demo
+  parties have simulated resolution and metadata without playable audio. MU0c labels this honestly; the
+  reviewer-experience impact is recorded for owner awareness.
+- **Preview availability:** Spotify `preview_url` is frequently null; the fallback tier ends at an honest labelled
+  "playback unavailable" state rather than audio.
+- **Room-model redesign breadth:** the programmes/shows room-entry flow is built on the fictional catalogue; MU0a must
+  state the replacement room-entry and queue-seeding flow in this plan before implementation.
+- **Playlist sync volume:** large libraries could overwhelm sync bounds; new shared constants cap synced playlists and
+  tracks per playlist (MU0d).
+- **Chat latency:** bounding output tokens and instant typing indicators keep the conversational flow responsive.
+- **Mention ambiguity with arbitrary names:** a DJ name could collide with ordinary words; normalised exact-name
+  matching plus an explicit mention affordance, with edge cases covered by MU2 tests.
+- **Presence flapping:** brief disconnects change the human count and the addressing mode; MU1 defines a
+  settled-presence grace window.
+- **Inference cost and abuse:** guests can repeatedly mention the DJ; per-room and per-user inference budgets with
+  rate limiting (MU1 transport limits, MU2 pipeline limits).
+- **Token-exchange surface:** the player-token endpoint is security-sensitive; least privilege and red-first negative
+  tests are mandatory (MU0b).
+- **WebSocket scale-out:** a single local process suffices now; horizontal scaling needs sticky sessions or pub/sub —
+  recorded for Phase 6 review, not solved here.
+- **Resolved decisions (owner, 20 December 2026):** chat persistence (MU1b); addressable DJs (the room's active DJ;
+  guests interact with it); complete synth/catalogue removal; fallback source (DJ personality and genres over in-app
+  pools); playlist ingestion (Decision B, narrowly scoped); guest player manipulation (transport controls yes, queue
+  acceptance host-authoritative); operator-prompt mechanism (server-side config, no admin UI in Phase 5).
+- **Open design items (non-blocking):** the MU0a replacement room-entry/queue-seeding flow note; the connection-verifier
+  single-owner agreement with the Phase 8 proposal (MU3).
 
 ## 📝 Deviations
 
-### WebSocket party chat and DJ addressing rules (pre-approval re-scope)
+### Phase 5 plan v2 supersedes the parked preparation plan
 
-- Date: 2026-12-19 09:40 Australia/Sydney
+- Date: 2026-12-20 12:15 Australia/Sydney (2026-12-20T01:15:00Z UTC)
 - Recorded by: Oz agent (Warp)
-- Deviation: This plan was re-scoped before any approval or implementation. The 18 December 2026 preparation draft's REST endpoint `POST /api/party/dj/chat` and four-MU structure are replaced by a WebSocket party chat transport, presence-driven DJ addressing rules and a five-MU structure, per the requirements record above.
-- Reason: Jason Williams directed the WebSockets chat panel, party-wide chat and `@<dj name>` addressing rules in conversation on 19 December 2026.
-- Impact: The parent-plan Phase 5 scope and evidence rows still describe the pre-chat scope and now diverge; Phase 3 rooms/memberships and Phase 4 DJ names become explicit dependencies; this introduces the app's first WebSocket surface.
-- Remedy: A parent-plan deviation is recorded in `encore.md`; implementation remains gated on explicit approval of this re-scoped plan.
-- Requires re-approval: yes
-- Re-approved by: Pending
-- Re-approved date: Pending
+- Deviation: The preparation-only Phase 5 plan (created 18 December 2026, re-scoped twice, never approved, never
+  implemented) is parked at `parked/encore_phase_5_conversational_dj_v1.md` and replaced by this v2 plan at the
+  canonical path. The parent-plan WebSocket deviation's pending re-approval is resolved by this plan's approval.
+- Reason: Owner instruction in conversation on 20 December 2026 ("lets park the old phase 5 plan and create a new one
+  with what we've just discussed and i've approved", 2026-12-20T01:12:21Z).
+- Impact: The parent-plan Phase 5 scope and evidence rows are updated; inbound links are unchanged (canonical filename
+  retained); no implementation state is affected (nothing was implemented under v1).
+- Requires approval: yes
+- Approved by: Jason Williams
+- Approved date: 2026-12-20 12:12 Australia/Sydney (2026-12-20T01:12:21Z UTC)
 
-### Real-playback MU0 group, complete synth removal, chat persistence and guest DJ interaction (pre-approval re-scope)
+### Spotify playlist ingestion as model input (Decision B)
 
-- Date: 2026-12-20 10:58 Australia/Sydney
+- Date: 2026-12-20 12:11 Australia/Sydney (2026-12-20T01:11:49Z UTC)
 - Recorded by: Oz agent (Warp)
-- Deviation: This plan was re-scoped again before any approval or implementation. The Phase 4 real-playback obligations (Web Playback SDK device lifecycle and token exchange, synth-tier disposition, and OAuth re-consent under issue #120) are hosted here as a leading MU0 group — MU0a real-track room contract and synth removal, MU0b player token exchange and SDK device lifecycle, MU0c real-track room experience UI (absorbing issue #139) — executing before the chat merge units, and party chat persistence moves into scope as MU1b. The synth tier and fictional catalogue are removed completely, superseding item 2 of the Phase 4 "Forward obligations disposition and Web Playback SDK device lifecycle deferral" deviation recorded on PR #134 (full multi-track Web Audio synthesis, previously deferred to this phase) and the Phase 4 resolution retaining the catalogue as an offline/development fallback. Invited guests interact with the room's active DJ.
-- Reason: Jason Williams directed real music as the product priority, complete removal of the synth tier, chat persistence, and guest interaction with the DJ in conversation on 20 December 2026.
-- Impact: Five merge units become nine; Evaluator Demo Mode loses playable audio and must be honestly labelled; the room-entry and fallback flows require redesign around a catalogue-free room; the parent-plan Phase 5 scope and evidence rows diverge further; a parent-plan deviation is recorded in `encore.md`.
-- Remedy: Parent-plan deviation recorded; implementation remains gated on explicit approval of this re-scoped plan.
-- Requires re-approval: yes
-- Re-approved by: Jason Williams
-- Re-approved date: 2026-12-20 11:06 Australia/Sydney
+- Deviation: Synced Spotify playlist metadata (playlist names, track titles/artists and genre signals derived from
+  them) becomes model-eligible preference evidence for DJ curation (MU2b), modifying the preserved display-only
+  invariant for this narrowly scoped surface only. Every other Spotify surface — recently played, liked songs, search
+  results, audio features — remains display-only and non-model input.
+- Policy findings presented before recording: Spotify Developer Policy III.13–III.14 prohibit ingesting Spotify
+  Content into AI/ML models and analysing it to build user profiles or derived metrics; licences terminate
+  automatically and without notice on breach; Spotify sign-in is Encore's sole account path, so termination disables
+  the entire product; the Phase 7 submission may be assessed against policy compliance.
+- Reason: Explicit owner decision in conversation on 20 December 2026 ("the explicit decision is B ingest",
+  2026-12-20T01:11:49Z), after the constraints above were presented; product intent: DJ curation inspired by users'
+  Spotify playlists.
+- Impact: The preserved-contracts section of this plan; `providerPolicy` in `api/src/providers/index.ts`; the README
+  data-boundaries section; the archived Phase 2 plan's display-only invariant diverges (historical record; noted in
+  the parent plan, not edited); the parent-plan constraint "Do not assume OAuth consent permits model ingestion, taste
+  profiling or shared playback" is superseded for the playlist surface; OAuth scopes expand with
+  `playlist-read-private` plus re-consent.
+- Remedy: Ingestion narrowly scoped to synced playlist metadata; server-side kill-switch config flag; aggregate-only
+  audit of evidence categories; red-first forbidden-surface tests (MU2b); the terms risk is re-presented to the owner
+  at every merge-unit gate touching ingestion (MU0d, MU2b).
+- Requires approval: yes
+- Approved by: Jason Williams — owner responsibility for Spotify Developer Terms compliance explicitly accepted
+- Approved date: 2026-12-20 12:11 Australia/Sydney (2026-12-20T01:11:49Z UTC)
+
+### Actor-attributed playback telemetry and guest player manipulation
+
+- Date: 2026-12-20 12:15 Australia/Sydney (2026-12-20T01:15:00Z UTC)
+- Recorded by: Oz agent (Warp)
+- Deviation: Phase 5 adds manipulation telemetry recorded against the acting account with a server-derived actor class
+  (host, guest, DJ) — extending beyond Phase 4's DJ-curation-only `dj_track_events` — and joined guests gain transport
+  control (play/pause/skip/volume) over the shared room player while queue acceptance remains host-authoritative.
+- Reason: Owner expectation 2 (2026-12-20T01:04:57Z) and inclusions (2026-12-20T01:11:49Z); the recorded
+  interpretation that guest-actor telemetry implies guest manipulation of transport controls.
+- Impact: New migration `0007_playback_events` and repository; privacy invariant (retention and deletion controls);
+  the parent-plan Phase 5 scope row.
+- Requires approval: yes
+- Approved by: Jason Williams — as part of this plan's approval
+- Approved date: 2026-12-20 12:12 Australia/Sydney (2026-12-20T01:12:21Z UTC)
+
+### Operator platform-prompt layer
+
+- Date: 2026-12-20 12:15 Australia/Sydney (2026-12-20T01:15:00Z UTC); amended 2026-12-20 12:35 Australia/Sydney
+  (~2026-12-20T01:35:00Z UTC)
+- Recorded by: Oz agent (Warp)
+- Deviation: The platform operator can apply a prompt layer above the standard genre-continuity and user personality
+  prompts, via server-side configuration (no admin UI in Phase 5); the operator layer is the only trusted prompt
+  source and prompts never change permissions. As amended: the operator DJ prompt is never visible — not in any API
+  response, UI surface, chat message, log or rendered model output — and the governance it provides must never be
+  overridden or contradicted in any way by any other prompt layer, user input or model output.
+- Reason: Owner expectation 4 (2026-12-20T01:04:57Z): "as the operator of the platform i want to be able to apply a
+  prompt, and have a user add their own prompts for their Dj personality"; owner clarification (~2026-12-20T01:33Z
+  UTC): "the operator DJ prompt should never be visible and provides governance that must never be over-ridden or
+  contradicted in any way".
+- Impact: Prompt composition, non-disclosure and override-resistance tests in MU2; threat-model item 3; the
+  parent-plan Phase 5 scope and evidence rows.
+- Requires approval: yes
+- Approved by: Jason Williams — layer as part of this plan's approval; never-visible/never-overridden governance
+  properties by the owner clarification itself
+- Approved date: 2026-12-20 12:12 Australia/Sydney (2026-12-20T01:12:21Z UTC); clarification ~2026-12-20 12:33
+  Australia/Sydney (~2026-12-20T01:33Z UTC)
