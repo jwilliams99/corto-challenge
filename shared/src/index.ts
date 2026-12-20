@@ -576,3 +576,36 @@ export const insightRequestSchema = z.discriminatedUnion('kind', [
     .strict(),
 ])
 export type InsightRequest = z.infer<typeof insightRequestSchema>
+
+// Phase 8 MU7: multi-participant room consensus taste reading.
+// Guests opt in per room session; consensus awards at most one vote per
+// consenting contributor with a verified credit or genre connection.
+export const partySharingInputSchema = z
+  .object({
+    optedIn: z.boolean(),
+    itemKeys: z.array(z.string().max(128)).optional(),
+  })
+  .strict()
+export type PartySharingInput = z.infer<typeof partySharingInputSchema>
+
+export const consensusCandidateSchema = z
+  .object({
+    track: roomTrackSchema,
+    votes: z.number().int().min(1),
+    contributors: z.array(z.string().max(64)),
+    verifiedFactIds: z.array(z.string().max(64)),
+    reason: z.string().max(300),
+  })
+  .strict()
+export type ConsensusCandidate = z.infer<typeof consensusCandidateSchema>
+
+export const roomConsensusSchema = z
+  .object({
+    roomId: z.string().max(64),
+    consensusTrack: roomTrackSchema.nullable(),
+    rankedCandidates: z.array(consensusCandidateSchema),
+    activeContributorsCount: z.number().int().min(0),
+    status: z.enum(['ready', 'insufficient_contributors', 'no_common_ground']),
+  })
+  .strict()
+export type RoomConsensus = z.infer<typeof roomConsensusSchema>
