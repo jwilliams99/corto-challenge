@@ -15,6 +15,7 @@ import { KnexRoomRepository, hashRoomKey } from './room-repository.ts'
 import { KnexInvitationRepository, hashInvitationToken } from './invitation-repository.ts'
 import { KnexQueueRepository } from './queue-repository.ts'
 import { KnexDjRepository } from './dj-repository.ts'
+import { KnexRoomTrackRepository } from './room-track-repository.ts'
 import { KnexProfileRepository } from './profile-repository.ts'
 import { createAuth } from '../auth.ts'
 import { json } from '../test-utils.ts'
@@ -439,11 +440,11 @@ test('TrackPlayRepository records in-app track plays and aggregates genre histor
   try {
     const account = await repoCreateAccount(accountRepo, 'sp-plays-user', 'Plays User')
 
-    await playRepo.recordPlay(account.id, 'lights', 'catalogue', 'Indie dance')
-    await playRepo.recordPlay(account.id, 'midnight', 'request', 'House')
-    await playRepo.recordPlay(account.id, 'coast', 'recommendation', 'Synth pop')
-    await playRepo.recordPlay(account.id, 'sun', 'catalogue', 'Disco')
-    await playRepo.recordPlay(account.id, 'pulse', 'request', 'House')
+    await playRepo.recordPlay(account.id, 'sp-red-1', 'host', 'Indie dance')
+    await playRepo.recordPlay(account.id, 'sp-night-1', 'request', 'House')
+    await playRepo.recordPlay(account.id, 'sp-coast-1', 'recommendation', 'Synth pop')
+    await playRepo.recordPlay(account.id, 'sp-sun-1', 'host', 'Disco')
+    await playRepo.recordPlay(account.id, 'sp-pulse-1', 'request', 'House')
 
     const plays = await playRepo.findByAccount(account.id)
     assert.equal(plays.length, 5)
@@ -478,14 +479,14 @@ test('RoomRepository creates with hashed keys at rest, reads by guestKey and own
       hostKey: 'hk-secret-1234',
       guestKey: 'gk-invite-1234',
       dj: 'Roxy',
-      currentTrack: 'lights',
+      currentTrack: 'sp-red-1',
       revision: 1,
       expiresAt,
     })
 
     assert.ok(room.id)
     assert.equal(room.ownerId, account.id)
-    assert.equal(room.currentTrack, 'lights')
+    assert.equal(room.currentTrack, 'sp-red-1')
     assert.equal(room.revision, 1)
 
     // Verify raw credentials are NEVER stored at rest in PostgreSQL
@@ -508,9 +509,9 @@ test('RoomRepository creates with hashed keys at rest, reads by guestKey and own
     assert.equal(ownerRooms[0].id, room.id)
 
     // Update current track
-    const updated = await roomRepo.updateCurrentTrack(room.id, 'sun', 'Luna')
+    const updated = await roomRepo.updateCurrentTrack(room.id, 'sp-sun-1', 'Luna')
     assert.ok(updated)
-    assert.equal(updated.currentTrack, 'sun')
+    assert.equal(updated.currentTrack, 'sp-sun-1')
     assert.equal(updated.dj, 'Luna')
     assert.equal(updated.revision, 2)
 
@@ -530,7 +531,7 @@ test('RoomRepository creates with hashed keys at rest, reads by guestKey and own
         hostKey: 'hk-2',
         guestKey: 'gk-2',
         dj: 'Roxy',
-        currentTrack: 'lights',
+        currentTrack: 'sp-red-1',
         expiresAt,
       },
       { maxPerOwner: 2, maxTotal: 100, now },
@@ -542,7 +543,7 @@ test('RoomRepository creates with hashed keys at rest, reads by guestKey and own
         hostKey: 'hk-3',
         guestKey: 'gk-3',
         dj: 'Roxy',
-        currentTrack: 'lights',
+        currentTrack: 'sp-red-1',
         expiresAt,
       },
       { maxPerOwner: 2, maxTotal: 100, now },
@@ -567,6 +568,117 @@ test('RoomRepository creates with hashed keys at rest, reads by guestKey and own
   }
 })
 
+test('RoomTrackRepository upserts room-scoped tracks, merges conflicts atomically, and cascades room deletion', async () => {
+  const db = getDb()
+  const accountRepo = new KnexAccountRepository(db)
+  const roomRepo = new KnexRoomRepository(db)
+  const roomTrackRepo = new KnexRoomTrackRepository(db)
+
+  try {
+    const account = await repoCreateAccount(accountRepo, 'sp-rt-user', 'Room Track User')
+    const room = await roomRepo.create({
+      id: 'room-rt-' + Date.now(),
+      ownerId: account.id,
+      hostKey: 'hk-rt',
+      guestKey: 'gk-rt',
+      dj: 'Roxy',
+      currentTrack: 'sp-red-1',
+      revision: 1,
+      expiresAt: Date.now() + 3600000,
+    })
+
+    const seeded = await roomTrackRepo.upsert(
+      room.id,
+      {
+        id: 'sp-red-1',
+        provider: 'spotify',
+        uri: 'spotify:track:spred1',
+        title: 'Red Lights',
+        artist: 'The Afterhours',
+        previewUrl: null,
+        durationMs: 210000,
+        genre: 'indie dance',
+      },
+      'seed',
+      account.id,
+    )
+    assert.equal(seeded.id, 'sp-red-1')
+    assert.equal(seeded.source, 'seed')
+    assert.equal(seeded.addedBy, account.id)
+    assert.ok(seeded.createdAt)
+
+    await roomTrackRepo.upsert(
+      room.id,
+      {
+        id: 'sp-sun-1',
+        provider: 'spotify',
+        uri: 'spotify:track:spsun1',
+        title: 'Sun Room',
+        artist: 'Mira Lane',
+        genre: 'disco',
+      },
+      'request',
+      account.id,
+    )
+
+    // Tracks are room-scoped: an unknown room sees none of them
+    const inRoom = await roomTrackRepo.findByRoom(room.id)
+    assert.deepEqual(
+      inRoom.map((r) => r.id),
+      ['sp-red-1', 'sp-sun-1'],
+    )
+    assert.deepEqual(await roomTrackRepo.findByRoom('room-rt-unknown'), [])
+
+    // Re-upsert merges metadata on the unique (room_id, track_id) pair
+    await roomTrackRepo.upsert(
+      room.id,
+      {
+        id: 'sp-red-1',
+        provider: 'spotify',
+        uri: 'spotify:track:spred1',
+        title: 'Red Lights (Remaster)',
+        artist: 'The Afterhours',
+        genre: 'indie dance',
+      },
+      'host',
+      account.id,
+    )
+    const merged = await roomTrackRepo.findByRoom(room.id)
+    assert.equal(merged.length, 2)
+    const red = merged.find((r) => r.id === 'sp-red-1')!
+    assert.equal(red.title, 'Red Lights (Remaster)')
+    assert.equal(red.source, 'host')
+
+    // deleteByRoom clears only that room's tracks
+    assert.equal(await roomTrackRepo.deleteByRoom(room.id), 2)
+    assert.deepEqual(await roomTrackRepo.findByRoom(room.id), [])
+
+    // Room deletion cascades to room_tracks
+    await roomTrackRepo.upsert(
+      room.id,
+      {
+        id: 'sp-night-1',
+        provider: 'spotify',
+        uri: 'spotify:track:spnight1',
+        title: 'Two Past Midnight',
+        artist: 'Juniper Signal',
+        genre: 'house',
+      },
+      'seed',
+      account.id,
+    )
+    await db('rooms').where({ id: room.id }).delete()
+    assert.deepEqual(await roomTrackRepo.findByRoom(room.id), [])
+  } finally {
+    const acc = await db('accounts').where({ spotify_id: 'sp-rt-user' }).first()
+    if (acc) {
+      await db('rooms').where({ owner_id: acc.id }).delete()
+      await db('accounts').where({ id: acc.id }).delete()
+    }
+    await closeDb()
+  }
+})
+
 test('InvitationRepository creates invitations with hashed tokens, records memberships, and revokes by room', async () => {
   const db = getDb()
   const accountRepo = new KnexAccountRepository(db)
@@ -585,7 +697,7 @@ test('InvitationRepository creates invitations with hashed tokens, records membe
       hostKey: 'hk-inv-test',
       guestKey: 'gk-inv-test',
       dj: 'Roxy',
-      currentTrack: 'lights',
+      currentTrack: 'sp-red-1',
       revision: 1,
       expiresAt,
     })
@@ -654,40 +766,40 @@ test('QueueRepository adds tracks, suppresses duplicates, pops tracks, and clear
       hostKey: 'hk-q',
       guestKey: 'gk-q',
       dj: 'Roxy',
-      currentTrack: 'lights',
+      currentTrack: 'sp-red-1',
       expiresAt: Date.now() + 3600000,
     })
 
     // Add track
-    const res1 = await queueRepo.addTrack(room.id, 'sun', account.id)
+    const res1 = await queueRepo.addTrack(room.id, 'sp-sun-1', account.id)
     assert.equal(res1.queued, true)
     assert.equal(res1.revision, 2)
-    assert.deepEqual(res1.requests, ['sun'])
+    assert.deepEqual(res1.requests, ['sp-sun-1'])
 
     const requests1 = await queueRepo.getRequests(room.id)
-    assert.deepEqual(requests1, ['sun'])
+    assert.deepEqual(requests1, ['sp-sun-1'])
 
     // Duplicate track is suppressed
-    const resDup = await queueRepo.addTrack(room.id, 'sun', account.id)
+    const resDup = await queueRepo.addTrack(room.id, 'sp-sun-1', account.id)
     assert.equal(resDup.queued, false)
     assert.equal(resDup.revision, 2)
-    assert.deepEqual(resDup.requests, ['sun'])
+    assert.deepEqual(resDup.requests, ['sp-sun-1'])
 
     const requestsDup = await queueRepo.getRequests(room.id)
-    assert.deepEqual(requestsDup, ['sun'])
+    assert.deepEqual(requestsDup, ['sp-sun-1'])
 
     // Add second track
-    const res2 = await queueRepo.addTrack(room.id, 'midnight', account.id)
+    const res2 = await queueRepo.addTrack(room.id, 'sp-night-1', account.id)
     assert.equal(res2.queued, true)
     assert.equal(res2.revision, 3)
-    assert.deepEqual(res2.requests, ['sun', 'midnight'])
+    assert.deepEqual(res2.requests, ['sp-sun-1', 'sp-night-1'])
 
     const requests2 = await queueRepo.getRequests(room.id)
-    assert.deepEqual(requests2, ['sun', 'midnight'])
+    assert.deepEqual(requests2, ['sp-sun-1', 'sp-night-1'])
 
     // Pop first track
-    const afterPop = await queueRepo.popTrack(room.id, 'sun')
-    assert.deepEqual(afterPop, ['midnight'])
+    const afterPop = await queueRepo.popTrack(room.id, 'sp-sun-1')
+    assert.deepEqual(afterPop, ['sp-night-1'])
 
     // Clear by room
     const cleared = await queueRepo.clearByRoom(room.id)
@@ -719,15 +831,15 @@ test('QueueRepository and RoomRepository concurrency: concurrent duplicate adds 
       hostKey: 'hk-conc',
       guestKey: 'gk-conc',
       dj: 'Roxy',
-      currentTrack: 'lights',
+      currentTrack: 'sp-red-1',
       revision: 1,
       expiresAt: Date.now() + 3600000,
     })
 
-    // 1. Concurrent duplicate add: Promise.all([addTrack('sun'), addTrack('sun')])
+    // 1. Concurrent duplicate add: Promise.all([addTrack('sp-sun-1'), addTrack('sp-sun-1')])
     const [res1, res2] = await Promise.all([
-      queueRepo.addTrack(room.id, 'sun', account.id),
-      queueRepo.addTrack(room.id, 'sun', account.id),
+      queueRepo.addTrack(room.id, 'sp-sun-1', account.id),
+      queueRepo.addTrack(room.id, 'sp-sun-1', account.id),
     ])
     // Exactly one is queued, the other is suppressed
     assert.equal(res1.queued !== res2.queued, true, 'Exactly one concurrent add must succeed')
@@ -736,17 +848,17 @@ test('QueueRepository and RoomRepository concurrency: concurrent duplicate adds 
     assert.equal(res2.revision, 2)
 
     // Exactly one row in PostgreSQL
-    const rowsInDb = await db('queue_items').where({ room_id: room.id, track_id: 'sun' })
+    const rowsInDb = await db('queue_items').where({ room_id: room.id, track_id: 'sp-sun-1' })
     assert.equal(rowsInDb.length, 1)
 
     // Room revision is bumped exactly once in database
     const roomInDb = await db('rooms').where({ id: room.id }).first()
     assert.equal(Number(roomInDb.revision), 2)
 
-    // 2. Concurrent distinct adds: Promise.all([addTrack('midnight'), addTrack('coast')])
+    // 2. Concurrent distinct adds: Promise.all([addTrack('sp-night-1'), addTrack('sp-coast-1')])
     const [res3, res4] = await Promise.all([
-      queueRepo.addTrack(room.id, 'midnight', account.id),
-      queueRepo.addTrack(room.id, 'coast', account.id),
+      queueRepo.addTrack(room.id, 'sp-night-1', account.id),
+      queueRepo.addTrack(room.id, 'sp-coast-1', account.id),
     ])
     assert.equal(res3.queued, true)
     assert.equal(res4.queued, true)
@@ -763,8 +875,8 @@ test('QueueRepository and RoomRepository concurrency: concurrent duplicate adds 
     const currentRoom = await roomRepo.findById(room.id)
     const revBefore = currentRoom!.revision
     const [upd1, upd2] = await Promise.all([
-      roomRepo.updateCurrentTrack(room.id, 'sun', 'Luna', revBefore),
-      roomRepo.updateCurrentTrack(room.id, 'midnight', 'Frankie', revBefore),
+      roomRepo.updateCurrentTrack(room.id, 'sp-sun-1', 'Luna', revBefore),
+      roomRepo.updateCurrentTrack(room.id, 'sp-night-1', 'Frankie', revBefore),
     ])
     // Exactly one update succeeds; the other fails due to revision mismatch
     const succeeded = [upd1, upd2].filter((u) => u !== null)
@@ -901,9 +1013,9 @@ test('ProfileRepository synthesises musical taste profile from in-app plays and 
     const account = await repoCreateAccount(accountRepo, 'sp-prof-user', 'Profile User')
 
     // Record some plays
-    await playRepo.recordPlay(account.id, 'lights', 'catalogue', 'Indie dance')
-    await playRepo.recordPlay(account.id, 'midnight', 'request', 'House')
-    await playRepo.recordPlay(account.id, 'pulse', 'request', 'House')
+    await playRepo.recordPlay(account.id, 'sp-red-1', 'host', 'Indie dance')
+    await playRepo.recordPlay(account.id, 'sp-night-1', 'request', 'House')
+    await playRepo.recordPlay(account.id, 'sp-pulse-1', 'request', 'House')
 
     const profile = await profileRepo.synthesiseAndSave(account.id)
     assert.ok(profile)

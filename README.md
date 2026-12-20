@@ -71,6 +71,72 @@ npm run test:e2e   # browser checks (requires a Playwright browser)
 npm start          # after build; serves ui/out and the API
 ```
 
+## Local deployment
+
+Per project invariants in `AGENTS.md`, building and running the Encore application locally for deployment purposes must proceed exclusively through Docker Compose. Bare-metal host execution (`npm run build` + `npm start`) is strictly prohibited for deployment to ensure containerised reproducibility and prevent uncommitted artefacts or environment drift from leaking into runs. Host-level Node/npm commands are reserved for quality gates and developer verification (`npm run check` and `npm run test:e2e`).
+
+### Architecture and Services
+
+- **`postgres`**: Runs PostgreSQL 17 Alpine on host port `127.0.0.1:5433` (mapped to internal `5432`) with durable storage mounted on the `postgres-data` volume.
+- **`encore`**: Multi-stage production container running Node 24 Alpine, serving the combined Next.js static export and authoritative Node HTTP API on `127.0.0.1:3000`.
+
+### Quickstart (Makefile)
+
+A colourised `Makefile` is provided in the repository root for streamlined stack management:
+
+```sh
+# 1. Automatically provision .env with cryptographically secure secrets if missing
+make env
+
+# 2. Build images and deploy the full stack in detached mode
+make up
+
+# 3. View container health and status
+make ps
+make status
+
+# 4. Stream application logs
+make logs api
+
+# 5. Run Knex database migrations (if not already applied)
+make db-migrate
+
+# 6. Stop the stack
+make down
+```
+
+### Manual Docker Compose Commands
+
+You can also operate Docker Compose directly via the CLI:
+
+```sh
+# 1. Build the production application container
+docker compose build
+
+# 2. Start PostgreSQL and Encore in detached mode with healthchecks
+docker compose up -d
+
+# 3. Verify healthcheck status (both containers must report 'healthy')
+docker compose ps
+curl -f http://127.0.0.1:3000/api/health
+
+# 4. Stream logs
+docker compose logs -f encore
+
+# 5. Run database migrations
+npm run migrate:latest
+
+# 6. Stop containers
+docker compose down
+
+# 7. Full reset (teardown including database volumes)
+docker compose down -v
+```
+
+### In-Flight Deployment Discipline
+
+When deploying an unmerged phase branch or in-flight commit, always verify that your working tree is clean (`git status --short`) so uncommitted local edits or test scratch files are never baked into the production image.
+
 ## Verification recorded on 18 December 2026 (historical foundation)
 
 - `npm ci` completed with `zod` pinned to 4.6.7; `npm audit` reports no vulnerabilities.

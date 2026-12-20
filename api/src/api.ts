@@ -11,24 +11,30 @@ import {
   features,
   listenbrainzConsentSchema,
   listeningResponseSchema,
+  partySchema,
   previewSchema,
+  presetDjs,
   recommendationSchema,
   roomSchema,
   updateCurrentSchema,
   updateDjInputSchema,
-  modes,
   djTrackEventSchema,
   muteTrackInputSchema,
   resolveTrackInputSchema,
   playSpotifyInputSchema,
   type Evidence,
+  type Recommendation,
+  type RoomTrack,
 } from '@encore/contracts'
-import { programme } from './dj/index.ts'
-import { fallbackRecommendation, recommendNext, type OpenRouterConfig } from './dj/openrouter.ts'
+import {
+  fallbackRecommendation,
+  recommendNext,
+  type OpenRouterConfig,
+  type RecommendationInput,
+} from './dj/openrouter.ts'
 import { createMetaBrainz, type MetaBrainzOptions } from './musicbrainz.ts'
 import {
-  catalogue,
-  isPlayable,
+  isPlayableRoomTrack,
   listenbrainzRecent,
   providerPolicy,
   resolveSpotifyTrack,
@@ -53,6 +59,11 @@ import {
   InMemoryInvitationRepository,
 } from './repositories/invitation-repository.ts'
 import { type QueueRepository, InMemoryQueueRepository } from './repositories/queue-repository.ts'
+import {
+  type RoomTrackRepository,
+  type RoomTrackRecord,
+  InMemoryRoomTrackRepository,
+} from './repositories/room-track-repository.ts'
 import { type DjRepository, InMemoryDjRepository } from './repositories/dj-repository.ts'
 import {
   type ProfileRepository,
@@ -80,6 +91,7 @@ export type ApiOptions = {
   roomRepo?: RoomRepository
   invitationRepo?: InvitationRepository
   queueRepo?: QueueRepository
+  roomTrackRepo?: RoomTrackRepository
   djRepo?: DjRepository
   profileRepo?: ProfileRepository
   likedSongRepo?: LikedSongRepository
@@ -115,6 +127,40 @@ const isJson = (request: Request) =>
   request.headers.get('content-type')?.split(';')[0].trim() === 'application/json'
 const readJson = (request: Request) => request.json().catch(() => null)
 
+// Strip persistence metadata so room-track records round-trip as RoomTrack values.
+const toRoomTrack = (record: RoomTrackRecord): RoomTrack => ({
+  id: record.id,
+  provider: record.provider,
+  uri: record.uri,
+  title: record.title,
+  artist: record.artist,
+  previewUrl: record.previewUrl ?? null,
+  ...(record.durationMs === undefined ? {} : { durationMs: record.durationMs }),
+  genre: record.genre ?? null,
+})
+// Recommendation pool: the room's resolved tracks minus the current track and
+// the host's active mutes.
+const buildPool = (
+  records: readonly RoomTrackRecord[],
+  currentId: string,
+  mutedTrackIds: Set<string>,
+): RoomTrack[] =>
+  records
+    .filter((record) => record.id !== currentId && !mutedTrackIds.has(record.id))
+    .map(toRoomTrack)
+// The deterministic fallback throws when the pool offers no candidate; that is
+// an honest 409, never a fabricated recommendation.
+const safeFallback = (input: RecommendationInput, reason: string): Recommendation | null => {
+  try {
+    return fallbackRecommendation(input, reason)
+  } catch (err) {
+    if (err instanceof Error && err.message === 'No playable candidate available') return null
+    throw err
+  }
+}
+const noCandidates = () =>
+  error(409, 'No candidate tracks available; seed the room by resolving or requesting tracks first')
+
 // One short-lived in-memory store per server. Invites are guest capabilities.
 // Hosts receive a second secret. Neither token belongs in a URL sent to the server.
 export function createApi(auth: Auth, options: ApiOptions = {}) {
@@ -124,6 +170,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const roomRepo = options.roomRepo ?? new InMemoryRoomRepository()
   const invitationRepo = options.invitationRepo ?? new InMemoryInvitationRepository()
   const queueRepo = options.queueRepo ?? new InMemoryQueueRepository(roomRepo)
+  const roomTrackRepo = options.roomTrackRepo ?? new InMemoryRoomTrackRepository()
   const djRepo = options.djRepo ?? new InMemoryDjRepository()
   const profileRepo = options.profileRepo ?? new InMemoryProfileRepository(trackPlayRepo)
   const likedSongRepo = options.likedSongRepo ?? new InMemoryLikedSongRepository()
@@ -146,6 +193,24 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       provider: connection ? 'listenbrainz' : null,
       username: connection?.username ?? null,
       shareForAi: connection?.shareForAi ?? false,
+    })
+  }
+  // Party responses carry resolved track metadata alongside the queue IDs.
+  const partyState = async (currentRoom: RoomRecord) => {
+    const requests = await queueRepo.getRequests(currentRoom.id)
+    const records = await roomTrackRepo.findByRoom(currentRoom.id)
+    const byId = new Map(records.map((record) => [record.id, record]))
+    const currentRecord = byId.get(currentRoom.currentTrack)
+    return partySchema.parse({
+      current: currentRoom.currentTrack,
+      currentTrack: currentRecord ? toRoomTrack(currentRecord) : null,
+      dj: currentRoom.dj,
+      requests,
+      requestTracks: requests
+        .map((id) => byId.get(id))
+        .filter((record): record is RoomTrackRecord => !!record)
+        .map(toRoomTrack),
+      revision: currentRoom.revision,
     })
   }
 
@@ -175,8 +240,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         if (path === '/api/' + feature)
           return Response.json(previewSchema.parse({ feature, status: 'coming_soon', items: [] }))
       }
-      if (path === '/api/programmes')
-        return Response.json(modes.map((name) => programme(name, catalogue)))
     }
     if (path === '/api/auth/musicbrainz/start' && req.method === 'GET') {
       if (!metaBrainz.configured) return error(503, 'ListenBrainz sign-in is not configured')
@@ -511,8 +574,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     await roomRepo.sweepExpired(now)
     if (path === '/api/party' && req.method === 'POST') {
       const parsed = roomSchema.safeParse(await readJson(req))
-      if (!parsed.success || !isPlayable(parsed.data.current))
-        return error(400, 'Invalid programme')
+      if (!parsed.success || !isPlayableRoomTrack(parsed.data.current))
+        return error(400, 'Invalid room entry')
 
       try {
         const guest = token()
@@ -523,12 +586,13 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             hostKey: host,
             guestKey: guest,
             dj: parsed.data.dj,
-            currentTrack: parsed.data.current,
+            currentTrack: parsed.data.current.id,
             revision: 1,
             expiresAt: now + ttl,
           },
           { maxPerOwner: MAX_ACTIVE_ROOMS_PER_OWNER, maxTotal: MAX_TOTAL_ACTIVE_ROOMS, now },
         )
+        await roomTrackRepo.upsert(created.id, parsed.data.current, 'seed', account.id)
         await invitationRepo.recordMembership(created.id, account.id, 'host')
         await invitationRepo.createInvitation(created.id, guest, now + ttl)
         return Response.json({ guest, host }, { status: 201 })
@@ -610,31 +674,28 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       })
     }
     if (path === '/api/party' && req.method === 'GET') {
-      const requests = await queueRepo.getRequests(room.id)
-      return Response.json({
-        current: room.currentTrack,
-        dj: room.dj,
-        requests,
-        revision: room.revision,
-      })
+      return Response.json(await partyState(room))
     }
     if (path === '/api/party' && req.method === 'DELETE') {
       if (!isHost) return error(403, 'Host access required')
       await queueRepo.clearByRoom(room.id)
+      await roomTrackRepo.deleteByRoom(room.id)
       await roomRepo.delete(room.id)
       return Response.json({ closed: true })
     }
     if (req.method === 'POST' && path === '/api/party/current') {
       if (!isHost) return error(403, 'Host access required')
       const parsed = updateCurrentSchema.safeParse(await readJson(req))
-      if (!parsed.success || !isPlayable(parsed.data.current))
-        return error(400, 'Invalid programme')
+      if (!parsed.success || !isPlayableRoomTrack(parsed.data.current))
+        return error(400, 'Invalid track')
       if (parsed.data.revision !== undefined && parsed.data.revision !== room.revision) {
         return error(409, 'Queue revision conflict')
       }
+      const queuedRequests = await queueRepo.getRequests(room.id)
+      const source = queuedRequests.includes(parsed.data.current.id) ? 'request' : 'host'
       const updated = await roomRepo.updateCurrentTrack(
         room.id,
-        parsed.data.current,
+        parsed.data.current.id,
         parsed.data.dj,
         parsed.data.revision,
       )
@@ -644,39 +705,33 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         }
         return missing()
       }
-      await queueRepo.popTrack(room.id, parsed.data.current)
+      await roomTrackRepo.upsert(room.id, parsed.data.current, source, account.id)
+      await queueRepo.popTrack(room.id, parsed.data.current.id)
       room = updated
-      const playedTrack = catalogue.find((t) => t.id === parsed.data.current)
-      if (playedTrack) {
-        await trackPlayRepo.recordPlay(account.id, playedTrack.id, 'catalogue', playedTrack.style)
-      }
-      const requests = await queueRepo.getRequests(room.id)
-      return Response.json({
-        current: room.currentTrack,
-        dj: room.dj,
-        requests,
-        revision: room.revision,
-      })
+      await trackPlayRepo.recordPlay(
+        account.id,
+        parsed.data.current.id,
+        source,
+        parsed.data.current.genre ?? 'unknown',
+      )
+      return Response.json(await partyState(room))
     }
     if (req.method === 'POST' && path === '/api/party/requests') {
       const parsed = changeSchemaWithRevision.safeParse(await readJson(req))
-      if (!parsed.success || !isPlayable(parsed.data.track)) return error(400, 'Unknown track')
+      if (!parsed.success || !isPlayableRoomTrack(parsed.data.track))
+        return error(400, 'Invalid track')
       if (parsed.data.revision !== undefined && parsed.data.revision !== room.revision) {
         return error(409, 'Queue revision conflict')
       }
       try {
+        await roomTrackRepo.upsert(room.id, parsed.data.track, 'request', account.id)
         const result = await queueRepo.addTrack(
           room.id,
-          parsed.data.track,
+          parsed.data.track.id,
           account.id,
           parsed.data.revision,
         )
-        return Response.json({
-          current: room.currentTrack,
-          dj: room.dj,
-          requests: result.requests,
-          revision: result.revision,
-        })
+        return Response.json(await partyState({ ...room, revision: result.revision }))
       } catch (err: unknown) {
         if ((err as Error & { statusCode?: number }).statusCode === 409) {
           return error(409, 'Queue revision conflict')
@@ -695,16 +750,19 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       }
       const activeMuted = await mutedTrackRepo.findActiveMuted(account.id, now)
       const mutedTrackIds = new Set(activeMuted.map((m) => m.trackId))
-      const candidates = catalogue.filter(
-        (track) => track.id !== snapshot.current && !mutedTrackIds.has(track.id),
-      )
-      if (candidates.length === 0) return error(409, 'No playable track available')
+      const roomRecords = await roomTrackRepo.findByRoom(room.id)
+      const candidates = buildPool(roomRecords, snapshot.current, mutedTrackIds)
+      const currentRecord = roomRecords.find((record) => record.id === snapshot.current)
       let djPrompt: string | null = null
+      let djStyle = presetDjs.find((preset) => preset.dj === room.dj)?.style ?? ''
       try {
         const djs = await djRepo.listByAccount(room.ownerId)
         const customDj = djs.find((d) => d.name === room.dj || d.id === room.dj)
         if (customDj?.prompt) {
           djPrompt = customDj.prompt
+        }
+        if (customDj?.style) {
+          djStyle = customDj.style
         }
       } catch {
         // Isolate custom DJ prompt lookup
@@ -716,19 +774,18 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       } catch {
         // Isolate play history lookup
       }
-      const currentTrack = catalogue.find((t) => t.id === snapshot.current)
-      const input = {
+      const input: RecommendationInput = {
         dj: room.dj,
+        djStyle,
         djPrompt,
         candidates,
         requests: snapshot.requests,
         currentId: snapshot.current,
-        currentTrack: currentTrack
+        currentTrack: currentRecord
           ? {
-              id: currentTrack.id,
-              title: currentTrack.title,
-              artist: currentTrack.artist,
-              style: currentTrack.style,
+              title: currentRecord.title,
+              artist: currentRecord.artist,
+              genre: currentRecord.genre ?? null,
             }
           : undefined,
         evidence: [] as Evidence[],
@@ -737,11 +794,12 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       }
       const connection = listening.get(account.id)
       if (!connection || !connection.shareForAi) {
-        const fallback = fallbackRecommendation(
+        const consentFallback = safeFallback(
           input,
           'No permitted listening evidence is shared; fair rotation chose the next track without model inference.',
         )
-        return Response.json(recommendationSchema.parse(fallback))
+        if (!consentFallback) return noCandidates()
+        return Response.json(recommendationSchema.parse(consentFallback))
       }
       let evidence: Evidence[]
       if (connection.username === 'evaluator-demo') {
@@ -756,21 +814,39 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             source: 'listenbrainz' as const,
           }))
         } catch {
-          const fallback = fallbackRecommendation(
+          const providerFallback = safeFallback(
             input,
             'ListenBrainz listening data was unavailable; fair rotation chose the next track without model inference.',
           )
-          return Response.json(recommendationSchema.parse(fallback))
+          if (!providerFallback) return noCandidates()
+          return Response.json(recommendationSchema.parse(providerFallback))
         }
       }
-      let recommendation = await recommendNext({ ...input, evidence }, openRouter, fetcher)
+      let recommendation: Recommendation
+      try {
+        recommendation = await recommendNext({ ...input, evidence }, openRouter, fetcher)
+      } catch (err) {
+        if (err instanceof Error && err.message === 'No playable candidate available')
+          return noCandidates()
+        throw err
+      }
       if (recommendation.source === 'model' && recommendation.title && recommendation.artist) {
         if (isDemoAccount(account)) {
           // Evaluator demo mode: provide simulated Spotify resolution without doomed real Spotify API calls
+          const demoUri = `spotify:track:demo-${recommendation.trackId}`
           recommendation = {
             ...recommendation,
-            spotifyUri: `spotify:track:demo-${recommendation.trackId}`,
+            spotifyUri: demoUri,
             previewUrl: 'https://p.scdn.co/mp3-preview/demo',
+            track: {
+              id: `demo-${recommendation.trackId}`,
+              provider: 'spotify',
+              uri: demoUri,
+              title: recommendation.title,
+              artist: recommendation.artist,
+              previewUrl: 'https://p.scdn.co/mp3-preview/demo',
+              durationMs: 180000,
+            },
           }
         } else {
           const accessToken = await auth.accessToken(req)
@@ -786,18 +862,31 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
                 ...recommendation,
                 spotifyUri: resolved.uri,
                 previewUrl: resolved.previewUrl,
+                track: {
+                  id: resolved.id,
+                  provider: 'spotify',
+                  uri: resolved.uri,
+                  title: resolved.title,
+                  artist: resolved.artist,
+                  previewUrl: resolved.previewUrl,
+                  durationMs: resolved.durationMs,
+                },
               }
             } else {
-              recommendation = fallbackRecommendation(
+              const unresolved = safeFallback(
                 input,
                 'Could not resolve proposed real song on Spotify; fair rotation chose the next track.',
               )
+              if (!unresolved) return noCandidates()
+              recommendation = unresolved
             }
           } else {
-            recommendation = fallbackRecommendation(
+            const noAccess = safeFallback(
               input,
               'Spotify access unavailable; fair rotation chose the next track without model inference.',
             )
+            if (!noAccess) return noCandidates()
+            recommendation = noAccess
           }
         }
       }
@@ -805,31 +894,30 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (!latest) return missing()
       if (latest.revision !== snapshot.revision) {
         const freshRequests = await queueRepo.getRequests(room.id)
-        const freshCurrent = catalogue.find((t) => t.id === latest.currentTrack)
-        const fresh = {
+        const freshRecords = await roomTrackRepo.findByRoom(room.id)
+        const freshCurrent = freshRecords.find((record) => record.id === latest.currentTrack)
+        const fresh: RecommendationInput = {
           ...input,
           dj: latest.dj,
           requests: [...freshRequests],
           currentId: latest.currentTrack,
           currentTrack: freshCurrent
             ? {
-                id: freshCurrent.id,
                 title: freshCurrent.title,
                 artist: freshCurrent.artist,
-                style: freshCurrent.style,
+                genre: freshCurrent.genre ?? null,
               }
             : undefined,
           revision: latest.revision,
-          candidates: catalogue.filter(
-            (track) => track.id !== latest.currentTrack && !mutedTrackIds.has(track.id),
-          ),
+          candidates: buildPool(freshRecords, latest.currentTrack, mutedTrackIds),
           evidence,
         }
-        const fallback = fallbackRecommendation(
+        const staleFallback = safeFallback(
           fresh,
           'The queue changed while the DJ was responding; fair rotation chose the next track.',
         )
-        return Response.json(recommendationSchema.parse(fallback))
+        if (!staleFallback) return noCandidates()
+        return Response.json(recommendationSchema.parse(staleFallback))
       }
       return Response.json(recommendationSchema.parse(recommendation))
     }

@@ -8,15 +8,29 @@ import {
   features,
   listenbrainzConsentSchema,
   listeningResponseSchema,
+  partySchema,
+  presetDjs,
   previewSchema,
   recommendationSchema,
   resolvedSpotifyTrackSchema,
   resolveTrackInputSchema,
   playSpotifyInputSchema,
   roomSchema,
+  roomTrackSchema,
   updateCurrentSchema,
   usernameSchema,
 } from './index.ts'
+
+const resolvedTrack = {
+  id: 'sp-123',
+  provider: 'spotify',
+  uri: 'spotify:track:sp-123',
+  title: 'Since U Been Gone',
+  artist: 'Kelly Clarkson',
+  previewUrl: 'https://p.scdn.co/preview',
+  durationMs: 188960,
+  genre: 'pop rock',
+}
 
 test('preview schema accepts both coming_soon stubs only', () => {
   for (const feature of features) {
@@ -36,30 +50,118 @@ test('preview schema accepts both coming_soon stubs only', () => {
   )
 })
 
-test('room and change schemas enforce strict bounded input', () => {
-  assert.deepEqual(roomSchema.parse({ dj: 'Roxy', current: 'lights' }), {
-    dj: 'Roxy',
-    current: 'lights',
-  })
-  assert.equal(roomSchema.safeParse({ dj: 'Roxy', current: 'lights', extra: true }).success, false)
-  assert.equal(roomSchema.safeParse({ dj: 'Other', current: 'lights' }).success, false)
-  assert.equal(roomSchema.safeParse({ dj: 'Roxy', current: '' }).success, false)
-  assert.equal(changeSchema.safeParse({ track: 'x'.repeat(41) }).success, false)
-  assert.equal(changeSchema.safeParse({ track: 'sun' }).success, true)
-  assert.equal(changeSchemaWithRevision.safeParse({ track: 'sun', revision: 2 }).success, true)
-  assert.equal(changeSchemaWithRevision.safeParse({ track: 'sun', revision: -1 }).success, false)
+test('room track schema accepts resolved real tracks and rejects everything else', () => {
+  assert.deepEqual(roomTrackSchema.parse(resolvedTrack), resolvedTrack)
   assert.equal(
-    updateCurrentSchema.safeParse({ dj: 'Roxy', current: 'sun', revision: 3 }).success,
+    roomTrackSchema.safeParse({
+      id: 'sp-min',
+      provider: 'spotify',
+      uri: 'spotify:track:sp-min',
+      title: 'Minimal',
+      artist: 'Artist',
+    }).success,
     true,
   )
+  assert.equal(roomTrackSchema.safeParse({ ...resolvedTrack, extra: true }).success, false)
+  assert.equal(roomTrackSchema.safeParse({ ...resolvedTrack, provider: 'deezer' }).success, false)
   assert.equal(
-    updateCurrentSchema.safeParse({ dj: 'Steel DJ', current: 'sun', revision: 3 }).success,
-    true,
-  )
-  assert.equal(
-    updateCurrentSchema.safeParse({ dj: 'Roxy', current: 'sun', revision: -1 }).success,
+    roomTrackSchema.safeParse({ ...resolvedTrack, uri: 'deezer:track:1' }).success,
     false,
   )
+  assert.equal(roomTrackSchema.safeParse({ ...resolvedTrack, title: '' }).success, false)
+  assert.equal(roomTrackSchema.safeParse({ ...resolvedTrack, id: 'x'.repeat(65) }).success, false)
+  assert.equal(
+    roomTrackSchema.safeParse({ ...resolvedTrack, genre: 'x'.repeat(65) }).success,
+    false,
+  )
+  assert.equal(
+    roomTrackSchema.safeParse({ ...resolvedTrack, previewUrl: 'not a url' }).success,
+    false,
+  )
+  assert.equal(roomTrackSchema.safeParse({ ...resolvedTrack, previewUrl: null }).success, true)
+})
+
+test('room and change schemas carry resolved tracks and accept any DJ name', () => {
+  assert.deepEqual(roomSchema.parse({ dj: 'Roxy', current: resolvedTrack }), {
+    dj: 'Roxy',
+    current: resolvedTrack,
+  })
+  // Issue #138 reconciliation: rooms can be hosted by arbitrary DJ names, not only presets
+  assert.equal(roomSchema.safeParse({ dj: 'Steel DJ', current: resolvedTrack }).success, true)
+  assert.equal(roomSchema.safeParse({ dj: '', current: resolvedTrack }).success, false)
+  assert.equal(
+    roomSchema.safeParse({ dj: 'Roxy', current: resolvedTrack, extra: true }).success,
+    false,
+  )
+  // Fictional catalogue IDs are no longer valid room or queue payloads
+  assert.equal(roomSchema.safeParse({ dj: 'Roxy', current: 'lights' }).success, false)
+  assert.equal(changeSchema.safeParse({ track: resolvedTrack }).success, true)
+  assert.equal(changeSchema.safeParse({ track: 'sun' }).success, false)
+  assert.equal(
+    changeSchemaWithRevision.safeParse({ track: resolvedTrack, revision: 2 }).success,
+    true,
+  )
+  assert.equal(
+    changeSchemaWithRevision.safeParse({ track: resolvedTrack, revision: -1 }).success,
+    false,
+  )
+  assert.equal(
+    updateCurrentSchema.safeParse({ dj: 'Roxy', current: resolvedTrack, revision: 3 }).success,
+    true,
+  )
+  assert.equal(
+    updateCurrentSchema.safeParse({ dj: 'Steel DJ', current: resolvedTrack, revision: 3 }).success,
+    true,
+  )
+  assert.equal(
+    updateCurrentSchema.safeParse({ dj: 'Roxy', current: 'sun', revision: 3 }).success,
+    false,
+  )
+  assert.equal(
+    updateCurrentSchema.safeParse({ dj: 'Roxy', current: resolvedTrack, revision: -1 }).success,
+    false,
+  )
+})
+
+test('party schema carries resolved track metadata beside queue IDs', () => {
+  const party = partySchema.parse({
+    current: 'sp-123',
+    currentTrack: resolvedTrack,
+    dj: 'Steel DJ',
+    requests: ['sp-456'],
+    requestTracks: [{ ...resolvedTrack, id: 'sp-456', uri: 'spotify:track:sp-456' }],
+    revision: 2,
+  })
+  assert.equal(party.currentTrack?.title, 'Since U Been Gone')
+  assert.equal(party.requestTracks.length, 1)
+  assert.equal(
+    partySchema.safeParse({
+      current: 'sp-123',
+      currentTrack: null,
+      dj: 'Roxy',
+      requests: [],
+      requestTracks: [],
+      revision: 1,
+    }).success,
+    true,
+  )
+  assert.equal(
+    partySchema.safeParse({ current: 'sp-123', dj: 'Roxy', requests: [], revision: 1 }).success,
+    false,
+  )
+})
+
+test('preset DJs describe genre affinities without catalogue or tempo content', () => {
+  assert.deepEqual(
+    presetDjs.map((preset) => preset.dj),
+    ['Roxy', 'Luna', 'Frankie'],
+  )
+  for (const preset of presetDjs) {
+    assert.deepEqual(Object.keys(preset).sort(), ['dj', 'reason', 'style'])
+    assert.ok(preset.style.length > 0)
+    assert.ok(preset.reason.length > 0)
+    assert.doesNotMatch(preset.reason, /bpm/i)
+  }
 })
 
 test('listening and evidence schemas match provider policy shapes', () => {
@@ -131,6 +233,7 @@ test('connection status and recommendation schemas validate shapes', () => {
       evidenceIds: ['lb-1'],
       source: 'model',
       revision: 4,
+      track: resolvedTrack,
     }).success,
     true,
   )

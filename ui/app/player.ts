@@ -1,8 +1,8 @@
-import type { Track } from '@encore/contracts'
-
+// Legacy synth loop; the room UI no longer plays it. The engine file itself is
+// removed in MU0c per the Phase 5 plan.
 // Schedule a short, original arrangement with the Web Audio clock.
 // No music files, third-party streams or provider data are used.
-export function playLoop(track: Track) {
+export function playLoop(track: { bpm: number; root: number }) {
   const ctx = new AudioContext()
   const beat = 60 / track.bpm
   const bus = ctx.createGain()

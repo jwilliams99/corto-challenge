@@ -63,15 +63,7 @@ test('playLoop schedules synth voices and stops cleanly', () => {
   globals.AudioContext = FakeAudioContext
   globals.window = fakeWindow
   try {
-    const stop = playLoop({
-      id: 'lights',
-      title: 'Red Lights',
-      artist: 'The Afterhours',
-      bpm: 122,
-      root: 45,
-      colour: '#ff6644',
-      style: 'Indie dance',
-    })
+    const stop = playLoop({ bpm: 122, root: 45 })
     assert.ok(events.some((event) => event.startsWith('start:')))
     assert.ok(events.some((event) => event.startsWith('stop:')))
     assert.equal(typeof intervalHandler, 'function')

@@ -2,8 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { json } from '../test-utils.ts'
 import {
-  catalogue,
-  isPlayable,
+  isPlayableRoomTrack,
   listenbrainzRecent,
   providerPolicy,
   resolveSpotifyTrack,
@@ -11,16 +10,20 @@ import {
 } from './index.ts'
 
 test('provider policy keeps display, AI and playable boundaries separate', () => {
+  // Spotify listening data stays display-only and non-AI-eligible
   assert.equal(providerPolicy.spotify.usage, 'display_only')
   assert.equal(providerPolicy.spotify.aiEligible, false)
   assert.equal(providerPolicy.spotify.playable, false)
   assert.equal(providerPolicy.listenbrainz.usage, 'ai_eligible')
   assert.equal(providerPolicy.listenbrainz.aiEligible, true)
   assert.equal(providerPolicy.listenbrainz.playable, false)
-  assert.equal(providerPolicy.sampleCatalogue.playable, true)
-  assert.equal(isPlayable('lights'), true)
-  assert.equal(isPlayable('unknown'), false)
-  assert.equal(new Set(catalogue.map((track) => track.id)).size, catalogue.length)
+  // Resolved real Spotify tracks are the only playable audio source
+  assert.equal(providerPolicy.spotifyPlayback.usage, 'playable_audio')
+  assert.equal(providerPolicy.spotifyPlayback.aiEligible, false)
+  assert.equal(providerPolicy.spotifyPlayback.playable, true)
+  assert.equal(isPlayableRoomTrack({ provider: 'spotify' }), true)
+  assert.equal(isPlayableRoomTrack({ provider: 'deezer' }), false)
+  assert.equal(isPlayableRoomTrack({ provider: 'catalogue' }), false)
 })
 
 test('spotifyRecent maps, trims and deduplicates recent tracks', async () => {

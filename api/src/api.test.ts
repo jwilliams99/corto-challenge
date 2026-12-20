@@ -153,6 +153,49 @@ function makeRequest(path: string, options: RequestOptions = {}) {
   return new Request(base + path, { method: options.method ?? 'GET', headers, body })
 }
 
+// Resolved real-track fixtures: rooms carry playable Spotify tracks end to end (MU0a).
+const realTrack = (overrides: Record<string, unknown> = {}) => ({
+  id: 'sp-red-1',
+  provider: 'spotify',
+  uri: 'spotify:track:spred1',
+  title: 'Red Lights',
+  artist: 'The Afterhours',
+  previewUrl: null,
+  durationMs: 210000,
+  genre: 'indie dance',
+  ...overrides,
+})
+
+const sunTrack = (overrides: Record<string, unknown> = {}) =>
+  realTrack({
+    id: 'sp-sun-1',
+    uri: 'spotify:track:spsun1',
+    title: 'Sun Room',
+    artist: 'Mira Lane',
+    genre: 'disco',
+    ...overrides,
+  })
+
+const nightTrack = (overrides: Record<string, unknown> = {}) =>
+  realTrack({
+    id: 'sp-night-1',
+    uri: 'spotify:track:spnight1',
+    title: 'Two Past Midnight',
+    artist: 'Juniper Signal',
+    genre: 'house',
+    ...overrides,
+  })
+
+const metalTrack = (overrides: Record<string, unknown> = {}) =>
+  realTrack({
+    id: 'sp-metal-1',
+    uri: 'spotify:track:spmetal1',
+    title: 'Run to the Hills',
+    artist: 'Iron Maiden',
+    genre: 'heavy metal',
+    ...overrides,
+  })
+
 test('origin validation enforces positive authorisation, rejects untrusted origins with 403, and allows same-origin / lenient requests', async () => {
   const stack = setup()
   const { sessionCookie } = await signIn(stack, 'origin-user')
@@ -166,7 +209,7 @@ test('origin validation enforces positive authorisation, rejects untrusted origi
         'content-type': 'application/json',
         origin: base,
       },
-      body: JSON.stringify({ dj: 'Roxy', current: 'lights' }),
+      body: JSON.stringify({ dj: 'Roxy', current: realTrack() }),
     }),
   )
   assert.equal(allowed.status, 201)
@@ -180,7 +223,7 @@ test('origin validation enforces positive authorisation, rejects untrusted origi
         'content-type': 'application/json',
         origin: 'https://evil.attacker.com',
       },
-      body: JSON.stringify({ dj: 'Roxy', current: 'lights' }),
+      body: JSON.stringify({ dj: 'Roxy', current: realTrack() }),
     }),
   )
   assert.equal(forbidden.status, 403)
@@ -195,7 +238,7 @@ test('origin validation enforces positive authorisation, rejects untrusted origi
         'content-type': 'application/json',
         referer: 'https://evil.attacker.com/malicious-page',
       },
-      body: JSON.stringify({ dj: 'Roxy', current: 'lights' }),
+      body: JSON.stringify({ dj: 'Roxy', current: realTrack() }),
     }),
   )
   assert.equal(badReferer.status, 403)
@@ -218,7 +261,7 @@ test('origin validation enforces positive authorisation, rejects untrusted origi
     makeRequest('/api/party', {
       method: 'POST',
       cookie: sessionCookie,
-      body: { dj: 'Roxy', current: 'lights' },
+      body: { dj: 'Roxy', current: realTrack() },
     }),
   )
   assert.equal(directCall.status, 201)
@@ -227,7 +270,7 @@ test('origin validation enforces positive authorisation, rejects untrusted origi
 async function createRoom(
   stack: Stack,
   cookie: string,
-  body: unknown = { dj: 'Roxy', current: 'lights' },
+  body: unknown = { dj: 'Roxy', current: realTrack() },
 ) {
   const response = await stack.api(makeRequest('/api/party', { method: 'POST', cookie, body }))
   assert.equal(response.status, 201)
@@ -398,14 +441,14 @@ test('listening history persists imported items and in-app play history with del
   assert.equal(historyData.items[0].title, 'Saved Song 1')
 
   // Host starts a track, which records to track_plays
-  const room = await createRoom(stack, sessionCookie, { dj: 'Roxy', current: 'lights' })
+  const room = await createRoom(stack, sessionCookie, { dj: 'Roxy', current: realTrack() })
   const changeRes = await stack.api(
     makeRequest('/api/party/current', {
       method: 'POST',
       cookie: sessionCookie,
       hostKey: room.host,
       token: room.guest,
-      body: { dj: 'Roxy', current: 'midnight' },
+      body: { dj: 'Roxy', current: nightTrack() },
     }),
   )
   assert.equal(changeRes.status, 200)
@@ -416,7 +459,7 @@ test('listening history persists imported items and in-app play history with del
   const genreData = await genreRes.json()
   assert.ok(Array.isArray(genreData.genres))
   assert.ok(genreData.genres.length >= 1)
-  assert.equal(genreData.genres[0].genre, 'House')
+  assert.equal(genreData.genres[0].genre, 'house')
 
   // User deletion control clears imported spotify history
   const deleteHist = await stack.api(
@@ -449,14 +492,14 @@ test('health is public and all app routes require a registered account', async (
     const response = await stack.api(
       makeRequest(path, {
         method,
-        body: method === 'POST' ? { dj: 'Roxy', current: 'lights' } : undefined,
+        body: method === 'POST' ? { dj: 'Roxy', current: realTrack() } : undefined,
       }),
     )
     assert.equal(response.status, 401, `${method} ${path}`)
   }
 })
 
-test('stubs and programmes keep their contracts', async () => {
+test('stubs keep their contracts and the fictional programme feed is gone', async () => {
   const stack = setup()
   const { sessionCookie } = await signIn(stack, 'a')
   for (const feature of ['concerts', 'merch']) {
@@ -464,14 +507,9 @@ test('stubs and programmes keep their contracts', async () => {
     assert.equal(response.status, 200)
     assert.deepEqual(await response.json(), { feature, status: 'coming_soon', items: [] })
   }
-  const programmes = await (
-    await stack.api(makeRequest('/api/programmes', { cookie: sessionCookie }))
-  ).json()
-  assert.deepEqual(
-    programmes.map((item: { dj: string }) => item.dj),
-    ['Roxy', 'Luna', 'Frankie'],
-  )
-  assert.equal(programmes[0].tracks.length, 6)
+  // MU0a removed the fictional catalogue: the authenticated programme feed no longer exists.
+  const programmes = await stack.api(makeRequest('/api/programmes', { cookie: sessionCookie }))
+  assert.equal(programmes.status, 404)
 })
 
 test('host and guest party flow tracks revisions and suppresses duplicates', async () => {
@@ -486,19 +524,27 @@ test('host and guest party flow tracks revisions and suppresses duplicates', asy
     makeRequest('/api/party', { cookie: guest.sessionCookie, token: keys.guest }),
   )
   assert.equal(read.status, 200)
-  assert.deepEqual(await read.json(), { current: 'lights', dj: 'Roxy', requests: [], revision: 1 })
+  assert.deepEqual(await read.json(), {
+    current: 'sp-red-1',
+    currentTrack: realTrack(),
+    dj: 'Roxy',
+    requests: [],
+    requestTracks: [],
+    revision: 1,
+  })
 
   const requested = await stack.api(
     makeRequest('/api/party/requests', {
       method: 'POST',
       cookie: guest.sessionCookie,
       token: keys.guest,
-      body: { track: 'sun' },
+      body: { track: sunTrack() },
     }),
   )
   assert.equal(requested.status, 200)
   const requestedBody = await requested.json()
-  assert.deepEqual(requestedBody.requests, ['sun'])
+  assert.deepEqual(requestedBody.requests, ['sp-sun-1'])
+  assert.deepEqual(requestedBody.requestTracks, [sunTrack()])
   assert.equal(requestedBody.revision, 2)
 
   const duplicate = await stack.api(
@@ -506,7 +552,7 @@ test('host and guest party flow tracks revisions and suppresses duplicates', asy
       method: 'POST',
       cookie: guest.sessionCookie,
       token: keys.guest,
-      body: { track: 'sun' },
+      body: { track: sunTrack() },
     }),
   )
   assert.equal((await duplicate.json()).revision, 2)
@@ -516,13 +562,15 @@ test('host and guest party flow tracks revisions and suppresses duplicates', asy
       method: 'POST',
       cookie: guest.sessionCookie,
       token: keys.guest,
-      body: { track: 'lights' },
+      body: { track: realTrack() },
     }),
   )
   assert.deepEqual(await currentRequest.json(), {
-    current: 'lights',
+    current: 'sp-red-1',
+    currentTrack: realTrack(),
     dj: 'Roxy',
-    requests: ['sun'],
+    requests: ['sp-sun-1'],
+    requestTracks: [sunTrack()],
     revision: 2,
   })
 
@@ -542,11 +590,18 @@ test('host and guest party flow tracks revisions and suppresses duplicates', asy
       cookie: owner.sessionCookie,
       token: keys.guest,
       hostKey: keys.host,
-      body: { current: 'sun', dj: 'Luna' },
+      body: { current: sunTrack(), dj: 'Luna' },
     }),
   )
   assert.equal(updated.status, 200)
-  assert.deepEqual(await updated.json(), { current: 'sun', dj: 'Luna', requests: [], revision: 3 })
+  assert.deepEqual(await updated.json(), {
+    current: 'sp-sun-1',
+    currentTrack: sunTrack(),
+    dj: 'Luna',
+    requests: [],
+    requestTracks: [],
+    revision: 3,
+  })
 
   const closed = await stack.api(
     makeRequest('/api/party', {
@@ -584,14 +639,41 @@ test('party input validation rejects invalid bodies and content types', async ()
     }),
   )
   assert.equal(invalid.status, 400)
-  const badDj = await stack.api(
+  // Any DJ name is accepted now (#138); an empty name is not.
+  const customDj = await stack.api(
     makeRequest('/api/party', {
       method: 'POST',
       cookie: sessionCookie,
-      body: { dj: 'Nobody', current: 'lights' },
+      body: { dj: 'Steel DJ', current: realTrack() },
     }),
   )
-  assert.equal(badDj.status, 400)
+  assert.equal(customDj.status, 201)
+  const emptyDj = await stack.api(
+    makeRequest('/api/party', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { dj: '', current: realTrack() },
+    }),
+  )
+  assert.equal(emptyDj.status, 400)
+  // Non-Spotify providers are rejected: rooms carry resolved playable tracks only.
+  const foreignProvider = await stack.api(
+    makeRequest('/api/party', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { dj: 'Roxy', current: sunTrack({ provider: 'deezer', uri: 'deezer:track:1' }) },
+    }),
+  )
+  assert.equal(foreignProvider.status, 400)
+  // Catalogue-shaped extras (bpm/style/colour) no longer parse.
+  const catalogueShaped = await stack.api(
+    makeRequest('/api/party', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { dj: 'Roxy', current: { ...realTrack(), bpm: 120 } },
+    }),
+  )
+  assert.equal(catalogueShaped.status, 400)
   const malformed = await stack.api(
     makeRequest('/api/party', {
       method: 'POST',
@@ -625,7 +707,7 @@ test('two accounts are isolated for host actions, sessions and listening connect
       cookie: other.sessionCookie,
       token: keys.guest,
       hostKey: keys.host,
-      body: { current: 'sun', dj: 'Roxy' },
+      body: { current: sunTrack(), dj: 'Roxy' },
     }),
   )
   assert.equal(forgedHost.status, 403)
@@ -655,7 +737,7 @@ test('two accounts are isolated for host actions, sessions and listening connect
       cookie: owner.sessionCookie,
       token: keys.guest,
       hostKey: 'x'.repeat(32),
-      body: { current: 'sun', dj: 'Roxy' },
+      body: { current: sunTrack(), dj: 'Roxy' },
     }),
   )
   assert.equal(wrongHostKey.status, 403)
@@ -691,6 +773,41 @@ test('two accounts are isolated for host actions, sessions and listening connect
   assert.equal(otherRecent.status, 409)
 })
 
+test('scope leak: room track metadata never crosses between rooms', async () => {
+  const stack = setup()
+  const hostA = await signIn(stack, 'tracks-a')
+  const hostB = await signIn(stack, 'tracks-b')
+  const roomA = await createRoom(stack, hostA.sessionCookie)
+  const roomB = await createRoom(stack, hostB.sessionCookie, {
+    dj: 'Luna',
+    current: sunTrack(),
+  })
+
+  // Host A queues a resolved track in room A only
+  const requested = await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: hostA.sessionCookie,
+      token: roomA.guest,
+      body: { track: metalTrack() },
+    }),
+  )
+  assert.equal(requested.status, 200)
+
+  const partyA = await (
+    await stack.api(makeRequest('/api/party', { cookie: hostA.sessionCookie, token: roomA.guest }))
+  ).json()
+  assert.deepEqual(partyA.currentTrack, realTrack())
+  assert.deepEqual(partyA.requestTracks, [metalTrack()])
+
+  const partyB = await (
+    await stack.api(makeRequest('/api/party', { cookie: hostB.sessionCookie, token: roomB.guest }))
+  ).json()
+  assert.deepEqual(partyB.currentTrack, sunTrack())
+  assert.deepEqual(partyB.requests, [])
+  assert.deepEqual(partyB.requestTracks, [])
+})
+
 test('room expiry and the hundred-room cap are enforced', async () => {
   const stack = setup()
   const first = await signIn(stack, 'a')
@@ -708,7 +825,7 @@ test('room expiry and the hundred-room cap are enforced', async () => {
       makeRequest('/api/party', {
         method: 'POST',
         cookie: user.sessionCookie,
-        body: { dj: 'Roxy', current: 'lights' },
+        body: { dj: 'Roxy', current: realTrack() },
       }),
     )
     assert.equal(response.status, 201)
@@ -718,7 +835,7 @@ test('room expiry and the hundred-room cap are enforced', async () => {
     makeRequest('/api/party', {
       method: 'POST',
       cookie: extraUser.sessionCookie,
-      body: { dj: 'Roxy', current: 'lights' },
+      body: { dj: 'Roxy', current: realTrack() },
     }),
   )
   assert.equal(overLimit.status, 429)
@@ -859,7 +976,7 @@ test('per-owner room quota prevents single account from exhausting global room c
       makeRequest('/api/party', {
         method: 'POST',
         cookie: attacker.sessionCookie,
-        body: { dj: 'Roxy', current: 'lights' },
+        body: { dj: 'Roxy', current: realTrack() },
       }),
     )
     assert.equal(res.status, 201)
@@ -872,7 +989,7 @@ test('per-owner room quota prevents single account from exhausting global room c
     makeRequest('/api/party', {
       method: 'POST',
       cookie: legitimate.sessionCookie,
-      body: { dj: 'Roxy', current: 'lights' },
+      body: { dj: 'Roxy', current: realTrack() },
     }),
   )
   assert.equal(legitRes.status, 201)
@@ -1051,16 +1168,35 @@ test('recommendation falls back without consent or provider access', async () =>
         body: {},
       }),
     )
+
+  // A fresh room's pool holds only its current track: the deterministic
+  // fallback has nothing to choose and says so honestly (409).
+  const empty = await callRecommendation()
+  assert.equal(empty.status, 409)
+  assert.match((await empty.json()).error, /no candidate/i)
+
+  // Seeding the queue with a resolved track gives the fallback a candidate.
+  const requested = await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      body: { track: sunTrack() },
+    }),
+  )
+  assert.equal(requested.status, 200)
+
   const fallback = await callRecommendation()
   assert.equal(fallback.status, 200)
   assert.deepEqual(await fallback.json(), {
-    trackId: 'midnight',
+    trackId: 'sp-sun-1',
+    track: sunTrack(),
     dj: 'Roxy',
     reason:
       'No permitted listening evidence is shared; fair rotation chose the next track without model inference.',
     evidenceIds: [],
     source: 'fallback',
-    revision: 1,
+    revision: 2,
   })
 
   await connectListenBrainz(stack, owner.sessionCookie, false)
@@ -1074,6 +1210,60 @@ test('recommendation falls back without consent or provider access', async () =>
   const providerBody = await providerFailure.json()
   assert.equal(providerBody.source, 'fallback')
   assert.match(providerBody.reason, /ListenBrainz listening data was unavailable/)
+})
+
+test('recommendation fallback ranks the pool by DJ genre affinity', async () => {
+  const stack = setup({ openRouter: { apiKey: 'test-key', model: 'test/model' } })
+  const owner = await signIn(stack, 'metal-owner')
+
+  // #138: any DJ name is allowed; a custom DJ contributes its style to ranking
+  const created = await stack.api(
+    makeRequest('/api/djs', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      body: { name: 'Metal Monster', prompt: 'Iron riffs only', style: 'heavy metal' },
+    }),
+  )
+  assert.equal(created.status, 201)
+
+  const keys = await createRoom(stack, owner.sessionCookie, {
+    dj: 'Metal Monster',
+    current: realTrack(),
+  })
+  const changeCurrent = (track: unknown) =>
+    stack.api(
+      makeRequest('/api/party/current', {
+        method: 'POST',
+        cookie: owner.sessionCookie,
+        token: keys.guest,
+        hostKey: keys.host,
+        body: { current: track, dj: 'Metal Monster' },
+      }),
+    )
+  // Host cycles current so the pool holds two non-queued tracks: the seeded
+  // indie-dance opener and a heavy-metal track, with disco playing now.
+  assert.equal((await changeCurrent(sunTrack())).status, 200)
+  assert.equal((await changeCurrent(metalTrack())).status, 200)
+  assert.equal((await changeCurrent(sunTrack())).status, 200)
+
+  // No listening evidence: the deterministic fallback must rank the pool by
+  // affinity to the DJ style, not by insertion order — heavy metal wins.
+  const res = await stack.api(
+    makeRequest('/api/party/recommendation', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+      body: {},
+    }),
+  )
+  assert.equal(res.status, 200)
+  const data = await res.json()
+  assert.equal(data.source, 'fallback')
+  assert.equal(data.dj, 'Metal Monster')
+  assert.equal(data.trackId, 'sp-metal-1')
+  assert.deepEqual(data.track, metalTrack())
+  assert.equal(data.revision, 4)
 })
 
 test('recommendation validates and returns grounded model output', async () => {
@@ -1098,7 +1288,7 @@ test('recommendation validates and returns grounded model output', async () => {
             {
               message: {
                 content: JSON.stringify({
-                  trackId: 'sun',
+                  trackId: 'sp-sun-1',
                   evidenceIds: ['lb-1'],
                   reason: 'Shares an artist with your recent listen.',
                 }),
@@ -1113,6 +1303,15 @@ test('recommendation validates and returns grounded model output', async () => {
   const owner = await signIn(stack, 'owner')
   const keys = await createRoom(stack, owner.sessionCookie)
   await connectListenBrainz(stack, owner.sessionCookie, true)
+  // Seed the queue so the model has a real candidate to propose
+  await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      body: { track: sunTrack() },
+    }),
+  )
   const response = await stack.api(
     makeRequest('/api/party/recommendation', {
       method: 'POST',
@@ -1124,12 +1323,13 @@ test('recommendation validates and returns grounded model output', async () => {
   )
   assert.equal(response.status, 200)
   assert.deepEqual(await response.json(), {
-    trackId: 'sun',
+    trackId: 'sp-sun-1',
+    track: sunTrack(),
     dj: 'Roxy',
     reason: 'Shares an artist with your recent listen.',
     evidenceIds: ['lb-1'],
     source: 'model',
-    revision: 1,
+    revision: 2,
   })
   assert.ok(modelRequest)
   assert.equal(new Headers(modelRequest.init?.headers).get('authorization'), 'Bearer test-key')
@@ -1139,10 +1339,14 @@ test('recommendation validates and returns grounded model output', async () => {
     userPayload.evidence.map((item: { id: string }) => item.id),
     ['lb-1', 'lb-2'],
   )
-  assert.equal(
-    userPayload.candidates.some((item: { id: string }) => item.id === 'lights'),
-    false,
-  )
+  assert.deepEqual(userPayload.candidates, [
+    { id: 'sp-sun-1', title: 'Sun Room', artist: 'Mira Lane', genre: 'disco' },
+  ])
+  assert.deepEqual(userPayload.currentTrack, {
+    title: 'Red Lights',
+    artist: 'The Afterhours',
+    genre: 'indie dance',
+  })
   assert.equal(String(modelRequest.init?.body).includes('test-key'), false)
 })
 
@@ -1216,6 +1420,8 @@ test('recommendation integrates custom DJ prompt, genre continuity, and real-son
   assert.equal(data.title, 'Since U Been Gone')
   assert.equal(data.artist, 'Kelly Clarkson')
   assert.deepEqual(data.evidenceIds, ['lb-1'])
+  assert.equal(data.track.id, 'sp-kelly-1')
+  assert.equal(data.track.uri, 'spotify:track:sp-kelly-1')
 
   assert.ok(modelRequest)
   const body = JSON.parse(String(modelRequest.init?.body))
@@ -1296,6 +1502,11 @@ test('recommendation resolves real-song proposal to Spotify URI or falls back on
   assert.equal(data.artist, 'Kelly Clarkson')
   assert.equal(data.spotifyUri, 'spotify:track:sp-kelly-1')
   assert.equal(data.previewUrl, 'https://p.scdn.co/mp3-preview/kelly')
+  assert.equal(data.track.id, 'sp-kelly-1')
+  assert.equal(data.track.title, 'Since U Been Gone')
+  assert.equal(data.track.artist, 'Kelly Clarkson')
+  assert.equal(data.track.previewUrl, 'https://p.scdn.co/mp3-preview/kelly')
+  assert.equal(data.track.durationMs, 188960)
   assert.equal(searchCalled, true)
 })
 
@@ -1337,6 +1548,15 @@ test('recommendation falls back cleanly when Spotify Search fails to resolve rea
   const owner = await signIn(stack, 'spotify-fail-owner')
   const keys = await createRoom(stack, owner.sessionCookie)
   await connectListenBrainz(stack, owner.sessionCookie, true)
+  // Seed the queue so the fallback has a candidate after resolution fails
+  await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      body: { track: sunTrack() },
+    }),
+  )
 
   const res = await stack.api(
     makeRequest('/api/party/recommendation', {
@@ -1351,6 +1571,8 @@ test('recommendation falls back cleanly when Spotify Search fails to resolve rea
   const data = await res.json()
   assert.equal(data.source, 'fallback')
   assert.match(data.reason, /fair rotation/i)
+  assert.equal(data.trackId, 'sp-sun-1')
+  assert.deepEqual(data.track, sunTrack())
 })
 
 test('POST /api/spotify/resolve resolves track and artist to Spotify metadata', async () => {
@@ -1476,7 +1698,11 @@ test('evaluator demo mode model recommendation retains model source without call
   assert.equal(data.source, 'model')
   assert.equal(data.title, 'Midnight City')
   assert.equal(data.artist, 'M83')
-  assert.ok(data.spotifyUri)
+  assert.equal(data.spotifyUri, 'spotify:track:demo-midnight-city')
+  assert.equal(data.track.uri, data.spotifyUri)
+  assert.equal(data.track.provider, 'spotify')
+  assert.equal(data.track.title, 'Midnight City')
+  assert.equal(data.track.artist, 'M83')
   assert.equal(spotifySearchCalled, false)
 })
 
@@ -1553,7 +1779,7 @@ test('scope leak: model inputs exclude imported Spotify listening_items', async 
             {
               message: {
                 content: JSON.stringify({
-                  trackId: 'sun',
+                  trackId: 'sp-sun-1',
                   evidenceIds: ['lb-1'],
                   reason: 'Shares an artist with your recent listen.',
                 }),
@@ -1585,8 +1811,16 @@ test('scope leak: model inputs exclude imported Spotify listening_items', async 
   // Connect ListenBrainz with AI sharing enabled
   await connectListenBrainz(stack, owner.sessionCookie, true)
 
-  // Call recommendation
+  // Call recommendation with a seeded queue candidate
   const keys = await createRoom(stack, owner.sessionCookie)
+  await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      body: { track: sunTrack() },
+    }),
+  )
   const recRes = await stack.api(
     makeRequest('/api/party/recommendation', {
       method: 'POST',
@@ -1635,6 +1869,15 @@ test('invalid model output falls back and stale revisions discard model output',
   const owner = await signIn(stack, 'owner')
   const keys = await createRoom(stack, owner.sessionCookie)
   await connectListenBrainz(stack, owner.sessionCookie, true)
+  // Seed the queue so the deterministic fallback has a candidate to choose
+  await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      body: { track: sunTrack() },
+    }),
+  )
   const recommendation = () =>
     stack.api(
       makeRequest('/api/party/recommendation', {
@@ -1648,7 +1891,8 @@ test('invalid model output falls back and stale revisions discard model output',
   const invalid = await (await recommendation()).json()
   assert.equal(invalid.source, 'fallback')
   assert.match(invalid.reason, /invalid response/)
-  assert.equal(invalid.revision, 1)
+  assert.equal(invalid.trackId, 'sp-sun-1')
+  assert.equal(invalid.revision, 2)
 
   let nestedRequest: Promise<Response> | undefined
   let guestCookie = ''
@@ -1670,7 +1914,7 @@ test('invalid model output falls back and stale revisions discard model output',
           method: 'POST',
           cookie: guestCookie,
           token: keys.guest,
-          body: { track: 'sun' },
+          body: { track: nightTrack() },
         }),
       )
       const changed = await nestedRequest
@@ -1680,7 +1924,7 @@ test('invalid model output falls back and stale revisions discard model output',
           {
             message: {
               content: JSON.stringify({
-                trackId: 'midnight',
+                trackId: 'sp-night-1',
                 evidenceIds: ['lb-1'],
                 reason: 'Stale choice.',
               }),
@@ -1693,8 +1937,8 @@ test('invalid model output falls back and stale revisions discard model output',
   })
   const stale = await (await recommendation()).json()
   assert.equal(stale.source, 'fallback')
-  assert.equal(stale.trackId, 'sun')
-  assert.equal(stale.revision, 2)
+  assert.equal(stale.trackId, 'sp-sun-1')
+  assert.equal(stale.revision, 3)
   assert.match(stale.reason, /queue changed/)
   assert.ok(nestedRequest)
 })
@@ -1713,7 +1957,8 @@ test('active room persists across server restart and host authority is recovered
   const hostReloadView = await stack.api(makeRequest('/api/party', { cookie: host.sessionCookie }))
   assert.equal(hostReloadView.status, 200)
   const hostParty = await hostReloadView.json()
-  assert.equal(hostParty.current, 'lights')
+  assert.equal(hostParty.current, 'sp-red-1')
+  assert.deepEqual(hostParty.currentTrack, realTrack())
   assert.equal(hostParty.dj, 'Roxy')
 
   // Host authority recovery: update current track using only session cookie without x-host-key
@@ -1722,12 +1967,12 @@ test('active room persists across server restart and host authority is recovered
       method: 'POST',
       cookie: host.sessionCookie,
       token: keys.guest,
-      body: { current: 'sun', dj: 'Luna' },
+      body: { current: sunTrack(), dj: 'Luna' },
     }),
   )
   assert.equal(hostUpdate.status, 200)
   const updatedParty = await hostUpdate.json()
-  assert.equal(updatedParty.current, 'sun')
+  assert.equal(updatedParty.current, 'sp-sun-1')
   assert.equal(updatedParty.dj, 'Luna')
 
   // Guest reload without token cannot recover host room
@@ -1740,7 +1985,7 @@ test('active room persists across server restart and host authority is recovered
       method: 'POST',
       cookie: guest.sessionCookie,
       token: keys.guest,
-      body: { current: 'midnight', dj: 'Roxy' },
+      body: { current: nightTrack(), dj: 'Roxy' },
     }),
   )
   assert.equal(guestForbiddenUpdate.status, 403)
@@ -1907,12 +2152,12 @@ test('queue mutations reject stale revisions with 409 Conflict and suppress conc
       method: 'POST',
       cookie: guest.sessionCookie,
       token: room.guest,
-      body: { track: 'sun' },
+      body: { track: sunTrack() },
     }),
   )
   assert.equal(req1.status, 200)
   const req1Body = await req1.json()
-  assert.deepEqual(req1Body.requests, ['sun'])
+  assert.deepEqual(req1Body.requests, ['sp-sun-1'])
   assert.equal(req1Body.revision, 2)
 
   // Guest attempts to queue the same track concurrently (duplicate suppression)
@@ -1921,12 +2166,12 @@ test('queue mutations reject stale revisions with 409 Conflict and suppress conc
       method: 'POST',
       cookie: guest.sessionCookie,
       token: room.guest,
-      body: { track: 'sun' },
+      body: { track: sunTrack() },
     }),
   )
   assert.equal(duplicateReq.status, 200)
   const dupBody = await duplicateReq.json()
-  assert.deepEqual(dupBody.requests, ['sun'])
+  assert.deepEqual(dupBody.requests, ['sp-sun-1'])
   assert.equal(dupBody.revision, 2)
 
   // Host attempts to change current track with a STALE revision (passing revision 1 when room is at revision 2) -> 409 Conflict
@@ -1935,7 +2180,7 @@ test('queue mutations reject stale revisions with 409 Conflict and suppress conc
       method: 'POST',
       cookie: host.sessionCookie,
       token: room.guest,
-      body: { current: 'sun', dj: 'Luna', revision: 1 },
+      body: { current: sunTrack(), dj: 'Luna', revision: 1 },
     }),
   )
   assert.equal(staleChange.status, 409, 'Stale revision update must return 409 Conflict')
@@ -1946,12 +2191,12 @@ test('queue mutations reject stale revisions with 409 Conflict and suppress conc
       method: 'POST',
       cookie: host.sessionCookie,
       token: room.guest,
-      body: { current: 'sun', dj: 'Luna', revision: 2 },
+      body: { current: sunTrack(), dj: 'Luna', revision: 2 },
     }),
   )
   assert.equal(validChange.status, 200)
   const validBody = await validChange.json()
-  assert.equal(validBody.current, 'sun')
+  assert.equal(validBody.current, 'sp-sun-1')
   assert.equal(validBody.revision, 3)
 })
 
@@ -2093,7 +2338,7 @@ test('GET /api/profile returns synthesised musical taste profile derived from pl
       method: 'POST',
       cookie: user.sessionCookie,
       token: room.guest,
-      body: { current: 'midnight', dj: 'Roxy' },
+      body: { current: nightTrack(), dj: 'Roxy' },
     }),
   )
   await stack.api(
@@ -2101,7 +2346,7 @@ test('GET /api/profile returns synthesised musical taste profile derived from pl
       method: 'POST',
       cookie: user.sessionCookie,
       token: room.guest,
-      body: { current: 'pulse', dj: 'Roxy' },
+      body: { current: metalTrack(), dj: 'Roxy' },
     }),
   )
 

@@ -1,5 +1,5 @@
-import type { ConnectionStatus, Track, Programme, CustomDj } from '@encore/contracts'
-import { MAX_CUSTOM_DJS_PER_ACCOUNT } from '@encore/contracts'
+import type { ConnectionStatus, RoomTrack, CustomDj } from '@encore/contracts'
+import { MAX_CUSTOM_DJS_PER_ACCOUNT, presetDjs } from '@encore/contracts'
 
 const authMessages: Record<string, string> = {
   denied: 'Spotify sign-in was cancelled.',
@@ -54,22 +54,9 @@ export function formatDiscoveryPosture(posture: string): string {
   return posture.charAt(0).toUpperCase() + posture.slice(1).toLowerCase()
 }
 
-export function resolveRoomDjIndex(
-  shows: readonly Programme[],
-  currentDj: string | undefined,
-  currentIndex: number,
-): number {
-  if (!currentDj) return Math.max(0, currentIndex)
-  const found = shows.findIndex((s) => s.dj === currentDj)
-  if (found >= 0) return found
-  return Math.max(0, currentIndex)
-}
-
 export function resolveActiveDjReason(
   customDjs: readonly CustomDj[],
-  shows: readonly Programme[],
   activeDjName: string | undefined,
-  currentIndex: number,
 ): string {
   if (activeDjName) {
     const custom = customDjs.find((d) => d.name === activeDjName)
@@ -78,8 +65,10 @@ export function resolveActiveDjReason(
         ? `${custom.prompt} (Style: ${custom.style})`
         : `${custom.style} curation.`
     }
+    const preset = presetDjs.find((p) => p.dj === activeDjName)
+    if (preset) return preset.reason
   }
-  return shows[currentIndex]?.reason ?? 'Curation with genre continuity.'
+  return 'Curation with genre continuity.'
 }
 
 export function resolveNextRoomDj(
@@ -108,15 +97,7 @@ export function recommendationEvidenceLabel(
   return source === 'model' ? `Evidence: ${evidenceIds.join(', ')}` : 'No model inference used.'
 }
 
-export function nextTrack(
-  tracks: readonly Track[],
-  current: Track | undefined,
-  requests: readonly string[],
-): Track | undefined {
-  const first = tracks
-    .filter((track) => track.id !== current?.id)
-    .find((track) => requests.includes(track.id))
-  if (first) return first
-  const index = current ? tracks.indexOf(current) : -1
-  return tracks[(index + 1) % tracks.length]
+// "Next" plays the first queued request — there is no fictional auto-rotation.
+export function nextTrack(requestTracks: readonly RoomTrack[]): RoomTrack | undefined {
+  return requestTracks[0]
 }

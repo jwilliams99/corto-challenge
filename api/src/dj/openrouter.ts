@@ -3,22 +3,22 @@ import {
   GENRE_CONTINUITY_PROMPT,
   MAX_DJ_REASON_LENGTH,
   OPENROUTER_TIMEOUT_MS,
-  type DJ,
+  presetDjs,
   type Evidence,
   type Recommendation,
-  type Track,
+  type RoomTrack,
 } from '@encore/contracts'
-import { fairRotation, presets } from './index.ts'
-import { catalogue } from '../providers/index.ts'
+import { fallbackRotation } from './index.ts'
 
 export type OpenRouterConfig = { apiKey: string; model: string; timeoutMs?: number }
 export type RecommendationInput = {
-  dj: DJ | string
+  dj: string
+  djStyle?: string
   djPrompt?: string | null
-  candidates?: readonly Track[]
+  candidates: readonly RoomTrack[]
   requests: readonly string[]
   currentId: string
-  currentTrack?: { id?: string; title: string; artist: string; style?: string }
+  currentTrack?: { id?: string; title: string; artist: string; genre?: string | null }
   evidence: readonly Evidence[]
   genreHistory?: readonly string[]
   revision: number
@@ -45,12 +45,16 @@ export function fallbackRecommendation(
   input: RecommendationInput,
   reason?: string,
 ): Recommendation {
-  const candidates = input.candidates !== undefined ? input.candidates : catalogue
-  const djPreset = (input.dj in presets ? input.dj : 'Roxy') as DJ
-  const [next] = fairRotation(djPreset, candidates, input.requests, input.currentId)
+  const [next] = fallbackRotation(
+    input.djStyle ?? '',
+    input.candidates,
+    input.requests,
+    input.currentId,
+  )
   if (!next) throw new Error('No playable candidate available')
   return {
     trackId: next.id,
+    track: next,
     dj: input.dj,
     reason:
       reason ??
@@ -84,11 +88,8 @@ export async function recommendNext(
       'No permitted listening evidence is shared; fair rotation chose the next track without model inference.',
     )
   }
-  if (input.candidates && input.candidates.length === 0) {
-    throw new Error('No playable candidate available')
-  }
 
-  const candidateIds = new Set((input.candidates ?? catalogue).map((track) => track.id))
+  const candidateIds = new Set(input.candidates.map((track) => track.id))
   const evidenceIds = new Set(input.evidence.map((item) => item.id))
   const system = [
     "You are Encore's DJ selector.",
@@ -107,13 +108,8 @@ export async function recommendNext(
     .filter(Boolean)
     .join(' ')
 
-  const currentTrack =
-    input.currentTrack ??
-    input.candidates?.find((track) => track.id === input.currentId) ??
-    catalogue.find((track) => track.id === input.currentId)
-
   const djBrief =
-    (presets as Record<string, { target: number; reason: string }>)[input.dj]?.reason ??
+    presetDjs.find((preset) => preset.dj === input.dj)?.reason ??
     input.djPrompt ??
     'Curation with genre continuity.'
 
@@ -121,8 +117,12 @@ export async function recommendNext(
     dj: input.dj,
     brief: djBrief,
     genreContinuity: GENRE_CONTINUITY_PROMPT,
-    currentTrack: currentTrack
-      ? { title: currentTrack.title, artist: currentTrack.artist, genre: currentTrack.style }
+    currentTrack: input.currentTrack
+      ? {
+          title: input.currentTrack.title,
+          artist: input.currentTrack.artist,
+          genre: input.currentTrack.genre ?? null,
+        }
       : { id: input.currentId },
     genreHistory: input.genreHistory ?? [],
     requestedTrackIds: input.requests.filter((id) => candidateIds.has(id)),
@@ -132,17 +132,12 @@ export async function recommendNext(
       artist: item.artist,
       source: item.source,
     })),
-    ...(input.candidates && input.candidates.length > 0
-      ? {
-          candidates: input.candidates.map((track) => ({
-            id: track.id,
-            title: track.title,
-            artist: track.artist,
-            bpm: track.bpm,
-            style: track.style,
-          })),
-        }
-      : {}),
+    candidates: input.candidates.map((track) => ({
+      id: track.id,
+      title: track.title,
+      artist: track.artist,
+      genre: track.genre ?? null,
+    })),
   }
 
   let response: Response
@@ -199,11 +194,15 @@ export async function recommendNext(
             .replace(/^-|-$/g, '')
             .slice(0, 40)
         : 'recommended')
+    // Proposals that name a pool track carry its resolved metadata; fresh
+    // title/artist proposals are resolved against Spotify by the API layer.
+    const pooled = input.candidates.find((track) => track.id === trackId)
 
     return {
       trackId,
       ...(title ? { title } : {}),
       ...(artist ? { artist } : {}),
+      ...(pooled ? { track: pooled } : {}),
       dj: input.dj,
       reason: proposal.reason,
       evidenceIds: proposal.evidenceIds,
