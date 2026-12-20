@@ -18,6 +18,9 @@ const types: Record<string, string> = {
 // runs in an sdk.scdn.co iframe. The parent page itself stays same-origin only: token
 // and playback calls go through our own API, so connect-src is not widened (least
 // privilege).
+// MU0c (issue #163): the Audio Preview Clip tier streams preview audio from Spotify's
+// p.scdn.co CDN, so media-src allow-lists exactly that one host. connect-src and the
+// rest of the policy are unchanged.
 const contentSecurityPolicy = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' https://sdk.scdn.co",
@@ -25,7 +28,7 @@ const contentSecurityPolicy = [
   "font-src 'self'",
   "img-src 'self' data:",
   "connect-src 'self'",
-  "media-src 'self' blob:",
+  "media-src 'self' blob: https://p.scdn.co",
   'frame-src https://sdk.scdn.co',
   "frame-ancestors 'none'",
   "base-uri 'self'",

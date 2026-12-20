@@ -209,6 +209,8 @@ function installMockSpotifySdk() {
   window.__encorePlayerToken = undefined
   window.__encoreDisconnected = false
   window.__encorePlayer = undefined
+  // MU0c: transport manipulations must reach the SDK device.
+  window.__encorePlayerCalls = { pause: 0, resume: 0, volumes: [] }
   class MockSpotifyPlayer {
     constructor(options) {
       this.options = options
@@ -233,7 +235,16 @@ function installMockSpotifySdk() {
       window.__encoreDisconnected = true
       this.emit('disconnected')
     }
-    setVolume() {
+    pause() {
+      window.__encorePlayerCalls.pause += 1
+      return Promise.resolve()
+    }
+    resume() {
+      window.__encorePlayerCalls.resume += 1
+      return Promise.resolve()
+    }
+    setVolume(volume) {
+      window.__encorePlayerCalls.volumes.push(volume)
       return Promise.resolve()
     }
   }
@@ -283,6 +294,47 @@ async function mockSpotify(context, code, outcome = 'approve') {
   await context.addCookies([
     { name: 'e2e-code', value: outcome === 'deny' ? 'deny' : code, url: base },
   ])
+}
+
+// A valid silent WAV so the guest preview tier really plays in the browser
+// (CSP media-src now allow-lists https://p.scdn.co — issue #163).
+function silentWav() {
+  const sampleRate = 8000
+  const data = Buffer.alloc(1600)
+  const header = Buffer.alloc(44)
+  header.write('RIFF', 0)
+  header.writeUInt32LE(36 + data.length, 4)
+  header.write('WAVEfmt ', 8)
+  header.writeUInt32LE(16, 16)
+  header.writeUInt16LE(1, 20)
+  header.writeUInt16LE(1, 22)
+  header.writeUInt32LE(sampleRate, 24)
+  header.writeUInt32LE(sampleRate * 2, 28)
+  header.writeUInt16LE(2, 32)
+  header.writeUInt16LE(16, 34)
+  header.write('data', 36)
+  header.writeUInt32LE(data.length, 40)
+  return Buffer.concat([header, data])
+}
+
+// React-controlled range inputs are driven through the native value setter so
+// onChange fires deterministically in both Chromium and Firefox.
+async function setSliderVolume(page, percent) {
+  await page.getByLabel('Player volume').evaluate((element, value) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    setter.call(element, String(value))
+    element.dispatchEvent(new Event('input', { bubbles: true }))
+    element.dispatchEvent(new Event('change', { bubbles: true }))
+  }, percent)
+}
+
+// Account-scoped telemetry read-back; actor classes are server-derived.
+async function readPlaybackEvents(page) {
+  const data = await page.evaluate(async () => {
+    const response = await fetch('/api/playback/events')
+    return response.json()
+  })
+  return data.events ?? []
 }
 
 try {
@@ -343,11 +395,9 @@ try {
   await hostPage.getByRole('button', { name: 'Steel DJ', exact: true }).waitFor()
   await hostPage.getByText('Steel DJ’s mix').waitFor()
 
-  await hostPage.locator('nav').getByRole('button', { name: 'Profile & DJs', exact: true }).click()
-  await hostPage.getByRole('button', { name: 'Delete' }).click()
-  await hostPage.getByText('DJ deleted.').waitFor()
-  await hostPage.getByText(/0 \/ 3 DJ slots used/).waitFor()
-
+  // MU0c: the room stays hosted by the custom DJ (issue #139); the deletion
+  // coverage moves later in the journey, after the guest context has asserted
+  // Steel DJ hosting.
   await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
 
   // Room entry: seed the opener with a resolved real track (MU0a flow)
@@ -359,11 +409,16 @@ try {
 
   await hostPage.getByRole('button', { name: 'Roxy', exact: true }).click()
   await hostPage.getByText('Room DJ set to Roxy.').waitFor()
+  // Issue #139: the room is hosted by the custom DJ for the guest journey.
+  await hostPage.getByRole('button', { name: 'Steel DJ', exact: true }).click()
+  await hostPage.getByText('Room DJ set to Steel DJ.').waitFor()
   await hostPage.getByRole('button', { name: 'Ask DJ for next' }).click()
   await hostPage.getByText('Model insight · grounded evidence').waitFor()
   await hostPage.getByText('Builds from your shared ListenBrainz evidence.').waitFor()
   await hostPage.getByText('Evidence: lb-1').waitFor()
-  await hostPage.getByText('Resolved on Spotify').waitFor()
+  // MU0c added a hero attribution badge with the same text; scope this
+  // assertion to the recommendation card it belongs to.
+  await hostPage.locator('.recommendation').getByText('Resolved on Spotify').waitFor()
   assert.equal(
     modelBody.includes('Spotify Song'),
     false,
@@ -376,7 +431,7 @@ try {
   )
   await hostPage.getByRole('button', { name: 'Queue Sun Room' }).click()
   await hostPage
-    .getByText('Roxy announcing Sun Room: Builds from your shared ListenBrainz evidence.')
+    .getByText('Steel DJ announcing Sun Room: Builds from your shared ListenBrainz evidence.')
     .waitFor()
   await hostPage.getByText('Playing via Spotify Web Playback (Premium)').waitFor()
   await hostPage.locator('.hero h1').getByText('Sun Room').waitFor()
@@ -391,16 +446,54 @@ try {
     'the SDK must receive the session-bound player token from the API',
   )
 
+  // Review HIGH 2 (PR #172): queuing a DJ recommendation moves the room off
+  // the current track, so the Queue path must emit a host-class 'skip' for
+  // the departed track — the same manipulation the Next button's change()
+  // emits. The telemetry POST is fire-and-forget, so poll briefly for it.
+  let queueEvents = await readPlaybackEvents(hostPage)
+  const departedSkipRecorded = () =>
+    queueEvents.some(
+      (event) =>
+        event.kind === 'skip' && event.actorClass === 'host' && event.trackId === 'sp-red-1',
+    )
+  for (let attempt = 0; attempt < 10 && !departedSkipRecorded(); attempt += 1) {
+    await hostPage.waitForTimeout(200)
+    queueEvents = await readPlaybackEvents(hostPage)
+  }
+  assert.ok(
+    departedSkipRecorded(),
+    'queuing a DJ recommendation must emit a host-class skip for the departed track, got: ' +
+      JSON.stringify(
+        queueEvents.map((event) => `${event.actorClass}:${event.kind}:${event.trackId}`),
+      ),
+  )
+
   await hostPage.getByRole('button', { name: 'DJ voice: On' }).click()
   await hostPage.getByRole('button', { name: 'DJ voice: Off' }).waitFor()
   await hostPage.getByRole('button', { name: 'DJ voice: Off' }).click()
   await hostPage.getByRole('button', { name: 'DJ voice: On' }).waitFor()
 
+  // MU0c: host transport controls drive the connected SDK device and emit
+  // actor-attributed telemetry through the room events endpoint.
+  await hostPage.getByRole('button', { name: 'Ⅱ Pause' }).click()
+  await hostPage.getByRole('button', { name: '▶ Resume' }).waitFor()
+  await hostPage.getByRole('button', { name: '▶ Resume' }).click()
+  await hostPage.getByRole('button', { name: 'Ⅱ Pause' }).waitFor()
+  await setSliderVolume(hostPage, 40)
+  await hostPage.waitForTimeout(700) // let the debounced volume telemetry fire
+  const hostCalls = await hostPage.evaluate(() => window.__encorePlayerCalls)
+  assert.ok(hostCalls.pause >= 1, 'pausing must reach the SDK device')
+  assert.ok(hostCalls.resume >= 1, 'resuming must reach the SDK device')
+  assert.ok(
+    hostCalls.volumes.includes(0.4),
+    'the volume slider must scale to a player fraction, got: ' + JSON.stringify(hostCalls.volumes),
+  )
+
   // Honest playback tiers replace the removed synth loop
-  await hostPage.getByRole('button', { name: '▶ Play' }).click()
-  await hostPage.getByRole('button', { name: /Stop/ }).waitFor()
-  await hostPage.getByRole('button', { name: /Stop/ }).click()
+  await hostPage.getByRole('button', { name: '■ Stop' }).click()
   await hostPage.getByRole('button', { name: '▶ Play' }).waitFor()
+  await hostPage.getByRole('button', { name: '▶ Play' }).click()
+  await hostPage.getByText('Playing via Spotify Web Playback (Premium)').waitFor()
 
   await hostPage.getByRole('button', { name: /Copy invite|Invite friends/ }).click()
   const inviteValue = await hostPage.locator('.invite input').inputValue()
@@ -409,18 +502,42 @@ try {
 
   const guestContext = await browser.newContext({ viewport: { width: 390, height: 844 } })
   await mockSpotify(guestContext, 'guest')
+  // MU0c / issue #163: guests play verified Audio Preview Clips. The route
+  // serves a real silent WAV so the media element actually starts in-browser.
+  await guestContext.route('https://p.scdn.co/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'audio/wav', body: silentWav() }),
+  )
   const guestPage = await guestContext.newPage()
   await guestPage.goto(`${base}/#invite=${invite}`)
   await guestPage.getByRole('link', { name: /Continue with Spotify/ }).click()
   await guestPage.getByText('Guest Account').waitFor({ state: 'attached' })
   await guestPage.getByText('Make a request').waitFor()
-  await guestPage.getByText(/Host selection/).waitFor()
-  assert.equal(await guestPage.getByRole('button', { name: '▶ Play' }).count(), 0)
+  // Issue #139: the guest sees the room hosted by the custom DJ.
+  await guestPage.getByText(/Host selection · Steel DJ/).waitFor()
+  await guestPage.locator('.hero h1').getByText('Sun Room').waitFor()
+  await guestPage.getByText('Steel DJ’s mix').waitFor()
   assert.equal(await guestPage.getByRole('button', { name: 'Ask DJ for next' }).count(), 0)
+  assert.equal(await guestPage.getByRole('button', { name: 'Next ↠' }).count(), 0)
   assert.equal(
     await guestPage.getByRole('button', { name: /Copy invite|Invite friends/ }).count(),
     0,
   )
+
+  // MU0c: guests control their own preview playback with honest tier labels;
+  // the room queue stays host-authoritative.
+  await guestPage.getByRole('button', { name: '▶ Play' }).click()
+  await guestPage.getByText('Playing Spotify Audio Preview Clip (30s fallback)').waitFor()
+  await guestPage.getByRole('button', { name: 'Ⅱ Pause' }).click()
+  await guestPage.getByRole('button', { name: '▶ Resume' }).waitFor()
+  await guestPage.getByRole('button', { name: '▶ Resume' }).click()
+  await guestPage.getByRole('button', { name: 'Ⅱ Pause' }).waitFor()
+  await setSliderVolume(guestPage, 55)
+  await guestPage.waitForTimeout(700) // let the debounced volume telemetry fire
+  await guestPage.getByRole('button', { name: 'Skip' }).click()
+  await guestPage
+    .getByText('Skipped on your device. Only the host can change the room track.')
+    .waitFor()
+  await guestPage.getByRole('button', { name: '▶ Play' }).waitFor()
   // Guest requests go through real-track resolution (MU0a flow)
   await guestPage.getByLabel('Request title').fill('Red Lights')
   await guestPage.getByLabel('Request artist').fill('The Afterhours')
@@ -445,6 +562,33 @@ try {
   await hostPage.getByRole('button', { name: 'Next ↠' }).click()
   await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
 
+  // MU0e: manipulations are recorded against the acting account with
+  // server-derived actor classes; the UI never asserts its own actor class.
+  const guestEvents = await readPlaybackEvents(guestPage)
+  for (const kind of ['play', 'pause', 'resume', 'volume', 'skip', 'request']) {
+    assert.ok(
+      guestEvents.some((event) => event.kind === kind && event.actorClass === 'guest'),
+      `guest telemetry must include a guest-class ${kind} event, got: ` +
+        JSON.stringify(guestEvents.map((event) => `${event.actorClass}:${event.kind}`)),
+    )
+  }
+  const hostEvents = await readPlaybackEvents(hostPage)
+  for (const kind of ['play', 'pause', 'resume', 'volume', 'skip', 'accept']) {
+    assert.ok(
+      hostEvents.some((event) => event.kind === kind && event.actorClass === 'host'),
+      `host telemetry must include a host-class ${kind} event, got: ` +
+        JSON.stringify(hostEvents.map((event) => `${event.actorClass}:${event.kind}`)),
+    )
+  }
+
+  // Custom DJ deletion coverage, now with a live room hosted by Steel DJ.
+  await hostPage.locator('nav').getByRole('button', { name: 'Profile & DJs', exact: true }).click()
+  await hostPage.getByRole('button', { name: 'Delete' }).click()
+  await hostPage.getByText('DJ deleted.').waitFor()
+  await hostPage.getByText(/0 \/ 3 DJ slots used/).waitFor()
+  await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
+  await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
+
   // MU0b: a pre-scope-expansion session gets honest labelling and a re-consent prompt,
   // and room exit disposes the SDK device cleanly.
   const scopedContext = await browser.newContext({ viewport: { width: 1200, height: 900 } })
@@ -461,7 +605,9 @@ try {
   await scopedPage.locator('.hero h1').getByText('Red Lights').waitFor()
   await scopedPage.waitForFunction(() => window.__encorePlayerToken === 'at-scoped')
   await scopedPage.getByRole('button', { name: '▶ Play' }).click()
-  await scopedPage.getByText('Playing Spotify Audio Preview Clip (30s fallback)').waitFor()
+  // MU0c / issue #163: with preview media blocked, the UI degrades honestly
+  // instead of reporting unverified playback; the re-consent offer survives.
+  await scopedPage.getByText('Audio preview could not load; playback unavailable').waitFor()
   await scopedPage.getByRole('link', { name: /Update Spotify permissions/ }).waitFor()
   await scopedPage.getByRole('button', { name: 'End party' }).click()
   await scopedPage.getByText('Party closed. The link has expired.').waitFor()
@@ -533,6 +679,14 @@ try {
   await demoPage.locator('.hero h1').getByText('Solar Echoes').waitFor()
   await demoPage.getByRole('button', { name: '▶ Play' }).click()
   await demoPage.getByText('Playing in Evaluator Demo Mode (Simulated Spotify Playback)').waitFor()
+  // MU0c: simulated demo playback is labelled honestly and is not controllable.
+  assert.equal(
+    await demoPage.getByRole('button', { name: 'Ⅱ Pause' }).isDisabled(),
+    true,
+    'simulated demo playback must not pretend to be controllable',
+  )
+  await demoPage.getByRole('button', { name: '■ Stop' }).click()
+  await demoPage.getByRole('button', { name: '▶ Play' }).waitFor()
   assert.ok(demoTokenRefusals >= 1, 'demo sessions must be refused player tokens honestly')
   assert.equal(
     await demoPage.evaluate(() => window.Spotify),
@@ -541,7 +695,7 @@ try {
   )
 
   console.log(
-    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, playlist browse-and-seed with deletion controls, evaluator demo mode',
+    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, host and guest transport controls with actor-attributed telemetry, verified guest preview clips, honest preview degradation, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, playlist browse-and-seed with deletion controls, evaluator demo mode',
   )
   await Promise.all([
     hostContext.close(),

@@ -20,13 +20,24 @@ import {
   type Recommendation,
   type UserProfile,
   type CustomDj,
+  type PlaybackEventKind,
 } from '@encore/contracts'
 import {
   connectSpotifyPlayer,
   initiateTrackPlayback,
+  initiatePreviewPlayback,
   SPOTIFY_RECONSENT_PATH,
+  DEFAULT_PLAYER_VOLUME,
+  type PlaybackResult,
   type SpotifyPlayerHandle,
 } from './spotify-player'
+import {
+  emitPlaybackEvent,
+  togglePauseResume,
+  applyTransportVolume,
+  createDebouncedEmitter,
+  VOLUME_TELEMETRY_DEBOUNCE_MS,
+} from './transport'
 import {
   formatAnnouncement,
   playAnnouncement,
@@ -50,6 +61,7 @@ import {
   playlistTrackToRoomTrack,
   recommendationEvidenceLabel,
   recommendationSourceLabel,
+  spotifyTrackUrl,
 } from './logic'
 
 type Keys = { guest: string; host?: string }
@@ -174,11 +186,36 @@ export default function Home() {
   const [editDjStyle, setEditDjStyle] = useState('')
   const [updatingDj, setUpdatingDj] = useState(false)
   const trackPlaybackStop = useRef<(() => void) | null>(null)
+  // MU0c: transport state for the active playback session (the host's SDK
+  // device or a verified preview element). Simulated demo sessions carry no
+  // controls and the UI never pretends otherwise.
+  const playbackRef = useRef<PlaybackResult | null>(null)
+  const lastPlayedTrackId = useRef<string | null>(null)
+  const [paused, setPaused] = useState(false)
+  const [transportReady, setTransportReady] = useState(false)
+  const [volume, setVolume] = useState(() => Math.round(DEFAULT_PLAYER_VOLUME * 100))
   const queueGeneration = useRef(0)
   // MU0b: the host's in-browser Web Playback SDK device, when one is connected.
   const spotifyDeviceId = useRef<string | null>(null)
   const [needsReconsent, setNeedsReconsent] = useState(false)
   const guest = !!keys && !keys.host
+  // Volume drags are coalesced into one telemetry event per manipulation.
+  const volumeTelemetry = useRef(
+    createDebouncedEmitter(() => {
+      const activeKeys = keysRef.current
+      const trackId = lastPlayedTrackId.current
+      if (!activeKeys || !trackId) return
+      void emitPlaybackEvent(activeKeys, 'volume', trackId)
+    }, VOLUME_TELEMETRY_DEBOUNCE_MS),
+  ).current
+  // MU0e telemetry: the UI reports only the manipulation kind and the track
+  // reference; the acting account and actor class are derived server-side.
+  function emitManipulation(kind: PlaybackEventKind, trackId?: string) {
+    const activeKeys = keysRef.current
+    const target = trackId ?? lastPlayedTrackId.current ?? partyRef.current?.currentTrack?.id
+    if (!activeKeys || !target) return
+    void emitPlaybackEvent(activeKeys, kind, target)
+  }
   const activeDj = party?.dj ?? selectedDj
   const currentTrack = party?.currentTrack ?? null
   const requestTracks = party?.requestTracks ?? []
@@ -260,6 +297,17 @@ export default function Home() {
       spotifyDeviceId.current = null
     }
   }, [session, keys])
+
+  // MU0c: guests play preview clips on their own device; when the host moves
+  // the room on, the guest's local session is stale and must stop honestly.
+  const currentTrackId = currentTrack?.id ?? null
+  useEffect(() => {
+    if (!guest || !playing || !currentTrackId) return
+    if (lastPlayedTrackId.current !== currentTrackId) {
+      stopPlayback()
+      setPlaybackStatus('')
+    }
+  }, [currentTrackId, playing, guest])
 
   useEffect(() => {
     if (session !== 'signed-in' || tab !== 'listening') return
@@ -346,12 +394,32 @@ export default function Home() {
   function stopPlayback() {
     trackPlaybackStop.current?.()
     trackPlaybackStop.current = null
+    playbackRef.current = null
+    lastPlayedTrackId.current = null
+    volumeTelemetry.cancel()
     setPlaying(false)
+    setPaused(false)
+    setTransportReady(false)
     setNeedsReconsent(false)
   }
 
-  // Honest playback tiers only: Spotify Web Playback first, then preview clips.
-  async function playTrack(track: RoomTrack) {
+  // Wires the transport state for an active playback session. Only sessions
+  // exposing pause/resume/setVolume are controllable — demo playback is not.
+  function applyPlaybackResult(result: PlaybackResult, trackId: string) {
+    playbackRef.current = result
+    lastPlayedTrackId.current = trackId
+    trackPlaybackStop.current = result.stop ?? null
+    setPlaying(result.playing)
+    setPaused(false)
+    setTransportReady(!!(result.pause && result.resume && result.setVolume))
+    setPlaybackStatus(result.label)
+    setNeedsReconsent(result.needsReconsent === true)
+  }
+
+  // Host playback tiers: Spotify Web Playback first, then the verified preview
+  // clip, then an honest unavailable label. 'play' telemetry fires only for an
+  // explicit user action — room transitions record their own server-side events.
+  async function playTrack(track: RoomTrack, emitPlay = true) {
     cancelAnnouncement()
     setIsAnnouncing(false)
     stopPlayback()
@@ -362,14 +430,56 @@ export default function Home() {
         previewUrl: track.previewUrl,
         deviceId: spotifyDeviceId.current,
       })
-      trackPlaybackStop.current = result.stop ?? null
-      setPlaying(result.playing)
-      setPlaybackStatus(result.label)
-      setNeedsReconsent(result.needsReconsent === true)
+      applyPlaybackResult(result, track.id)
+      if (result.playing && emitPlay) emitManipulation('play', track.id)
     } catch {
       setPlaybackStatus('')
       tell('Audio could not start.')
     }
+  }
+
+  // Guest tier (MU0c): a verified Audio Preview Clip on the guest's own device,
+  // degrading to an honest unavailable label. Guests never touch the SDK or the
+  // host play endpoint.
+  async function playGuestPreview(track: RoomTrack) {
+    cancelAnnouncement()
+    setIsAnnouncing(false)
+    stopPlayback()
+    setPlaybackStatus('Starting playback…')
+    const result = await initiatePreviewPlayback(track.previewUrl)
+    applyPlaybackResult(result, track.id)
+    if (result.playing) emitManipulation('play', track.id)
+  }
+
+  async function togglePlayPause(track: RoomTrack) {
+    if (!playing) {
+      if (guest) await playGuestPreview(track)
+      else await playTrack(track)
+      return
+    }
+    const nextPaused = await togglePauseResume(playbackRef.current, paused, (kind) =>
+      emitManipulation(kind),
+    )
+    if (nextPaused === null) {
+      tell('This playback session cannot be controlled.')
+      return
+    }
+    setPaused(nextPaused)
+  }
+
+  function onVolumeChange(percent: number) {
+    setVolume(percent)
+    void applyTransportVolume(playbackRef.current, percent).then((applied) => {
+      if (applied) volumeTelemetry.schedule()
+    })
+  }
+
+  // Guest skip is honest and local-only: only the host can move the room on.
+  function skipLocalPlayback() {
+    emitManipulation('skip')
+    stopPlayback()
+    setPlaybackStatus('')
+    tell('Skipped on your device. Only the host can change the room track.')
   }
 
   async function change(track: RoomTrack, options?: { newDj?: string }) {
@@ -377,10 +487,14 @@ export default function Home() {
     cancelAnnouncement()
     setIsAnnouncing(false)
     setIsQueuing(false)
+    // Moving off the current track is a host 'skip' manipulation; the
+    // transition itself ('play'/'accept') is recorded server-side.
+    const previous = partyRef.current?.currentTrack
+    if (keysRef.current?.host && previous) emitManipulation('skip', previous.id)
     stopPlayback()
     setPlaybackStatus('')
     setRecommendation(undefined)
-    if (playing) void playTrack(track)
+    if (playing) void playTrack(track, false)
     const activeKeys = keysRef.current
     if (activeKeys?.host) {
       try {
@@ -468,8 +582,7 @@ export default function Home() {
     cancelAnnouncement()
     setIsAnnouncing(false)
     setIsQueuing(false)
-    trackPlaybackStop.current?.()
-    trackPlaybackStop.current = null
+    stopPlayback()
     try {
       await call('party', keys, undefined, 'DELETE')
       setKeys(undefined)
@@ -856,7 +969,7 @@ export default function Home() {
             </span>
           </div>
         </section>
-        <footer>Original browser music · Shared moments · Your room</footer>
+        <footer>Real Spotify tracks · Shared moments · Your room</footer>
       </main>
     )
 
@@ -1303,6 +1416,11 @@ export default function Home() {
             <p>Loading listening room…</p>
           ) : party && currentTrack ? (
             <section className="hero">
+              <div className="art large" aria-hidden="true">
+                <div />
+                <i />
+                <small>SPOTIFY</small>
+              </div>
               <div className="now">
                 <span className="eyebrow">
                   <i className={playing ? 'live' : ''} />{' '}
@@ -1310,53 +1428,80 @@ export default function Home() {
                 </span>
                 <h1>{currentTrack.title}</h1>
                 <h2>{currentTrack.artist}</h2>
+                <p className="spotify-resolved-badge">
+                  <a
+                    href={spotifyTrackUrl(currentTrack.uri)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Resolved on Spotify ↗
+                  </a>
+                </p>
                 <div className="controls">
-                  {guest ? (
-                    <p>Audio plays on the host’s browser. Request a track below.</p>
-                  ) : (
-                    <>
-                      <button
-                        className="play"
-                        onClick={() => {
-                          if (playing) stopPlayback()
-                          else void playTrack(currentTrack)
-                        }}
-                      >
-                        {playing ? 'Ⅱ  Stop' : '▶  Play'}
-                      </button>
-                      <button
-                        className="next"
-                        disabled={!next}
-                        onClick={() => next && change(next)}
-                      >
-                        Next ↠
-                      </button>
-                      <button
-                        type="button"
-                        className="pill voice-toggle"
-                        aria-pressed={voiceEnabled}
-                        onClick={() => {
-                          const nextVoice = !voiceEnabled
-                          setVoiceEnabled(nextVoice)
-                          if (!nextVoice) {
-                            cancelAnnouncement()
-                            setIsAnnouncing(false)
-                          }
-                        }}
-                      >
-                        DJ voice: {voiceEnabled ? 'On' : 'Off'}
-                      </button>
-                      {playbackStatus && (
-                        <span className="playback-status" role="status">
-                          <small>{playbackStatus}</small>
-                        </span>
-                      )}
-                      {needsReconsent && (
-                        <a className="reconsent" href={SPOTIFY_RECONSENT_PATH}>
-                          Update Spotify permissions <span aria-hidden="true">↗</span>
-                        </a>
-                      )}
-                    </>
+                  <button
+                    className="play"
+                    disabled={playing && !transportReady}
+                    onClick={() => void togglePlayPause(currentTrack)}
+                  >
+                    {!playing ? '▶  Play' : paused ? '▶  Resume' : 'Ⅱ  Pause'}
+                  </button>
+                  {playing && (
+                    <button className="pill" onClick={stopPlayback}>
+                      ■ Stop
+                    </button>
+                  )}
+                  {!guest && (
+                    <button className="next" disabled={!next} onClick={() => next && change(next)}>
+                      Next ↠
+                    </button>
+                  )}
+                  {guest && (
+                    <button className="next" disabled={!playing} onClick={skipLocalPlayback}>
+                      Skip
+                    </button>
+                  )}
+                  <label className="volume">
+                    Volume
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={volume}
+                      aria-label="Player volume"
+                      disabled={!playing || !transportReady}
+                      onChange={(e) => onVolumeChange(Number(e.target.value))}
+                    />
+                  </label>
+                  {!guest && (
+                    <button
+                      type="button"
+                      className="pill voice-toggle"
+                      aria-pressed={voiceEnabled}
+                      onClick={() => {
+                        const nextVoice = !voiceEnabled
+                        setVoiceEnabled(nextVoice)
+                        if (!nextVoice) {
+                          cancelAnnouncement()
+                          setIsAnnouncing(false)
+                        }
+                      }}
+                    >
+                      DJ voice: {voiceEnabled ? 'On' : 'Off'}
+                    </button>
+                  )}
+                  {playbackStatus && (
+                    <span className="playback-status" role="status">
+                      <small>{playbackStatus}</small>
+                    </span>
+                  )}
+                  {needsReconsent && (
+                    <a className="reconsent" href={SPOTIFY_RECONSENT_PATH}>
+                      Update Spotify permissions <span aria-hidden="true">↗</span>
+                    </a>
+                  )}
+                  {guest && (
+                    <small>Previews play on your device · the host controls the room queue.</small>
                   )}
                 </div>
                 {announcement && (
@@ -1454,10 +1599,7 @@ export default function Home() {
                       {recommendation.spotifyUri && (
                         <p className="spotify-resolved-badge">
                           <a
-                            href={
-                              'https://open.spotify.com/track/' +
-                              recommendation.spotifyUri.replace(/^spotify:track:/, '')
-                            }
+                            href={spotifyTrackUrl(recommendation.spotifyUri)}
                             target="_blank"
                             rel="noopener noreferrer"
                           >
@@ -1496,6 +1638,16 @@ export default function Home() {
                                 playAnnouncement: (opts) => playAnnouncement(opts),
                                 isStale: () => queueGeneration.current !== gen,
                                 changeTrack: async () => {
+                                  // Moving off the current track is a host
+                                  // 'skip' manipulation, matching the change()
+                                  // path; 'accept' stays server-recorded. Emitted
+                                  // here so it only fires when the transition
+                                  // actually proceeds past the staleness and
+                                  // announcement guards (review HIGH 2, #172).
+                                  const previous = partyRef.current?.currentTrack
+                                  if (keysRef.current?.host && previous) {
+                                    emitManipulation('skip', previous.id)
+                                  }
                                   setRecommendation(undefined)
                                   const activeKeys = keysRef.current
                                   if (activeKeys?.host) {
@@ -1531,8 +1683,10 @@ export default function Home() {
                                 onStatus: (status) => setPlaybackStatus(status),
                               })
 
-                              if (result.success && result.stopHandle) {
-                                trackPlaybackStop.current = result.stopHandle
+                              if (result.success && result.playback) {
+                                // Transport state follows the transition; no 'play'
+                                // telemetry here — the server records 'accept'.
+                                applyPlaybackResult(result.playback, recommendedTrack.id)
                               }
                             } finally {
                               setIsAnnouncing(false)
@@ -1597,6 +1751,7 @@ export default function Home() {
                     {track.title}
                     <small>{track.artist}</small>
                   </span>
+                  <small className="style">Spotify</small>
                   {track.genre && <small className="style">{track.genre}</small>}
                   <b>{guest ? 'Requested' : 'Play next ↗'}</b>
                 </button>

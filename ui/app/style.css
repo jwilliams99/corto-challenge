@@ -212,6 +212,17 @@ h2 {
   margin-left: 10px;
   color: #c9c3c7;
 }
+.volume {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #c9c3c7;
+}
+.volume input {
+  width: 110px;
+  accent-color: var(--accent);
+}
 .columns {
   display: grid;
   grid-template-columns: 32% 1fr;
@@ -534,6 +545,11 @@ small {
   .controls small,
   .style {
     display: none;
+  }
+  /* MU0c (issue #163): the honest playback-tier label is meaningful content,
+     not decoration — it stays visible on mobile viewports. */
+  .controls .playback-status small {
+    display: inline;
   }
   .track {
     gap: 9px;
