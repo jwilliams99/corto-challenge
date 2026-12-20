@@ -463,7 +463,7 @@ try {
   // MU0c / issue #163: guests play verified Audio Preview Clips. The route
   // serves a real silent WAV so the media element actually starts in-browser.
   await guestContext.route('https://p.scdn.co/**', (route) =>
-    route.fulfil({ status: 200, contentType: 'audio/wav', body: silentWav() }),
+    route.fulfill({ status: 200, contentType: 'audio/wav', body: silentWav() }),
   )
   const guestPage = await guestContext.newPage()
   await guestPage.goto(`${base}/#invite=${invite}`)
