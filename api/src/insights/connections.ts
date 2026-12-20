@@ -24,6 +24,29 @@ function normalise(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, ' ')
 }
 
+// Placeholder or multi-credit strings that must not establish a credit match
+// on their own — they are too ambiguous to verify a shared principal artist.
+const AMBIGUOUS_ARTIST_CREDITS = new Set([
+  '',
+  'various artists',
+  'various artist',
+  'unknown',
+  'unknown artist',
+  'n/a',
+  'na',
+  '[unknown]',
+  'artist',
+])
+
+function isAmbiguousArtistCredit(value: string): boolean {
+  const normalised = normalise(value)
+  if (!normalised || AMBIGUOUS_ARTIST_CREDITS.has(normalised)) return true
+  // Multi-credit separators without a single verified principal.
+  if (/\b(feat\.?|ft\.?|featuring)\b/i.test(value)) return true
+  if (/[;&/]|\band\b/i.test(normalised)) return true
+  return false
+}
+
 /**
  * Deterministic, order-independent link key for a pair of track IDs and a
  * connection kind. Sorting the IDs keeps reverse direction identical.
@@ -59,7 +82,13 @@ function describe(kind: TrackConnection['kind'], target: RoomTrack, candidate: R
 function strongestKind(target: RoomTrack, candidate: RoomTrack): TrackConnection['kind'] | null {
   const targetArtist = normalise(target.artist)
   const candidateArtist = normalise(candidate.artist)
-  if (targetArtist && candidateArtist && targetArtist === candidateArtist) {
+  if (
+    targetArtist &&
+    candidateArtist &&
+    targetArtist === candidateArtist &&
+    !isAmbiguousArtistCredit(target.artist) &&
+    !isAmbiguousArtistCredit(candidate.artist)
+  ) {
     return 'artist_credit_match'
   }
   if (genresBridge(target.genre, candidate.genre)) {

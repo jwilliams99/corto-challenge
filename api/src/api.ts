@@ -365,6 +365,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     const byId = new Map(records.map((record) => [record.id, record]))
     const currentRecord = byId.get(currentRoom.currentTrack)
     return partySchema.parse({
+      id: currentRoom.id,
       current: currentRoom.currentTrack,
       currentTrack: currentRecord ? toRoomTrack(currentRecord) : null,
       dj: currentRoom.dj,
@@ -375,6 +376,46 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         .map(toRoomTrack),
       revision: currentRoom.revision,
     })
+  }
+  // Resolve the room being viewed for connection discovery. Prefer party auth
+  // capability and/or an explicit roomId; never pick an arbitrary owner room.
+  const resolvePartyRoom = async (
+    req: Request,
+    accountId: string,
+    roomId?: string,
+  ): Promise<RoomRecord | null> => {
+    const nowMs = clock()
+    await roomRepo.sweepExpired(nowMs)
+    const capability = req.headers.get('authorization')?.match(/^Bearer ([\w-]{32})$/)?.[1]
+    let room: RoomRecord | null = null
+
+    if (capability) {
+      const validInvitation = await invitationRepo.findValidInvitation(capability, nowMs)
+      if (validInvitation) {
+        room = await roomRepo.findById(validInvitation.roomId, nowMs)
+      } else {
+        const ownerRoom = await roomRepo.findByGuestKey(capability, nowMs)
+        if (ownerRoom && ownerRoom.ownerId === accountId) room = ownerRoom
+      }
+    }
+
+    if (roomId) {
+      const byId = await roomRepo.findById(roomId, nowMs)
+      if (!byId) return null
+      if (room && room.id !== byId.id) return null
+      room = room ?? byId
+    }
+
+    if (!room) return null
+
+    if (room.ownerId === accountId) return room
+    const members = await invitationRepo.findMembershipsByRoom(room.id)
+    if (members.some((member) => member.accountId === accountId)) return room
+    if (capability) {
+      const invitation = await invitationRepo.findValidInvitation(capability, nowMs)
+      if (invitation && invitation.roomId === room.id) return room
+    }
+    return null
   }
   // Recommendation responses are recorded as pending acceptances for the room
   // before they are returned, so POST /api/party/current can attribute them.
@@ -919,10 +960,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           })
         }
 
-        const nowMs = clock()
-        await roomRepo.sweepExpired(nowMs)
-        const ownerRooms = await roomRepo.findActiveByOwner(account.id, nowMs)
-        const room = ownerRooms.length > 0 ? ownerRooms[ownerRooms.length - 1]! : null
+        const room = await resolvePartyRoom(req, account.id, connectionRequest.roomId)
         if (!room) return missing()
 
         const records = await roomTrackRepo.findByRoom(room.id)

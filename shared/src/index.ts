@@ -76,6 +76,9 @@ export const updateCurrentSchema = z
   .strict()
 export const partySchema = z
   .object({
+    // Stable room id so room-scoped clients (insights, telemetry) target the
+    // viewed party rather than an owner-wide newest-room heuristic.
+    id: z.string().min(1).max(64),
     current: z.string().min(1).max(64),
     currentTrack: roomTrackSchema.nullable(),
     dj: djNameSchema,
@@ -474,6 +477,8 @@ export const insightRequestSchema = z.discriminatedUnion('kind', [
     .object({
       kind: z.literal('connection'),
       currentTrackId: z.string().max(64),
+      // Room ids are opaque base64url tokens (not RFC UUIDs).
+      roomId: z.string().min(1).max(64).optional(),
       excludeKeys: z.array(z.string().max(128)).optional(),
     })
     .strict(),

@@ -302,9 +302,9 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 | Evidence required                                        | Merge unit | Current state        |
 | -------------------------------------------------------- | ---------- | -------------------- |
 | Fact-checking verifier rejects false artist/genre claims | MU1        | 🟢 Complete          |
-| Musical DNA private insight in Listening view            | MU2        | 🟡 In Progress       |
+| Musical DNA private insight in Listening view            | MU2        | 🟢 Complete          |
 | Verified unexpected connection discovery                 | MU3        | 🟡 In Progress       |
-| Offline DJ evaluation harness and frozen benchmarks      | MU4        | 🟡 In Progress       |
+| Offline DJ evaluation harness and frozen benchmarks      | MU4        | 🟢 Complete          |
 | Listening event timestamp persistence & UTC windows      | MU5        | 📝 Pending Approval  |
 | Private authenticated Q&A endpoint                       | MU6        | ⏸️ On Hold (Roadmap) |
 | Multi-participant consensual room taste reading          | MU7        | 📝 Pending Approval  |

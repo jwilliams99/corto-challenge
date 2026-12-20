@@ -136,6 +136,7 @@ test('room and change schemas carry resolved tracks and accept any DJ name', () 
 
 test('party schema carries resolved track metadata beside queue IDs', () => {
   const party = partySchema.parse({
+    id: 'room-abc',
     current: 'sp-123',
     currentTrack: resolvedTrack,
     dj: 'Steel DJ',
@@ -143,10 +144,12 @@ test('party schema carries resolved track metadata beside queue IDs', () => {
     requestTracks: [{ ...resolvedTrack, id: 'sp-456', uri: 'spotify:track:sp-456' }],
     revision: 2,
   })
+  assert.equal(party.id, 'room-abc')
   assert.equal(party.currentTrack?.title, 'Since U Been Gone')
   assert.equal(party.requestTracks.length, 1)
   assert.equal(
     partySchema.safeParse({
+      id: 'room-abc',
       current: 'sp-123',
       currentTrack: null,
       dj: 'Roxy',
@@ -159,6 +162,18 @@ test('party schema carries resolved track metadata beside queue IDs', () => {
   assert.equal(
     partySchema.safeParse({ current: 'sp-123', dj: 'Roxy', requests: [], revision: 1 }).success,
     false,
+  )
+  assert.equal(
+    partySchema.safeParse({
+      current: 'sp-123',
+      currentTrack: null,
+      dj: 'Roxy',
+      requests: [],
+      requestTracks: [],
+      revision: 1,
+    }).success,
+    false,
+    'party id is required',
   )
 })
 
@@ -665,9 +680,15 @@ test('Phase 8 MU3 track connection schemas validate connection payloads and insi
     insightRequestSchema.parse({
       kind: 'connection',
       currentTrackId: 'sp-red-1',
+      roomId: 'room-abc',
       excludeKeys: ['link-1'],
     }),
-    { kind: 'connection', currentTrackId: 'sp-red-1', excludeKeys: ['link-1'] },
+    {
+      kind: 'connection',
+      currentTrackId: 'sp-red-1',
+      roomId: 'room-abc',
+      excludeKeys: ['link-1'],
+    },
   )
   assert.deepEqual(insightRequestSchema.parse({ kind: 'connection', currentTrackId: 'sp-red-1' }), {
     kind: 'connection',
@@ -687,6 +708,22 @@ test('Phase 8 MU3 track connection schemas validate connection payloads and insi
     insightRequestSchema.safeParse({
       kind: 'connection',
       currentTrackId: 'x'.repeat(65),
+    }).success,
+    false,
+  )
+  assert.equal(
+    insightRequestSchema.safeParse({
+      kind: 'connection',
+      currentTrackId: 'sp-red-1',
+      roomId: '',
+    }).success,
+    false,
+  )
+  assert.equal(
+    insightRequestSchema.safeParse({
+      kind: 'connection',
+      currentTrackId: 'sp-red-1',
+      roomId: 'x'.repeat(65),
     }).success,
     false,
   )

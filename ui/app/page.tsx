@@ -723,9 +723,12 @@ export default function Home() {
 
   // Phase 8 MU3: discover a verified connection from the current track into the
   // room pool. Viewing a connection never mutates the queue; excludeKeys cycle.
+  // Scope the search to the viewed room via party keys and room id (H1).
   async function findAnotherConnection(options: { reset?: boolean } = {}) {
     const track = partyRef.current?.currentTrack
-    if (!track) {
+    const room = partyRef.current
+    const roomKeys = keysRef.current
+    if (!track || !room || !roomKeys?.host) {
       tell('Seed an opener to start the party first.')
       return
     }
@@ -738,9 +741,10 @@ export default function Home() {
       const data = await call<{
         status: string
         connection: TrackConnection | null
-      }>('insights', undefined, {
+      }>('insights', roomKeys, {
         kind: 'connection',
         currentTrackId: track.id,
+        roomId: room.id,
         ...(excludeKeys.length ? { excludeKeys } : {}),
       })
       if (data.status === 'ready' && data.connection) {
@@ -1748,49 +1752,51 @@ export default function Home() {
                     <p className="announcement-text">{announcement}</p>
                   </div>
                 )}
-                <div className="track-connection">
-                  <button
-                    type="button"
-                    className="next"
-                    disabled={connectionBusy || !currentTrack}
-                    onClick={() => void findAnotherConnection({ reset: true })}
-                  >
-                    {connectionBusy ? 'Finding connection…' : 'Find another connection'}
-                  </button>
-                  {connectionStatus === 'exhausted' && (
-                    <p role="status" className="subtle">
-                      No more unvisited connections for this track.
-                    </p>
-                  )}
-                  {connectionError && (
-                    <p role="status" className="subtle">
-                      {connectionError}
-                    </p>
-                  )}
-                  {trackConnection && connectionStatus === 'ready' && (
-                    <div className="connection-card" data-testid="connection-card">
-                      <span className="eyebrow">
-                        {trackConnection.kind.replace(/_/g, ' ')} · verified link
-                      </span>
-                      <h3>{trackConnection.connectedTrack.title}</h3>
-                      <p className="connection-artist">{trackConnection.connectedTrack.artist}</p>
-                      {trackConnection.connectedTrack.genre && (
-                        <p className="connection-genre">
-                          Genre: {trackConnection.connectedTrack.genre}
-                        </p>
-                      )}
-                      <p className="connection-description">{trackConnection.description}</p>
-                      <button
-                        type="button"
-                        className="pill"
-                        disabled={connectionBusy}
-                        onClick={() => void findAnotherConnection()}
-                      >
-                        Next connection
-                      </button>
-                    </div>
-                  )}
-                </div>
+                {!guest && keys?.host && (
+                  <div className="track-connection">
+                    <button
+                      type="button"
+                      className="next"
+                      disabled={connectionBusy || !currentTrack}
+                      onClick={() => void findAnotherConnection({ reset: true })}
+                    >
+                      {connectionBusy ? 'Finding connection…' : 'Find another connection'}
+                    </button>
+                    {connectionStatus === 'exhausted' && (
+                      <p role="status" className="subtle">
+                        No more unvisited connections for this track.
+                      </p>
+                    )}
+                    {connectionError && (
+                      <p role="status" className="subtle">
+                        {connectionError}
+                      </p>
+                    )}
+                    {trackConnection && connectionStatus === 'ready' && (
+                      <div className="connection-card" data-testid="connection-card">
+                        <span className="eyebrow">
+                          {trackConnection.kind.replace(/_/g, ' ')} · verified link
+                        </span>
+                        <h3>{trackConnection.connectedTrack.title}</h3>
+                        <p className="connection-artist">{trackConnection.connectedTrack.artist}</p>
+                        {trackConnection.connectedTrack.genre && (
+                          <p className="connection-genre">
+                            Genre: {trackConnection.connectedTrack.genre}
+                          </p>
+                        )}
+                        <p className="connection-description">{trackConnection.description}</p>
+                        <button
+                          type="button"
+                          className="pill"
+                          disabled={connectionBusy}
+                          onClick={() => void findAnotherConnection()}
+                        >
+                          Next connection
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </section>
           ) : party ? (

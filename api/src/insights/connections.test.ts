@@ -84,6 +84,51 @@ test('unrelated tracks with identical titles are rejected', () => {
   assert.deepEqual(findTrackConnections(target, [sameTitle]), [])
 })
 
+test('ambiguous artist credits never establish an artist_credit_match', () => {
+  // Pair placeholder credits with non-bridging genres so only a false credit
+  // match could produce a connection.
+  const variousA = track({
+    id: 'sp-va-1',
+    title: 'Compilation One',
+    artist: 'Various Artists',
+    genre: 'ambient',
+  })
+  const variousB = track({
+    id: 'sp-va-2',
+    title: 'Compilation Two',
+    artist: 'Various Artists',
+    genre: 'metal',
+  })
+  const unknownA = track({
+    id: 'sp-unk-1',
+    title: 'Mystery A',
+    artist: 'Unknown Artist',
+    genre: 'folk',
+  })
+  const unknownB = track({
+    id: 'sp-unk-2',
+    title: 'Mystery B',
+    artist: 'Unknown Artist',
+    genre: 'jazz',
+  })
+  const featured = track({
+    id: 'sp-feat-1',
+    title: 'Collab Night',
+    artist: 'The Afterhours feat. Mira Lane',
+    genre: 'punk',
+  })
+  const featuredTwin = track({
+    id: 'sp-feat-2',
+    title: 'Collab Dawn',
+    artist: 'The Afterhours feat. Mira Lane',
+    genre: 'classical',
+  })
+
+  assert.deepEqual(findTrackConnections(variousA, [variousB]), [])
+  assert.deepEqual(findTrackConnections(unknownA, [unknownB]), [])
+  assert.deepEqual(findTrackConnections(featured, [featuredTwin]), [])
+})
+
 test('linkKey is identical regardless of track order for bidirectional exclusion', () => {
   const keyAb = generateLinkKey('sp-red-1', 'sp-night-1', 'artist_credit_match')
   const keyBa = generateLinkKey('sp-night-1', 'sp-red-1', 'artist_credit_match')
