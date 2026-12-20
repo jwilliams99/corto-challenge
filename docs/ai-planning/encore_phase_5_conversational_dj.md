@@ -390,16 +390,16 @@ takes the next free number, recording the actual name in its evidence.
 
 - PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### ⚪ 📚 MU0d · Spotify playlist sync, browse and room seeding
+### 🟡 📚 MU0d · Spotify playlist sync, browse and room seeding
 
 ### Status
 
-⚪ Not Started
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P5.0d
-  Status: ⚪ Not Started
+  Status: ⏳ In Progress
   Implementation action: Add `playlist-read-private` to the OAuth scope list (`api/src/auth.ts:199-200`) with the MU0b re-consent path; create reversible migration `0009_spotify_playlists` persisting synced playlists and their track metadata per account (bounded by new shared constants for maximum synced playlists and tracks per playlist); implement `PlaylistRepository` following the Knex and isolated-test-schema patterns; playlist browse UI (the user's playlists and tracks with Spotify attribution); user-driven room and queue seeding from playlist tracks entering the MU0a real-track contract; playlist retention and deletion controls; playlist sync stays display-and-seed only in this MU — model ingestion lands in MU2b behind the kill-switch. Re-present the Decision B terms risk to the owner at this merge-unit gate.
   Verification action: Migration reversibility tests; scope-leak tests (users read only their own playlists); seeding integration tests against the real-track contract; e2e browse-and-seed journey; demo-mode zero-external-call assertion; `npm run check`.
   Evidence: pending
@@ -574,7 +574,7 @@ takes the next free number, recording the actual name in its evidence.
 | Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🟢 Complete    |
 | Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🟢 Complete    |
 | Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | ⚪ Not Started |
-| Playlist sync, browse and room seeding within bounds                              | MU0d       | ⚪ Not Started |
+| Playlist sync, browse and room seeding within bounds                              | MU0d       | 🟡 In Progress |
 | Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | ⚪ Not Started |
 | Persisted party chat with retention and deletion controls                         | MU1b       | ⚪ Not Started |
 | Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started |
