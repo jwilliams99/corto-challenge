@@ -511,7 +511,9 @@ test('migration 0007 expands custom_djs.prompt to accommodate 4000 characters re
     assert.ok(inserted)
     assert.equal(inserted.prompt.length, 4000)
 
-    // Rollback single migration (0007) truncates and alters back to varchar(1000)
+    // Rollback of 0007 truncates and alters back to varchar(1000);
+    // 0008 applied after it, so roll that back first
+    await testDb.migrate.down()
     await testDb.migrate.down()
     const rolledBack = await testDb('custom_djs').where({ id: 'dj_mig_0007' }).first()
     assert.ok(rolledBack)
@@ -523,6 +525,54 @@ test('migration 0007 expands custom_djs.prompt to accommodate 4000 characters re
     const reMigrated = await testDb('custom_djs').where({ id: 'dj_mig_0007' }).first()
     assert.ok(reMigrated)
     assert.equal(reMigrated.prompt.length, 4000)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
+
+test('migration 0008 creates playback_events table reversibly', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0008_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+
+  try {
+    await testDb.migrate.latest()
+
+    assert.equal(
+      await testDb.schema.hasTable('playback_events'),
+      true,
+      'playback_events table must exist',
+    )
+    for (const col of [
+      'id',
+      'room_id',
+      'account_id',
+      'actor_class',
+      'track_id',
+      'kind',
+      'created_at',
+    ]) {
+      assert.equal(
+        await testDb.schema.hasColumn('playback_events', col),
+        true,
+        `playback_events.${col} must exist`,
+      )
+    }
+
+    // Rollback drops the table cleanly
+    await testDb.migrate.rollback()
+    assert.equal(await testDb.schema.hasTable('playback_events'), false)
+
+    // Re-running migration recreates it
+    await testDb.migrate.latest()
+    assert.equal(await testDb.schema.hasTable('playback_events'), true)
   } finally {
     await testDb.destroy()
     await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
