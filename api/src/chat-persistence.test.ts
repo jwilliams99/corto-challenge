@@ -8,7 +8,6 @@ import { InMemoryRoomTrackRepository } from './repositories/room-track-repositor
 import { InMemoryTrackPlayRepository } from './repositories/track-play-repository.ts'
 import { InMemoryPlaybackEventRepository } from './repositories/playback-event-repository.ts'
 import { InMemoryChatMessageRepository } from './repositories/chat-message-repository.ts'
-import { CHAT_MESSAGE_RETENTION_MS } from '@encore/contracts'
 import type { Auth } from './auth.ts'
 
 const base = 'http://localhost'
@@ -56,7 +55,7 @@ test('party close purges room chat messages and users can read and delete their 
   const playbackEventRepo = new InMemoryPlaybackEventRepository()
   const chatMessageRepo = new InMemoryChatMessageRepository(roomRepo, invitationRepo)
 
-  let now = Date.now()
+  const now = Date.now()
   const api = createApi(auth, {
     clock: () => now,
     roomRepo,
@@ -69,7 +68,9 @@ test('party close purges room chat messages and users can read and delete their 
   })
 
   // Create Room A
-  const createRes = await api(request('/api/party', { method: 'POST', body: { dj: 'Roxy', current: realTrack() } }))
+  const createRes = await api(
+    request('/api/party', { method: 'POST', body: { dj: 'Roxy', current: realTrack() } }),
+  )
   assert.equal(createRes.status, 201)
   const { guest: guestToken } = (await createRes.json()) as { guest: string; host: string }
 
@@ -77,7 +78,6 @@ test('party close purges room chat messages and users can read and delete their 
   user = guest
   const roomRes = await api(request('/api/party', { token: guestToken }))
   assert.equal(roomRes.status, 200)
-  const roomData = (await roomRes.json()) as { current: string }
   const activeRooms = await roomRepo.findActiveByOwner(host.id, now)
   const roomId = activeRooms[0].id
 
@@ -116,12 +116,16 @@ test('party close purges room chat messages and users can read and delete their 
 
   // 3. User can delete own message
   user = guest
-  const guestDeleteOwn = await api(request('/api/party/messages/msg-g1', { method: 'DELETE', token: guestToken }))
+  const guestDeleteOwn = await api(
+    request('/api/party/messages/msg-g1', { method: 'DELETE', token: guestToken }),
+  )
   assert.equal(guestDeleteOwn.status, 200)
   assert.deepEqual(await guestDeleteOwn.json(), { deleted: true })
 
   // 4. Deleting another user message is rejected (403)
-  const guestDeleteHostMsg = await api(request('/api/party/messages/msg-h1', { method: 'DELETE', token: guestToken }))
+  const guestDeleteHostMsg = await api(
+    request('/api/party/messages/msg-h1', { method: 'DELETE', token: guestToken }),
+  )
   assert.equal(guestDeleteHostMsg.status, 403)
 
   // 5. Party close purges chat messages for that room

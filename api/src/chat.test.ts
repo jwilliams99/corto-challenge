@@ -23,7 +23,10 @@ import {
   hashSessionKey,
 } from './repositories/session-repository.ts'
 import { InMemoryRoomRepository, KnexRoomRepository } from './repositories/room-repository.ts'
-import { InMemoryInvitationRepository, KnexInvitationRepository } from './repositories/invitation-repository.ts'
+import {
+  InMemoryInvitationRepository,
+  KnexInvitationRepository,
+} from './repositories/invitation-repository.ts'
 import {
   InMemoryChatMessageRepository,
   type ChatMessageRepository,

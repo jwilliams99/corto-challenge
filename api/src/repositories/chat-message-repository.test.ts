@@ -59,7 +59,7 @@ test('InMemoryChatMessageRepository: scope-leak, retention, deletion and secret 
   await invitationRepo.recordMembership(roomB.id, 'acc-host-b', 'host')
 
   // Create messages in Room A
-  const msg1 = await repo.create(
+  await repo.create(
     makeMessage({
       id: 'msg-1',
       roomId: 'room-a',
@@ -68,7 +68,7 @@ test('InMemoryChatMessageRepository: scope-leak, retention, deletion and secret 
       text: 'Welcome to room A',
     }),
   )
-  const msg2 = await repo.create(
+  await repo.create(
     makeMessage({
       id: 'msg-2',
       roomId: 'room-a',
@@ -80,7 +80,7 @@ test('InMemoryChatMessageRepository: scope-leak, retention, deletion and secret 
   )
 
   // Create message in Room B
-  const msgB = await repo.create(
+  await repo.create(
     makeMessage({
       id: 'msg-b',
       roomId: 'room-b',
@@ -106,7 +106,8 @@ test('InMemoryChatMessageRepository: scope-leak, retention, deletion and secret 
     async () => {
       await repo.findForMember('room-a', 'acc-stranger')
     },
-    (err: Error & { statusCode?: number }) => err.statusCode === 403 || /rejected/i.test(err.message),
+    (err: Error & { statusCode?: number }) =>
+      err.statusCode === 403 || /rejected/i.test(err.message),
     'Non-member read must be rejected',
   )
 
@@ -115,7 +116,8 @@ test('InMemoryChatMessageRepository: scope-leak, retention, deletion and secret 
     async () => {
       await repo.findForMember('room-a', 'acc-host-b')
     },
-    (err: Error & { statusCode?: number }) => err.statusCode === 403 || /rejected/i.test(err.message),
+    (err: Error & { statusCode?: number }) =>
+      err.statusCode === 403 || /rejected/i.test(err.message),
     'Cross-room read must be rejected for non-member',
   )
   const hostBRead = await repo.findForMember('room-b', 'acc-host-b')
@@ -134,12 +136,13 @@ test('InMemoryChatMessageRepository: scope-leak, retention, deletion and secret 
     async () => {
       await repo.deleteMessage('msg-1', 'acc-guest-a')
     },
-    (err: Error & { statusCode?: number }) => err.statusCode === 403 || /cannot delete/i.test(err.message),
+    (err: Error & { statusCode?: number }) =>
+      err.statusCode === 403 || /cannot delete/i.test(err.message),
     'Deleting another user message must be rejected',
   )
 
   // 6. Retention pruning: deleteOlderThan removes expired messages
-  const oldMsg = await repo.create(
+  await repo.create(
     makeMessage({
       id: 'msg-old',
       roomId: 'room-a',
@@ -223,7 +226,7 @@ test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in 
     await invitationRepo.recordMembership(roomB.id, hostB.id, 'host')
 
     // Insert messages
-    const msg1 = await repo.create(
+    await repo.create(
       makeMessage({
         id: 'msg-pga-1',
         roomId: roomA.id,
@@ -232,7 +235,7 @@ test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in 
         text: 'Room A initial message',
       }),
     )
-    const msg2 = await repo.create(
+    await repo.create(
       makeMessage({
         id: 'msg-pga-2',
         roomId: roomA.id,
@@ -242,7 +245,7 @@ test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in 
         mentions: ['Roxy'],
       }),
     )
-    const msgB = await repo.create(
+    await repo.create(
       makeMessage({
         id: 'msg-pgb-1',
         roomId: roomB.id,
@@ -269,7 +272,8 @@ test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in 
       async () => {
         await repo.findForMember(roomA.id, stranger.id)
       },
-      (err: Error & { statusCode?: number }) => err.statusCode === 403 || /rejected/i.test(err.message),
+      (err: Error & { statusCode?: number }) =>
+        err.statusCode === 403 || /rejected/i.test(err.message),
       'Stranger read must be rejected with 403',
     )
 
@@ -278,7 +282,8 @@ test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in 
       async () => {
         await repo.findForMember(roomA.id, hostB.id)
       },
-      (err: Error & { statusCode?: number }) => err.statusCode === 403 || /rejected/i.test(err.message),
+      (err: Error & { statusCode?: number }) =>
+        err.statusCode === 403 || /rejected/i.test(err.message),
       'Cross-room read must be rejected for non-member',
     )
 
@@ -294,7 +299,8 @@ test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in 
       async () => {
         await repo.deleteMessage('msg-pga-1', guestA.id)
       },
-      (err: Error & { statusCode?: number }) => err.statusCode === 403 || /cannot delete/i.test(err.message),
+      (err: Error & { statusCode?: number }) =>
+        err.statusCode === 403 || /cannot delete/i.test(err.message),
       'Deleting another user message must be rejected with 403',
     )
 

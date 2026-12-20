@@ -571,20 +571,20 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 
 ## 📊 Verification matrix
 
-| Evidence required                                                                 | Merge unit | Current state   |
-| --------------------------------------------------------------------------------- | ---------- | --------------- |
-| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🟢 Complete     |
-| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🟢 Complete     |
-| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🟢 Complete     |
-| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | 🟢 Complete     |
-| Playlist sync, browse and room seeding within bounds                              | MU0d       | 🟢 Complete     |
-| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | 🟢 Complete     |
-| Persisted party chat with retention and deletion controls                         | MU1b       | 🟡 In Progress  |
-| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started  |
-| Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started  |
-| Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started  |
-| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started  |
-| Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started  |
+| Evidence required                                                                 | Merge unit | Current state  |
+| --------------------------------------------------------------------------------- | ---------- | -------------- |
+| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🟢 Complete    |
+| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🟢 Complete    |
+| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🟢 Complete    |
+| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | 🟢 Complete    |
+| Playlist sync, browse and room seeding within bounds                              | MU0d       | 🟢 Complete    |
+| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | 🟢 Complete    |
+| Persisted party chat with retention and deletion controls                         | MU1b       | 🟡 In Progress |
+| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started |
+| Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started |
+| Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started |
+| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started |
+| Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started |
 
 ## ⚠️ Risks and unresolved decisions
 

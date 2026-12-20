@@ -512,7 +512,8 @@ test('migration 0007 expands custom_djs.prompt to accommodate 4000 characters re
     assert.equal(inserted.prompt.length, 4000)
 
     // Rollback of 0007 truncates and alters back to varchar(1000);
-    // 0008 and 0009 applied after it, so roll those back first
+    // 0008, 0009 and 0010 applied after it, so roll those back first
+    await testDb.migrate.down()
     await testDb.migrate.down()
     await testDb.migrate.down()
     await testDb.migrate.down()
