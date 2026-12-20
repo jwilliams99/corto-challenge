@@ -2974,108 +2974,6 @@ test('POST /api/insights returns a verified room connection without mutating the
       cookie: sessionCookie,
       token: keys.guest,
       body: { track: linked },
-// Phase 8 MU7: room session sharing and multi-participant consensus.
-test('POST /api/party/sharing lets joined members opt in and rejects non-members', async () => {
-  const stack = setup({ handler: listeningHandler('ok') })
-  const host = await signIn(stack, 'share-host')
-  const guest = await signIn(stack, 'share-guest')
-  const outsider = await signIn(stack, 'share-outsider')
-  const room = await createRoom(stack, host.sessionCookie)
-
-  // Guest must join before sharing.
-  await stack.api(makeRequest('/api/party', { cookie: guest.sessionCookie, token: room.guest }))
-
-  const guestShare = await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: guest.sessionCookie,
-      token: room.guest,
-      body: { optedIn: true, itemKeys: ['lb-1'] },
-    }),
-  )
-  assert.equal(guestShare.status, 200)
-  const grant = await guestShare.json()
-  assert.equal(grant.optedIn, true)
-  assert.deepEqual(grant.itemKeys, ['lb-1'])
-  assert.equal(grant.accountId, guest.account.id)
-
-  const invalid = await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: guest.sessionCookie,
-      token: room.guest,
-      body: { optedIn: 'yes' },
-    }),
-  )
-  assert.equal(invalid.status, 400)
-
-  const outsiderShare = await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: outsider.sessionCookie,
-      body: { optedIn: true },
-    }),
-  )
-  assert.equal(outsiderShare.status, 404)
-})
-
-test('POST /api/party/consensus ranks shared taste without mutating the queue', async () => {
-  const stack = setup({ handler: listeningHandler('ok') })
-  const host = await signIn(stack, 'consensus-host')
-  const guest = await signIn(stack, 'consensus-guest')
-  const silent = await signIn(stack, 'consensus-silent')
-  // Seed room with current red + a night candidate that shares Afterhours credit.
-  const room = await createRoom(stack, host.sessionCookie, {
-    dj: 'Roxy',
-    current: realTrack(),
-  })
-  await stack.api(
-    makeRequest('/api/party/requests', {
-      method: 'POST',
-      cookie: host.sessionCookie,
-      token: room.guest,
-      body: {
-        track: realTrack({
-          id: 'sp-night-1',
-          uri: 'spotify:track:spnight1',
-          title: 'Two Past Midnight',
-          artist: 'The Afterhours',
-          genre: 'house',
-        }),
-      },
-    }),
-  )
-
-  await stack.api(makeRequest('/api/party', { cookie: guest.sessionCookie, token: room.guest }))
-  await stack.api(makeRequest('/api/party', { cookie: silent.sessionCookie, token: room.guest }))
-
-  await connectListenBrainz(stack, host.sessionCookie, true)
-  await connectListenBrainz(stack, guest.sessionCookie, true)
-  await connectListenBrainz(stack, silent.sessionCookie, true)
-
-  await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: host.sessionCookie,
-      token: room.guest,
-      body: { optedIn: true },
-    }),
-  )
-  await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: guest.sessionCookie,
-      token: room.guest,
-      body: { optedIn: true },
-    }),
-  )
-  // Silent guest refuses room sharing despite ListenBrainz consent.
-  await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: silent.sessionCookie,
-      token: room.guest,
-      body: { optedIn: false },
     }),
   )
 
@@ -3302,6 +3200,114 @@ test('POST /api/insights returns simulated connection in evaluator demo mode', a
   assert.ok(body.connection)
   assert.equal(body.connection.connectedTrack.id, 'demo-night-1')
   assert.equal(body.connection.kind, 'artist_credit_match')
+})
+
+// Phase 8 MU7: room session sharing and multi-participant consensus.
+test('POST /api/party/sharing lets joined members opt in and rejects non-members', async () => {
+  const stack = setup({ handler: listeningHandler('ok') })
+  const host = await signIn(stack, 'share-host')
+  const guest = await signIn(stack, 'share-guest')
+  const outsider = await signIn(stack, 'share-outsider')
+  const room = await createRoom(stack, host.sessionCookie)
+
+  // Guest must join before sharing.
+  await stack.api(makeRequest('/api/party', { cookie: guest.sessionCookie, token: room.guest }))
+
+  const guestShare = await stack.api(
+    makeRequest('/api/party/sharing', {
+      method: 'POST',
+      cookie: guest.sessionCookie,
+      token: room.guest,
+      body: { optedIn: true, itemKeys: ['lb-1'] },
+    }),
+  )
+  assert.equal(guestShare.status, 200)
+  const grant = await guestShare.json()
+  assert.equal(grant.optedIn, true)
+  assert.deepEqual(grant.itemKeys, ['lb-1'])
+  assert.equal(grant.accountId, guest.account.id)
+
+  const invalid = await stack.api(
+    makeRequest('/api/party/sharing', {
+      method: 'POST',
+      cookie: guest.sessionCookie,
+      token: room.guest,
+      body: { optedIn: 'yes' },
+    }),
+  )
+  assert.equal(invalid.status, 400)
+
+  const outsiderShare = await stack.api(
+    makeRequest('/api/party/sharing', {
+      method: 'POST',
+      cookie: outsider.sessionCookie,
+      body: { optedIn: true },
+    }),
+  )
+  assert.equal(outsiderShare.status, 404)
+})
+
+test('POST /api/party/consensus ranks shared taste without mutating the queue', async () => {
+  const stack = setup({ handler: listeningHandler('ok') })
+  const host = await signIn(stack, 'consensus-host')
+  const guest = await signIn(stack, 'consensus-guest')
+  const silent = await signIn(stack, 'consensus-silent')
+  // Seed room with current red + a night candidate that shares Afterhours credit.
+  const room = await createRoom(stack, host.sessionCookie, {
+    dj: 'Roxy',
+    current: realTrack(),
+  })
+  await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: room.guest,
+      body: {
+        track: realTrack({
+          id: 'sp-night-1',
+          uri: 'spotify:track:spnight1',
+          title: 'Two Past Midnight',
+          artist: 'The Afterhours',
+          genre: 'house',
+        }),
+      },
+    }),
+  )
+
+  await stack.api(makeRequest('/api/party', { cookie: guest.sessionCookie, token: room.guest }))
+  await stack.api(makeRequest('/api/party', { cookie: silent.sessionCookie, token: room.guest }))
+
+  await connectListenBrainz(stack, host.sessionCookie, true)
+  await connectListenBrainz(stack, guest.sessionCookie, true)
+  await connectListenBrainz(stack, silent.sessionCookie, true)
+
+  await stack.api(
+    makeRequest('/api/party/sharing', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: room.guest,
+      body: { optedIn: true },
+    }),
+  )
+  await stack.api(
+    makeRequest('/api/party/sharing', {
+      method: 'POST',
+      cookie: guest.sessionCookie,
+      token: room.guest,
+      body: { optedIn: true },
+    }),
+  )
+  // Silent guest refuses room sharing despite ListenBrainz consent.
+  await stack.api(
+    makeRequest('/api/party/sharing', {
+      method: 'POST',
+      cookie: silent.sessionCookie,
+      token: room.guest,
+      body: { optedIn: false },
+    }),
+  )
+
+  const before = await (
     await stack.api(makeRequest('/api/party', { cookie: host.sessionCookie, token: room.guest }))
   ).json()
 

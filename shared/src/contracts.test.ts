@@ -898,6 +898,7 @@ test('Phase 8 MU3 track connection schemas validate connection payloads and insi
     }).success,
     false,
   )
+})
 
 // Phase 8 MU7: multi-participant room consensus contracts.
 test('Phase 8 MU7 party sharing and room consensus schemas validate shapes', () => {
