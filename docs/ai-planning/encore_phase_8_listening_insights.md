@@ -198,19 +198,19 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 - PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### 📝 📊 MU4 · Measure what the model adds
+### 🟡 📊 MU4 · Measure what the model adds
 
 ### Status
 
-📝 Pending Approval
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P8.4
-  Status: 📝 Pending Approval
+  Status: 🧪 Testing
   Implementation action: Create evaluation harness directory `tests/fixtures/insights/` containing synthetic frozen JSON benchmark cases. Create runner script `scripts/evaluate-dj.mjs` and register `"eval:dj": "node scripts/evaluate-dj.mjs"` in `package.json`. Each test fixture defines: goal (e.g. "same credit, different genre"), permitted evidence, candidate room tracks, current track, preset/custom DJ brief, active mutes, acceptable outcomes, forbidden claims, and expected failure modes. Implement three baseline evaluators: (1) `fallbackRotation` (genre-affinity heuristic), (2) Simple preference score (heuristic counting artist credit and genre matches), and (3) Constrained LLM with verifier. Compute scorecard reporting: validity rate, safety pass rate (must be 100%), paired win/tie/loss rate against heuristics, latency percentiles (median, p95, max), token consumption, and cost estimates. Enforce the adoption rule: model is adopted only if it beats the stronger heuristic on more paired cases than it loses with zero safety failures.
   Verification action: Run `npm run eval:dj` offline; assert runner executes with zero external network calls; verify oracles across worked examples, modified credits, edge cases (empty, duplicates, revoked grants, prompt injections, timeouts, mutes); assert zero unsupported displayed claims; verify that synthetic failures are recorded honestly; `npm run check`.
-  Evidence: pending
+  Evidence: PR #180 on branch plan/encore/p8-mu4-eval-runner; red-first commit for eval.test.ts then green harness in api/src/insights/eval.ts, scripts/evaluate-dj.mjs, tests/fixtures/insights/dj-benchmark.json (10 cases including timeout + duplicate citations); npm run eval:dj observed 100% validity, 100% safety, paired W8/T2/L0 vs simplePreference (stronger heuristic), proposalOutcomes accept 2 / recovered 6 / fallback 1 / empty 1, 0 tokens / $0.00 cost, adoption gate PASS; npm run check green with 241 tests.
 
 ### Validation boundary
 
@@ -304,7 +304,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 | Fact-checking verifier rejects false artist/genre claims | MU1        | 🟢 Complete          |
 | Musical DNA private insight in Listening view            | MU2        | 🟡 In Progress       |
 | Verified unexpected connection discovery                 | MU3        | 📝 Pending Approval  |
-| Offline DJ evaluation harness and frozen benchmarks      | MU4        | 📝 Pending Approval  |
+| Offline DJ evaluation harness and frozen benchmarks      | MU4        | 🟡 In Progress       |
 | Listening event timestamp persistence & UTC windows      | MU5        | 📝 Pending Approval  |
 | Private authenticated Q&A endpoint                       | MU6        | ⏸️ On Hold (Roadmap) |
 | Multi-participant consensual room taste reading          | MU7        | 📝 Pending Approval  |
