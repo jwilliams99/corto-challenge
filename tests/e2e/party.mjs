@@ -446,6 +446,28 @@ try {
     'the SDK must receive the session-bound player token from the API',
   )
 
+  // Review HIGH 2 (PR #172): queuing a DJ recommendation moves the room off
+  // the current track, so the Queue path must emit a host-class 'skip' for
+  // the departed track — the same manipulation the Next button's change()
+  // emits. The telemetry POST is fire-and-forget, so poll briefly for it.
+  let queueEvents = await readPlaybackEvents(hostPage)
+  const departedSkipRecorded = () =>
+    queueEvents.some(
+      (event) =>
+        event.kind === 'skip' && event.actorClass === 'host' && event.trackId === 'sp-red-1',
+    )
+  for (let attempt = 0; attempt < 10 && !departedSkipRecorded(); attempt += 1) {
+    await hostPage.waitForTimeout(200)
+    queueEvents = await readPlaybackEvents(hostPage)
+  }
+  assert.ok(
+    departedSkipRecorded(),
+    'queuing a DJ recommendation must emit a host-class skip for the departed track, got: ' +
+      JSON.stringify(
+        queueEvents.map((event) => `${event.actorClass}:${event.kind}:${event.trackId}`),
+      ),
+  )
+
   await hostPage.getByRole('button', { name: 'DJ voice: On' }).click()
   await hostPage.getByRole('button', { name: 'DJ voice: Off' }).waitFor()
   await hostPage.getByRole('button', { name: 'DJ voice: Off' }).click()
