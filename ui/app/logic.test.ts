@@ -17,6 +17,7 @@ import {
   nextTrack,
   recommendationEvidenceLabel,
   recommendationSourceLabel,
+  spotifyTrackUrl,
 } from './logic.ts'
 
 // Resolved real-track fixtures (MU0a): rooms carry playable Spotify tracks.
@@ -104,6 +105,14 @@ test('nextTrack plays the first queued request track', () => {
   assert.equal(nextTrack(tracks)?.id, 'sp-red-1')
   assert.equal(nextTrack([tracks[1], tracks[0]])?.id, 'sp-sun-1')
   assert.equal(nextTrack([]), undefined)
+})
+
+test('spotifyTrackUrl derives the attribution link from a resolved track URI', () => {
+  assert.equal(spotifyTrackUrl(tracks[0].uri), 'https://open.spotify.com/track/spred1')
+  assert.equal(
+    spotifyTrackUrl('spotify:track:4iV5W9uYEdYUVa79Axb7Rh'),
+    'https://open.spotify.com/track/4iV5W9uYEdYUVa79Axb7Rh',
+  )
 })
 
 test('profile and DJ slot helpers enforce boundaries and labels', () => {
