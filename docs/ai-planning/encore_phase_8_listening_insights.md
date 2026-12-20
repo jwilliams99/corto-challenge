@@ -273,19 +273,19 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 - PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### 📝 👥 MU7 · Read the room
+### 🟡 👥 MU7 · Read the room
 
 ### Status
 
-📝 Pending Approval
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P8.7
-  Status: 📝 Pending Approval
+  Status: 🧪 Testing
   Implementation action: Create `api/src/insights/room-consensus.ts`. Reusing Phase 5 WebSocket action card protocol, implement multi-participant consensual taste reading. Add endpoint `POST /api/party/sharing` allowing guests to preview and opt in to sharing specific listening items for the current room session. Require explicit DJ mention when guests are present before generating group insights. Require at least two distinct consenting contributors for any group claim. In `rankConsensusCandidates()`, score candidate tracks by the number of consenting contributors who have a verified credit or genre connection, awarding at most one vote per person. On ties, prefer the least recently represented contributor. Let the model select among remaining ties using the room's goal and explain the link using approved facts. Show an action card in room chat with the verified connection and a dismiss option. Host confirmation remains strictly authoritative for queue mutations (`POST /api/party/current`); recheck room grants, mutes, and revision before queuing.
   Verification action: Multi-session Playwright E2E tests in `tests/e2e/party.mjs` covering host, consenting guest, and silent guest; assert non-consenting guests leave decisions unaffected; test guest departure during inference, withdrawn sharing, simultaneous confirmations, and cross-room replay; assert zero private data leakage; `npm run check` and `npm run test:e2e`.
-  Evidence: pending
+  Evidence: branch `plan/encore/p8-mu7-room-consensus`; red-first shared contracts commit then green schemas; unit tests in `api/src/insights/room-consensus.test.ts`; API sharing/consensus tests in `api/src/api.test.ts`; UI sharing toggle + consensus action card; multi-session e2e guest opt-in → host consensus queue. Observed: `POSTGRES_DB=encore_p8_mu7 npm run check` green (286 tests, build); `POSTGRES_DB=encore_p8_mu7 npm run test:e2e` green including multi-participant room consensus.
 
 ### Validation boundary
 
@@ -307,7 +307,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 | Offline DJ evaluation harness and frozen benchmarks      | MU4        | 🟢 Complete          |
 | Listening event timestamp persistence & UTC windows      | MU5        | 📝 Pending Approval  |
 | Private authenticated Q&A endpoint                       | MU6        | ⏸️ On Hold (Roadmap) |
-| Multi-participant consensual room taste reading          | MU7        | 📝 Pending Approval  |
+| Multi-participant consensual room taste reading          | MU7        | 🟡 In Progress       |
 
 ## 🗺️ Roadmap register
 

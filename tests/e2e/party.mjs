@@ -673,6 +673,30 @@ try {
   await guestPage.getByText('Requested').waitFor()
   await hostPage.locator('.queue').getByText('Red Lights').waitFor()
 
+  // Phase 8 MU7: guest opts into room taste sharing; host reads consensus and queues.
+  // MetaBrainz OAuth redirects away from the invite hash, so rejoin after connecting.
+  await guestPage.locator('nav').getByRole('button', { name: 'Listening', exact: true }).click()
+  await guestPage.getByLabel(/Share my recent listens/).check()
+  await guestPage.getByRole('link', { name: 'Connect with MetaBrainz' }).click()
+  await guestPage.getByText('ListenBrainz connected with AI sharing on.').waitFor()
+  await guestPage.goto(`${base}/#invite=${invite}`)
+  await guestPage.getByText('Make a request').waitFor()
+  await guestPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
+  await guestPage.getByLabel('Share my taste with room DJ').check()
+  await guestPage.getByText('Sharing your taste with the room DJ for this session.').waitFor()
+  await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
+  await hostPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
+  await hostPage.getByLabel('Share my taste with room DJ').check()
+  await hostPage.getByText('Sharing your taste with the room DJ for this session.').waitFor()
+  await hostPage.getByRole('button', { name: 'Read the room' }).click()
+  await hostPage.getByText('Group consensus pick is ready.').waitFor()
+  await hostPage.getByRole('region', { name: 'Group consensus pick' }).waitFor()
+  await hostPage.getByRole('button', { name: 'Queue consensus track' }).waitFor()
+  await hostPage.getByRole('button', { name: 'Dismiss' }).waitFor()
+  await hostPage.getByRole('button', { name: 'Queue consensus track' }).click()
+  await hostPage.getByText(/Queued consensus pick:/).waitFor()
+  await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
+
   // MU0d: the host syncs Spotify playlists, browses them with attribution and
   // queues a playlist track into the room through the real-track contract.
   await hostPage.locator('nav').getByRole('button', { name: 'Listening', exact: true }).click()
@@ -685,38 +709,39 @@ try {
   await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
   await hostPage.locator('.queue').getByText('Open Highway').waitFor()
 
-  // Host plays the first queued request — with a one-shot party/current
-  // failure injected first (issue #173, change() path): the rejected
-  // transition must record no host 'skip' for the track it did not depart,
-  // and the successful retry must record exactly one for the departed track.
+  // Host advances from the consensus-queued Red Lights onto the playlist seed —
+  // with a one-shot party/current failure injected first (issue #173, change()
+  // path). Red Lights may already have a historical host skip from the earlier
+  // DJ Queue transition, so compare against a baseline taken just before Next.
+  const redSkipsBeforeNext = countHostSkips(await readPlaybackEvents(hostPage), 'sp-red-1')
   await failNextPartyCurrentOnce(hostPage)
   await hostPage.getByRole('button', { name: 'Next ↠' }).click()
   await hostPage.getByText('Could not update this party.').waitFor()
   await hostPage.waitForTimeout(1000) // let a wrongly fired skip POST land
   const eventsAfterFailedNext = await readPlaybackEvents(hostPage)
   assert.equal(
-    countHostSkips(eventsAfterFailedNext, 'sp-night-1'),
-    0,
+    countHostSkips(eventsAfterFailedNext, 'sp-red-1'),
+    redSkipsBeforeNext,
     'a failed Next transition must not record a host skip for the track it did not depart, got: ' +
       JSON.stringify(
         eventsAfterFailedNext.map((event) => `${event.actorClass}:${event.kind}:${event.trackId}`),
       ),
   )
   await hostPage.getByRole('button', { name: 'Next ↠' }).click()
-  await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
+  await hostPage.locator('.hero h1').getByText('Open Highway').waitFor()
   let eventsAfterNext = await readPlaybackEvents(hostPage)
   for (
     let attempt = 0;
-    attempt < 10 && countHostSkips(eventsAfterNext, 'sp-night-1') < 1;
+    attempt < 10 && countHostSkips(eventsAfterNext, 'sp-red-1') < redSkipsBeforeNext + 1;
     attempt += 1
   ) {
     await hostPage.waitForTimeout(200)
     eventsAfterNext = await readPlaybackEvents(hostPage)
   }
   assert.equal(
-    countHostSkips(eventsAfterNext, 'sp-night-1'),
-    1,
-    'a successful Next transition must record exactly one host skip for the departed track, got: ' +
+    countHostSkips(eventsAfterNext, 'sp-red-1'),
+    redSkipsBeforeNext + 1,
+    'a successful Next transition must record exactly one additional host skip for the departed track, got: ' +
       JSON.stringify(
         eventsAfterNext.map((event) => `${event.actorClass}:${event.kind}:${event.trackId}`),
       ),
@@ -747,7 +772,7 @@ try {
   await hostPage.getByText('DJ deleted.').waitFor()
   await hostPage.getByText(/0 \/ 3 DJ slots used/).waitFor()
   await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
-  await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
+  await hostPage.locator('.hero h1').getByText('Open Highway').waitFor()
 
   // MU0b: a pre-scope-expansion session gets honest labelling and a re-consent prompt,
   // and room exit disposes the SDK device cleanly.
@@ -872,7 +897,7 @@ try {
   )
 
   console.log(
-    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, host and guest transport controls with actor-attributed telemetry, verified guest preview clips, honest preview degradation, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, playlist browse-and-seed with deletion controls, evaluator demo mode, find another connection',
+    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, host and guest transport controls with actor-attributed telemetry, verified guest preview clips, honest preview degradation, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, playlist browse-and-seed with deletion controls, evaluator demo mode, find another connection, multi-participant room consensus',
   )
   await Promise.all([
     hostContext.close(),
