@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createAuth } from './auth.ts'
 import { createApi, type PlayerTokenBucket } from './api.ts'
+import { InMemoryListeningEventRepository } from './repositories/listening-event-repository.ts'
 import { json } from './test-utils.ts'
 
 const base = 'https://app.test'
@@ -25,6 +26,7 @@ function setup(
       userInfoUrl?: string
     }
     playerTokenBuckets?: Map<string, PlayerTokenBucket>
+    listeningEventRepo?: InMemoryListeningEventRepository
   } = {},
 ) {
   let now = 0
@@ -74,6 +76,7 @@ function setup(
     }
     return handler(url, init)
   }) as typeof fetch
+  const listeningEventRepo = options.listeningEventRepo ?? new InMemoryListeningEventRepository()
   const api = createApi(auth, {
     clock: () => now,
     fetcher: apiFetcher,
@@ -84,10 +87,12 @@ function setup(
       redirectUri: base + '/api/auth/musicbrainz/callback',
     },
     playerTokenBuckets: options.playerTokenBuckets,
+    listeningEventRepo,
   })
   return {
     api,
     auth,
+    listeningEventRepo,
     advance(ms: number) {
       now += ms
     },
@@ -468,6 +473,76 @@ test('listening history persists imported items and in-app play history with del
     makeRequest('/api/listening/spotify/history', { method: 'DELETE', cookie: sessionCookie }),
   )
   assert.equal(deleteHist.status, 200)
+})
+
+test('history deletion purges durable listening_events for the account', async () => {
+  const listeningEventRepo = new InMemoryListeningEventRepository()
+  const stack = setup({ listeningEventRepo })
+  const { sessionCookie, account } = await signIn(stack, 'events-purge')
+  const other = await signIn(stack, 'events-other')
+
+  await listeningEventRepo.recordEvent({
+    accountId: account.id,
+    provider: 'spotify',
+    trackId: 'sp-hist-1',
+    title: 'Saved Song 1',
+    artist: 'Saved Artist 1',
+    playedAt: new Date('2026-03-15T10:00:00.000Z'),
+    eventKey: 'spotify:sp-hist-1:2026-03-15T10:00:00.000Z',
+  })
+  await listeningEventRepo.recordEvent({
+    accountId: account.id,
+    provider: 'listenbrainz',
+    trackId: 'lb-1',
+    title: 'Red Lights',
+    artist: 'The Afterhours',
+    playedAt: new Date('2026-03-15T11:00:00.000Z'),
+    eventKey: 'lb:lb-1:2026-03-15T11:00:00.000Z',
+  })
+  await listeningEventRepo.recordEvent({
+    accountId: other.account.id,
+    provider: 'spotify',
+    trackId: 'sp-other-1',
+    title: 'Other Song',
+    artist: 'Other Artist',
+    playedAt: new Date('2026-03-15T12:00:00.000Z'),
+    eventKey: 'spotify:sp-other-1:2026-03-15T12:00:00.000Z',
+  })
+
+  const deleteHist = await stack.api(
+    makeRequest('/api/listening/spotify/history', { method: 'DELETE', cookie: sessionCookie }),
+  )
+  assert.equal(deleteHist.status, 200)
+
+  assert.deepEqual(
+    await listeningEventRepo.findEventsByWindow(
+      account.id,
+      'spotify',
+      new Date('2026-03-15T00:00:00.000Z'),
+      new Date('2026-03-17T00:00:00.000Z'),
+    ),
+    [],
+  )
+  assert.deepEqual(
+    await listeningEventRepo.findEventsByWindow(
+      account.id,
+      'listenbrainz',
+      new Date('2026-03-15T00:00:00.000Z'),
+      new Date('2026-03-17T00:00:00.000Z'),
+    ),
+    [],
+  )
+  assert.equal(
+    (
+      await listeningEventRepo.findEventsByWindow(
+        other.account.id,
+        'spotify',
+        new Date('2026-03-15T00:00:00.000Z'),
+        new Date('2026-03-17T00:00:00.000Z'),
+      )
+    ).length,
+    1,
+  )
 })
 
 test('health is public and all app routes require a registered account', async () => {

@@ -370,7 +370,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const chatMessageRepo =
     options.chatMessageRepo ?? new InMemoryChatMessageRepository(roomRepo, invitationRepo)
   const listeningEventRepo = options.listeningEventRepo ?? new InMemoryListeningEventRepository()
-  void listeningEventRepo
   const listening = new Map<string, ListeningConnection>()
   const partySharing = new Map<string, PartySharingGrant>()
   const initializedDemoAccounts = new Set<string>()
@@ -566,6 +565,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       }
       if (path === '/api/listening/spotify/history' && req.method === 'DELETE') {
         const deleted = await listeningItemRepo.deleteByAccountAndProvider(account.id, 'spotify')
+        // History deletion also purges durable listening_events for the account (#201).
+        await listeningEventRepo.deleteByAccount(account.id)
         return Response.json({ deleted })
       }
       if (path === '/api/listening/listenbrainz/history' && req.method === 'DELETE') {
@@ -573,6 +574,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           account.id,
           'listenbrainz',
         )
+        // History deletion also purges durable listening_events for the account (#201).
+        await listeningEventRepo.deleteByAccount(account.id)
         return Response.json({ deleted })
       }
       if (path === '/api/listening/spotify' && req.method === 'GET') {
