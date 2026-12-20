@@ -276,6 +276,7 @@ export async function recommendNext(
       reason: verifiedReason,
       evidenceIds:
         verifiedEvidenceIds.length > 0 ? verifiedEvidenceIds : (proposal.evidenceIds ?? []),
+      ...(verification.facts.length > 0 ? { factIds: verification.facts.map((f) => f.id) } : {}),
       source: 'model',
       revision: input.revision,
     }

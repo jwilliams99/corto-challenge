@@ -1153,8 +1153,14 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           const demoFacts = extractFacts(demoTrack, evidence, extractOpts)
           const demoFactIds =
             recommendation.factIds && recommendation.factIds.length > 0
-              ? demoFacts.filter((f) => recommendation.factIds?.includes(f.id)).map((f) => f.id)
-              : demoFacts.map((f) => f.id)
+              ? demoFacts
+                  .filter(
+                    (f) =>
+                      recommendation.factIds?.includes(f.id) ||
+                      (f.evidenceId && recommendation.evidenceIds.includes(f.evidenceId)),
+                  )
+                  .map((f) => f.id)
+              : []
           const demoVerification = verifyClaims(
             {
               candidateId: demoTrack.id,
@@ -1209,9 +1215,13 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
               const resolvedFactIds =
                 recommendation.factIds && recommendation.factIds.length > 0
                   ? resolvedFacts
-                      .filter((f) => recommendation.factIds?.includes(f.id))
+                      .filter(
+                        (f) =>
+                          recommendation.factIds?.includes(f.id) ||
+                          (f.evidenceId && recommendation.evidenceIds.includes(f.evidenceId)),
+                      )
                       .map((f) => f.id)
-                  : resolvedFacts.map((f) => f.id)
+                  : []
               const resolvedVerification = verifyClaims(
                 {
                   candidateId: resolvedTrack.id,
@@ -1265,7 +1275,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         const poolFactIds =
           recommendation.factIds && recommendation.factIds.length > 0
             ? poolFacts.filter((f) => recommendation.factIds?.includes(f.id)).map((f) => f.id)
-            : poolFacts.map((f) => f.id)
+            : []
         const poolVerification = verifyClaims(
           {
             candidateId: recommendation.track.id,

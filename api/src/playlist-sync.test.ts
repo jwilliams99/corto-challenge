@@ -536,7 +536,7 @@ test('playlist content never reaches the model in MU0d', async () => {
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              { track_metadata: { track_name: 'Sun Room', artist_name: 'Mira Lane' } },
               { track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' } },
             ],
           },

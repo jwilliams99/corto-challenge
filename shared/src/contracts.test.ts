@@ -540,4 +540,3 @@ test('Phase 8 MU1 fact, proposal, and verification schemas validate correctly', 
   assert.deepEqual(verificationResultSchema.parse(rejectedResult), rejectedResult)
   assert.equal(verificationResultSchema.safeParse({ ...validResult, extra: true }).success, false)
 })
-})
