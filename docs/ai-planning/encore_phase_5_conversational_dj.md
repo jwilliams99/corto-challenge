@@ -437,23 +437,23 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 
 - PR merged to `main`: PR #175, merge commit `e4898a8efdb1d0eff4f09434fbb068174aa20de8` (20 December 2026).
 
-### 🟡 🗄️ MU1b · Party chat persistence and deletion controls
+### 🔎 🗄️ MU1b · Party chat persistence and deletion controls
 
 ### Status
 
-🟡 In Progress
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P5.1b
-  Status: ⏳ In Progress
+  Status: 🔎 Under Review
   Implementation action: Persist party chat messages per owner direction (20 December 2026): reversible migration `0010_chat_messages` for a room-scoped chat-messages table; `ChatMessageRepository` following the Knex parameterised-query and isolated-test-schema patterns; retention limits; deletion controls (room-scoped purge on party close plus user-facing deletion of own messages); message reads remain room-membership scoped; reconnection continuity replays persisted history within the retention window.
   Verification action: Migration reversibility tests; repository scope-leak tests (cross-room and non-member reads rejected); retention and deletion unit tests; reconnection continuity integration test; `npm run check`.
-  Evidence: pending
+  Evidence: Red commit `043e46c` ([tdd-red], 5 files: `shared/src/contracts.test.ts`, `api/src/db/migrations.test.ts`, `api/src/chat.test.ts`, `api/src/chat-persistence.test.ts`, `api/src/repositories/chat-message-repository.test.ts`) followed by green commit `adea2ea` on branch `plan/encore/p5-mu1b-chat-persistence` (base `e4898a8`). Red observed for the right reasons: missing `CHAT_MESSAGE_RETENTION_MS` export in contracts, missing `chat_messages` table in migration 0010 test, and missing `chat-message-repository.ts` module in repository, persistence, and transport suites. Green implementation commit `adea2ea`: added reversible migration `0010_chat_messages` with foreign-key room cascade; implemented `KnexChatMessageRepository` and `InMemoryChatMessageRepository` with parameterised queries and isolated test schemas; added canonical retention limits and per-room message caps (`CHAT_MESSAGE_RETENTION_MS`, `MAX_CHAT_MESSAGES_PER_ROOM`, `MAX_CHAT_MESSAGES_PER_PAGE`) to `@encore/contracts`; wired chat persistence, secret/token redaction (`redactSecrets`), and reconnection history replay into the WebSocket chat transport (`api/src/chat.ts`); added party close room-scoped chat purge and user-facing message deletion controls to `api/src/api.ts` (`DELETE /api/party`, `GET /api/party/messages`, `DELETE /api/party/messages/:id`); wired `KnexChatMessageRepository` in `api/src/server.ts`. All DB-touching suites ran against scratch database `encore_mu1b_scratch` (`POSTGRES_DB` override, created via compose postgres psql; divergence recorded on issue #50, comment #7884867177). Observed on 20 December 2026: `npm run check` exit 0 (Prettier format check, ESLint, TypeScript typecheck, duplication scan 0.75% below 5.0% threshold, 276/276 unit and integration tests passing, Next.js production build). `npm run test:e2e` not run — no browser behaviour changed (the chat pane UI is MU4).
 
 ### Validation boundary
 
-- Messages survive reconnection within a room session and are readable only by room members; retention limits and deletion controls work; the migration runs cleanly up, back and re-run in an isolated test schema; no secrets or tokens persist in message content.
+- Messages survive reconnection within a room session and are readable only by room members; retention limits and deletion controls work; the migration runs cleanly up, back and re-run in an isolated test schema; no secrets or tokens persist in message content. — Satisfied at commit `adea2ea`: all conditions are asserted by the migration suite, repository scope-leak suite, chat persistence suite, and reconnection continuity suite (observed passing; see step evidence).
 
 ### Merge boundary
 
@@ -571,20 +571,20 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 
 ## 📊 Verification matrix
 
-| Evidence required                                                                 | Merge unit | Current state  |
-| --------------------------------------------------------------------------------- | ---------- | -------------- |
-| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🟢 Complete    |
-| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🟢 Complete    |
-| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🟢 Complete    |
-| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | 🟢 Complete    |
-| Playlist sync, browse and room seeding within bounds                              | MU0d       | 🟢 Complete    |
-| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | 🟢 Complete    |
-| Persisted party chat with retention and deletion controls                         | MU1b       | 🟡 In Progress |
-| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started |
-| Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started |
-| Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started |
-| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started |
-| Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started |
+| Evidence required                                                                 | Merge unit | Current state   |
+| --------------------------------------------------------------------------------- | ---------- | --------------- |
+| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🟢 Complete     |
+| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🟢 Complete     |
+| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🟢 Complete     |
+| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | 🟢 Complete     |
+| Playlist sync, browse and room seeding within bounds                              | MU0d       | 🟢 Complete     |
+| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | 🟢 Complete     |
+| Persisted party chat with retention and deletion controls                         | MU1b       | 🔎 Under Review |
+| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started  |
+| Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started  |
+| Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started  |
+| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started  |
+| Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started  |
 
 ## ⚠️ Risks and unresolved decisions
 
