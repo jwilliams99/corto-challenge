@@ -641,9 +641,25 @@ export const trackConnectionSchema = z
     kind: z.enum(['artist_credit_match', 'genre_bridge', 'cover_version', 'style_affinity']),
     description: z.string().max(300),
     linkKey: z.string().max(128),
+    evidenceCitations: z.array(z.string().max(64)).max(10).optional(),
   })
   .strict()
 export type TrackConnection = z.infer<typeof trackConnectionSchema>
+
+// Phase 5 MU3: structured connection card for cross-participant unexpected connections.
+// Returns verifiable evidence citations, participant attribution, and links.
+export const connectionCardSchema = z
+  .object({
+    kind: z.enum(['artist_credit_match', 'genre_bridge', 'cover_version', 'style_affinity']),
+    title: z.string().max(255),
+    description: z.string().max(300),
+    participants: z.array(z.string().max(64)).min(2).max(10),
+    evidenceCitations: z.array(z.string().max(64)).min(1).max(10),
+    tracks: z.array(roomTrackSchema).min(1).max(10).optional(),
+    linkKey: z.string().max(128),
+  })
+  .strict()
+export type ConnectionCard = z.infer<typeof connectionCardSchema>
 
 export const insightRequestSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('dna') }).strict(),
