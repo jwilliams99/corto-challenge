@@ -321,19 +321,19 @@ takes the next free number, recording the actual name in its evidence.
 
 - PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### 🟡 🔊 MU0b · Player token exchange, SDK device lifecycle and re-consent
+### 🔎 🔊 MU0b · Player token exchange, SDK device lifecycle and re-consent
 
 ### Status
 
-🟡 In Progress
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P5.0b
-  Status: ⏳ In Progress
+  Status: 🔎 Under Review
   Implementation action: Add a session-authenticated `GET /api/spotify/player-token` endpoint issuing short-lived player tokens so `ui` never holds provider secrets; instantiate the Web Playback SDK `Player` with the full device lifecycle (connect, ready, player-state and error listeners, volume, disconnect and cleanup on sign-out and room exit) replacing the Connect-to-external-device tier in `ui/app/spotify-player.ts`; wire the SDK `device_id` into `POST /api/spotify/play`; deliver a generic OAuth re-consent path for sessions created before any scope expansion (covering the MU0d playlist scope); discriminate playback failures — 404 no-active-device, 429 rate-limit, 403 insufficient-scope/Premium, upstream 5xx — closing issue #120.
   Verification action: Red-first security tests for the token endpoint (positive authorisation, negative authorisation, cross-account scope-leak); error-contract discrimination unit tests; re-consent integration tests; demo-mode e2e coverage with a mocked SDK; `npm run check`.
-  Evidence: pending
+  Evidence: Red-first commit `f787bb8`; green commit `a94cb7a` on branch `plan/encore/p5-mu0b-player-token` (base `cde3299`). Observed at `a94cb7a` on 20 December 2026: `npm run check` exit 0 (Prettier, ESLint, typecheck, duplication scan, 163/163 unit and integration tests, production build) with DB-touching suites run against a scratch database (`POSTGRES_DB` override) because the shared compose migration catalogue is diverged (tracked on issue #50); `npm run test:e2e` exit 0 (host/guest journeys plus mocked-SDK coverage: device-id play targeting, session-bound token feed, insufficient-scope re-consent prompt with honest preview labelling, device cleanup on room exit and sign-out, and demo-mode player-token refusal with the SDK never loaded). PR number and merge commit hash recorded after merge.
 
 ### Validation boundary
 
@@ -568,7 +568,7 @@ takes the next free number, recording the actual name in its evidence.
 | Evidence required                                                                 | Merge unit | Current state   |
 | --------------------------------------------------------------------------------- | ---------- | --------------- |
 | Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🔎 Under Review |
-| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🟡 In Progress  |
+| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🔎 Under Review |
 | Actor-attributed playback telemetry with server-derived actor class               | MU0e       | ⚪ Not Started  |
 | Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | ⚪ Not Started  |
 | Playlist sync, browse and room seeding within bounds                              | MU0d       | ⚪ Not Started  |
