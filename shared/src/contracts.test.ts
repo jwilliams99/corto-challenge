@@ -22,6 +22,10 @@ import {
   updateCurrentSchema,
   updateDjInputSchema,
   usernameSchema,
+  factKindSchema,
+  factSchema,
+  modelProposalSchema,
+  verificationResultSchema,
 } from './index.ts'
 
 const resolvedTrack = {
@@ -631,4 +635,58 @@ test('chat transport constants are canonical and aligned with the frame cap', as
   // Worst-case UTF-8 text (4 bytes per character) plus envelope overhead must
   // stay inside the MAX_HTTP_BODY_BYTES frame cap the transport enforces.
   assert.ok(shared.MAX_CHAT_MESSAGE_LENGTH * 4 < shared.MAX_HTTP_BODY_BYTES)
+})
+
+test('Phase 8 MU1 fact, proposal, and verification schemas validate correctly', () => {
+  // factKindSchema
+  assert.equal(factKindSchema.parse('artist_credit_match'), 'artist_credit_match')
+  assert.equal(factKindSchema.parse('genre_bridge'), 'genre_bridge')
+  assert.equal(factKindSchema.parse('artist_track_count'), 'artist_track_count')
+  assert.equal(factKindSchema.parse('tempo_delta'), 'tempo_delta')
+  assert.equal(factKindSchema.safeParse('invalid_kind').success, false)
+
+  // factSchema
+  const validFact = {
+    id: 'f1',
+    kind: 'artist_credit_match' as const,
+    candidateTrackId: 'sp-1',
+    evidenceId: 'lb-1',
+    artist: 'The Afterhours',
+    trackTitle: 'Red Lights',
+    summary: 'Shares artist credit "The Afterhours" with recent listen "Red Lights".',
+  }
+  assert.deepEqual(factSchema.parse(validFact), validFact)
+  assert.equal(factSchema.safeParse({ ...validFact, extraField: 'bad' }).success, false)
+  assert.equal(factSchema.safeParse({ id: '', kind: 'artist_credit_match' }).success, false)
+
+  // modelProposalSchema
+  const validProposal = {
+    candidateId: 'sp-1',
+    factIds: ['f1', 'f2'],
+    kind: 'artist_credit_match' as const,
+    reason: 'Shared artist with recent listening history.',
+  }
+  assert.deepEqual(modelProposalSchema.parse(validProposal), validProposal)
+  assert.equal(modelProposalSchema.safeParse({ ...validProposal, extra: true }).success, false)
+  // Default factIds to empty array when omitted
+  assert.deepEqual(modelProposalSchema.parse({ candidateId: 'sp-1' }), {
+    candidateId: 'sp-1',
+    factIds: [],
+  })
+
+  // verificationResultSchema
+  const validResult = {
+    verified: true,
+    facts: [validFact],
+    reason: 'Shares artist credit "The Afterhours" with recent listen "Red Lights".',
+  }
+  assert.deepEqual(verificationResultSchema.parse(validResult), validResult)
+
+  const rejectedResult = {
+    verified: false,
+    facts: [],
+    rejectionReason: 'Unknown fact ID cited',
+  }
+  assert.deepEqual(verificationResultSchema.parse(rejectedResult), rejectedResult)
+  assert.equal(verificationResultSchema.safeParse({ ...validResult, extra: true }).success, false)
 })

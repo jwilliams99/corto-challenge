@@ -140,6 +140,7 @@ export const recommendationSchema = z.object({
   dj: z.string().min(1).max(64),
   reason: z.string().min(1).max(MAX_DJ_REASON_LENGTH),
   evidenceIds: z.array(z.string()).max(10),
+  factIds: z.array(z.string()).optional(),
   source: z.enum(['model', 'fallback']),
   revision: z.number().int().nonnegative(),
 })
@@ -458,3 +459,53 @@ export function parseChatMentions(text: string): string[] {
   }
   return mentions
 }
+
+// Listening insight fact-checking and claim verification contracts (Phase 8 MU1).
+// Ground-truth facts extracted deterministically from permitted evidence sets
+// prevent unchecked model prose and hallucinated musical relationships.
+export const factKindSchema = z.enum([
+  'artist_credit_match',
+  'genre_bridge',
+  'artist_track_count',
+  'tempo_delta',
+])
+export type FactKind = z.infer<typeof factKindSchema>
+
+export const factSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    kind: factKindSchema,
+    candidateTrackId: z.string().min(1).max(64).optional(),
+    evidenceId: z.string().min(1).max(64).optional(),
+    artist: z.string().min(1).max(255).optional(),
+    trackTitle: z.string().min(1).max(255).optional(),
+    genre: z.string().min(1).max(64).optional(),
+    count: z.number().int().nonnegative().optional(),
+    summary: z.string().min(1).max(MAX_DJ_REASON_LENGTH).optional(),
+  })
+  .strict()
+export type Fact = z.infer<typeof factSchema>
+
+export const modelProposalSchema = z
+  .object({
+    candidateId: z.string().min(1).max(64).optional(),
+    trackId: z.string().min(1).max(64).optional(),
+    title: z.string().trim().min(1).max(200).optional(),
+    artist: z.string().trim().min(1).max(200).optional(),
+    kind: factKindSchema.optional(),
+    factIds: z.array(z.string().min(1).max(64)).max(10).default([]),
+    evidenceIds: z.array(z.string().min(1).max(64)).max(10).optional(),
+    reason: z.string().trim().min(1).max(MAX_DJ_REASON_LENGTH).optional(),
+  })
+  .strict()
+export type ModelProposal = z.infer<typeof modelProposalSchema>
+
+export const verificationResultSchema = z
+  .object({
+    verified: z.boolean(),
+    facts: z.array(factSchema),
+    reason: z.string().max(MAX_DJ_REASON_LENGTH).optional(),
+    rejectionReason: z.string().max(MAX_DJ_REASON_LENGTH).optional(),
+  })
+  .strict()
+export type VerificationResult = z.infer<typeof verificationResultSchema>
