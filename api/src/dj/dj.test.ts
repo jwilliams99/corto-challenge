@@ -1,21 +1,38 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Evidence, Track } from '@encore/contracts'
+import { presetDjs, type Evidence, type RoomTrack } from '@encore/contracts'
 import { json } from '../test-utils.ts'
-import { fairRotation, presets, programme } from './index.ts'
+import { djAffinityScore, fallbackRotation } from './index.ts'
 import { fallbackRecommendation, recommendNext, type RecommendationInput } from './openrouter.ts'
-import { catalogue } from '../providers/index.ts'
 
-const candidates: Track[] = catalogue.filter((track) => track.id !== 'lights')
+const poolTrack = (id: string, genre: string | null, title = 'Track ' + id): RoomTrack => ({
+  id,
+  provider: 'spotify',
+  uri: `spotify:track:${id}`,
+  title,
+  artist: 'Artist of ' + title,
+  previewUrl: null,
+  durationMs: 200000,
+  genre,
+})
+
+const disco = poolTrack('sp-disco-1', 'disco', 'Sun Room')
+const metal = poolTrack('sp-metal-1', 'heavy metal', 'Run to the Hills')
+const unlabelled = poolTrack('sp-unknown-1', null, 'Mystery Pressing')
+const candidates: RoomTrack[] = [disco, metal, unlabelled]
+
 const evidence: Evidence[] = [
   { id: 'lb-1', title: 'Red Lights', artist: 'The Afterhours', source: 'listenbrainz' },
   { id: 'lb-2', title: 'Low Orbit', artist: 'Astral Club', source: 'listenbrainz' },
 ]
+
 const input: RecommendationInput = {
   dj: 'Roxy',
+  djStyle: 'indie dance',
   candidates,
-  requests: ['sun'],
-  currentId: 'lights',
+  requests: ['sp-metal-1'],
+  currentId: 'sp-current-1',
+  currentTrack: { title: 'Red Lights', artist: 'The Afterhours', genre: 'indie dance' },
   evidence,
   revision: 4,
 }
@@ -23,39 +40,53 @@ const input: RecommendationInput = {
 const chat = (content: string, status = 200) =>
   json({ choices: [{ message: { content } }] }, status)
 
-test('programme orders deterministically by preset tempo target', () => {
-  assert.deepEqual(
-    programme('Roxy', catalogue).tracks.map((track) => track.id),
-    ['lights', 'midnight', 'sun', 'pulse', 'coast', 'orbit'],
-  )
-  assert.deepEqual(
-    programme('Luna', catalogue).tracks.map((track) => track.id),
-    ['orbit', 'coast', 'sun', 'lights', 'midnight', 'pulse'],
-  )
-  assert.deepEqual(
-    programme('Frankie', catalogue).tracks.map((track) => track.id),
-    ['sun', 'lights', 'coast', 'midnight', 'orbit', 'pulse'],
-  )
-  assert.equal(programme('Roxy', catalogue).reason, presets.Roxy.reason)
+test('djAffinityScore matches DJ style tokens against track genres', () => {
+  assert.ok(djAffinityScore('heavy metal', metal) >= 1)
+  assert.equal(djAffinityScore('indie dance', disco), 0)
+  assert.equal(djAffinityScore('indie dance', unlabelled), 0)
+  assert.equal(djAffinityScore('', metal), 0)
+  // Partial token overlap still scores (style "metal" against genre "heavy metal")
+  assert.ok(djAffinityScore('metal', metal) >= 1)
 })
 
-test('fair rotation prioritises valid requests and fills with programme order', () => {
+test('fallbackRotation is deterministic: requests first, then DJ genre affinity, then stable ID order', () => {
+  // Requests lead in request order, skipping the current track and duplicates
   assert.deepEqual(
-    fairRotation('Roxy', catalogue, ['sun', 'sun', 'unknown', 'lights', 'pulse'], 'lights').map(
-      (track) => track.id,
-    ),
-    ['sun', 'pulse', 'midnight', 'coast', 'orbit'],
+    fallbackRotation(
+      'heavy metal',
+      candidates,
+      ['sp-metal-1', 'sp-metal-1', 'unknown', 'sp-disco-1'],
+      'sp-current-1',
+    ).map((track) => track.id),
+    ['sp-metal-1', 'sp-disco-1', 'sp-unknown-1'],
   )
+  // Affinity ranking: a metal DJ puts the metal track first, ties break by ID ascending
   assert.deepEqual(
-    fairRotation('Roxy', catalogue, [], 'lights').map((track) => track.id),
-    ['midnight', 'sun', 'pulse', 'coast', 'orbit'],
+    fallbackRotation('heavy metal', candidates, [], 'sp-current-1').map((track) => track.id),
+    ['sp-metal-1', 'sp-disco-1', 'sp-unknown-1'],
+  )
+  // A disco DJ puts the disco track first
+  assert.deepEqual(
+    fallbackRotation('disco', candidates, [], 'sp-current-1').map((track) => track.id),
+    ['sp-disco-1', 'sp-metal-1', 'sp-unknown-1'],
+  )
+  // The current track never re-enters the rotation
+  assert.deepEqual(
+    fallbackRotation('heavy metal', candidates, [], 'sp-metal-1').map((track) => track.id),
+    ['sp-disco-1', 'sp-unknown-1'],
+  )
+  // An unknown DJ style falls back to stable ID order without crashing
+  assert.deepEqual(
+    fallbackRotation('', candidates, [], undefined).map((track) => track.id),
+    ['sp-disco-1', 'sp-metal-1', 'sp-unknown-1'],
   )
 })
 
-test('fallbackRecommendation is deterministic and preserves the revision', () => {
+test('fallbackRecommendation rotates the resolved pool deterministically and preserves the revision', () => {
   const result = fallbackRecommendation(input)
   assert.equal(result.source, 'fallback')
-  assert.equal(result.trackId, 'sun')
+  assert.equal(result.trackId, 'sp-metal-1')
+  assert.deepEqual(result.track, metal)
   assert.equal(result.dj, 'Roxy')
   assert.deepEqual(result.evidenceIds, [])
   assert.equal(result.revision, 4)
@@ -63,7 +94,7 @@ test('fallbackRecommendation is deterministic and preserves the revision', () =>
   assert.throws(() => fallbackRecommendation({ ...input, candidates: [] }))
 })
 
-test('recommendNext returns a validated model recommendation using permitted evidence', async () => {
+test('recommendNext returns a validated model recommendation for a pool track with permitted evidence', async () => {
   let url = ''
   let init: RequestInit | undefined
   const fetcher = (async (inputUrl: RequestInfo | URL, requestInit?: RequestInit) => {
@@ -71,7 +102,7 @@ test('recommendNext returns a validated model recommendation using permitted evi
     init = requestInit
     return chat(
       JSON.stringify({
-        trackId: 'sun',
+        trackId: 'sp-metal-1',
         evidenceIds: ['lb-1'],
         reason: 'Red Lights shares an artist with the request.',
       }),
@@ -79,7 +110,8 @@ test('recommendNext returns a validated model recommendation using permitted evi
   }) as typeof fetch
   const result = await recommendNext(input, { apiKey: 'secret-key', model: 'test/model' }, fetcher)
   assert.equal(result.source, 'model')
-  assert.equal(result.trackId, 'sun')
+  assert.equal(result.trackId, 'sp-metal-1')
+  assert.deepEqual(result.track, metal)
   assert.deepEqual(result.evidenceIds, ['lb-1'])
   assert.equal(result.revision, 4)
   assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions')
@@ -94,12 +126,22 @@ test('recommendNext returns a validated model recommendation using permitted evi
   assert.match(prompt, /Red Lights/)
   assert.match(prompt, /Low Orbit/)
   assert.match(prompt, /lb-1/)
+  // The DJ brief for a preset DJ comes from the shared preset descriptor
+  const userPayload = JSON.parse(body.messages[1].content)
+  assert.equal(userPayload.brief, presetDjs.find((preset) => preset.dj === 'Roxy')?.reason)
+  // Candidates carry resolved real-track metadata, never catalogue BPM or colour fields
+  assert.deepEqual(
+    userPayload.candidates.map((item: { id: string }) => item.id),
+    ['sp-disco-1', 'sp-metal-1', 'sp-unknown-1'],
+  )
+  assert.equal('bpm' in userPayload.candidates[0], false)
+  assert.equal(userPayload.currentTrack.genre, 'indie dance')
 })
 
 test('recommendNext accepts JSON fenced in markdown code fences', async () => {
   const fetcher = (async () =>
     chat(
-      '```json\n{"trackId":"sun","evidenceIds":["lb-1"],"reason":"Grounded in a recent listen."}\n```',
+      '```json\n{"trackId":"sp-metal-1","evidenceIds":["lb-1"],"reason":"Grounded in a recent listen."}\n```',
     )) as typeof fetch
   const result = await recommendNext(input, { apiKey: 'k', model: 'm' }, fetcher)
   assert.equal(result.source, 'model')
@@ -113,33 +155,38 @@ test('recommendNext skips the model without configuration or permitted evidence'
   }) as typeof fetch
   const unconfigured = await recommendNext(input, { apiKey: '', model: '' }, fetcher)
   assert.equal(unconfigured.source, 'fallback')
-  assert.equal(unconfigured.trackId, 'sun')
+  assert.equal(unconfigured.trackId, 'sp-metal-1')
   const noEvidence = await recommendNext(
     { ...input, evidence: [] },
     { apiKey: 'k', model: 'm' },
     fetcher,
   )
   assert.equal(noEvidence.source, 'fallback')
-  assert.equal(noEvidence.trackId, 'sun')
+  assert.equal(noEvidence.trackId, 'sp-metal-1')
   assert.equal(calls, 0)
 })
 
 test('recommendNext falls back on invalid model output and provider failures', async () => {
   const invalidOutputs = [
     'not json',
-    JSON.stringify({ trackId: 'unknown', evidenceIds: ['lb-1'], reason: 'bad' }),
-    JSON.stringify({ trackId: 'sun', evidenceIds: ['lb-9'], reason: 'bad' }),
-    JSON.stringify({ trackId: 'sun', evidenceIds: ['lb-1', 'lb-1'], reason: 'bad' }),
-    JSON.stringify({ trackId: 'sun', evidenceIds: [], reason: 'bad' }),
-    JSON.stringify({ trackId: 'sun', evidenceIds: ['lb-1'], reason: '' }),
-    JSON.stringify({ trackId: 'sun', evidenceIds: ['lb-1'], reason: 'x'.repeat(501) }),
-    JSON.stringify({ trackId: 'sun', evidenceIds: ['lb-1'], reason: 'extra', other: true }),
+    JSON.stringify({ trackId: 'unknown-track', evidenceIds: ['lb-1'], reason: 'bad' }),
+    JSON.stringify({ trackId: 'sp-metal-1', evidenceIds: ['lb-9'], reason: 'bad' }),
+    JSON.stringify({ trackId: 'sp-metal-1', evidenceIds: ['lb-1', 'lb-1'], reason: 'bad' }),
+    JSON.stringify({ trackId: 'sp-metal-1', evidenceIds: [], reason: 'bad' }),
+    JSON.stringify({ trackId: 'sp-metal-1', evidenceIds: ['lb-1'], reason: '' }),
+    JSON.stringify({ trackId: 'sp-metal-1', evidenceIds: ['lb-1'], reason: 'x'.repeat(501) }),
+    JSON.stringify({
+      trackId: 'sp-metal-1',
+      evidenceIds: ['lb-1'],
+      reason: 'extra',
+      other: true,
+    }),
   ]
   for (const content of invalidOutputs) {
     const fetcher = (async () => chat(content)) as typeof fetch
     const result = await recommendNext(input, { apiKey: 'k', model: 'm' }, fetcher)
     assert.equal(result.source, 'fallback', content)
-    assert.equal(result.trackId, 'sun')
+    assert.equal(result.trackId, 'sp-metal-1')
     assert.match(result.reason, /invalid response/i)
   }
   const malformedChat = (async () => json({ choices: [] })) as typeof fetch
@@ -166,19 +213,17 @@ test('recommendNext proposes real songs with title, artist, and grounded reason'
         title: 'Since U Been Gone',
         artist: 'Kelly Clarkson',
         evidenceIds: ['lb-1'],
-        reason: 'Red Lights shares energetic pop-rock power and tempo with Since U Been Gone.',
+        reason: 'Red Lights shares energetic pop-rock power with Since U Been Gone.',
       }),
     )) as typeof fetch
-  const realSongInput: RecommendationInput = {
-    ...input,
-    currentTrack: { title: 'Red Lights', artist: 'The Afterhours', style: 'synthwave' },
-  }
-  const result = await recommendNext(realSongInput, { apiKey: 'k', model: 'm' }, fetcher)
+  const result = await recommendNext(input, { apiKey: 'k', model: 'm' }, fetcher)
   assert.equal(result.source, 'model')
   assert.equal(result.title, 'Since U Been Gone')
   assert.equal(result.artist, 'Kelly Clarkson')
   assert.deepEqual(result.evidenceIds, ['lb-1'])
   assert.match(result.reason, /Since U Been Gone/)
+  // A fresh proposal is not attached as a room track until the API resolves it on Spotify
+  assert.equal(result.track, undefined)
 })
 
 test('recommendNext layers standard genre-continuity baseline under custom persona prompt', async () => {
@@ -197,8 +242,9 @@ test('recommendNext layers standard genre-continuity baseline under custom perso
   const customInput: RecommendationInput = {
     ...input,
     dj: 'Metalhead Roxy',
+    djStyle: 'heavy metal',
     djPrompt: 'Heavy metal persona announcing songs with thunderous guitar energy and trivia.',
-    currentTrack: { title: 'Low Orbit', artist: 'Astral Club', style: 'rock' },
+    currentTrack: { title: 'Low Orbit', artist: 'Astral Club', genre: 'rock' },
     genreHistory: ['heavy metal', 'hard rock'],
   }
   const result = await recommendNext(customInput, { apiKey: 'k', model: 'm' }, fetcher)
@@ -213,6 +259,7 @@ test('recommendNext layers standard genre-continuity baseline under custom perso
   const userPayload = JSON.parse(bodyJson?.messages.find((m) => m.role === 'user')?.content ?? '{}')
   assert.deepEqual(userPayload.genreHistory, ['heavy metal', 'hard rock'])
   assert.equal(userPayload.currentTrack.title, 'Low Orbit')
+  assert.equal(userPayload.currentTrack.genre, 'rock')
 })
 
 test('recommendNext ensures custom prompt injection attempts cannot bypass bounds', async () => {
