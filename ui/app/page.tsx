@@ -20,6 +20,7 @@ import {
   type Recommendation,
   type UserProfile,
   type CustomDj,
+  type MusicalDna,
   type PlaybackEventKind,
 } from '@encore/contracts'
 import {
@@ -157,6 +158,12 @@ export default function Home() {
   const [listenbrainzError, setListenbrainzError] = useState('')
   const [shareForAi, setShareForAi] = useState(false)
   const [listenMessage, setListenMessage] = useState('')
+  const [musicalDna, setMusicalDna] = useState<MusicalDna | null>(null)
+  const [dnaStatus, setDnaStatus] = useState<
+    'idle' | 'loading' | 'ready' | 'consent_required' | 'unavailable' | 'error'
+  >('idle')
+  const [dnaError, setDnaError] = useState('')
+  const [expandedPattern, setExpandedPattern] = useState<number | null>(null)
   // MU0d: synced Spotify playlists are display-and-seed data with user-driven
   // deletion controls; their content never reaches the model in this merge unit.
   const [playlists, setPlaylists] = useState<Playlist[] | null>(null)
@@ -356,6 +363,48 @@ export default function Home() {
       active = false
     }
   }, [session, tab])
+
+  // Phase 8 MU2: private Musical DNA is fetched only when ListenBrainz is
+  // connected with AI sharing on (including evaluator demo mode).
+  useEffect(() => {
+    if (session !== 'signed-in' || tab !== 'listening') return
+    if (!connection) {
+      setDnaStatus('loading')
+      return
+    }
+    if (!connection.connected || !connection.shareForAi) {
+      setMusicalDna(null)
+      setDnaStatus('consent_required')
+      setDnaError('')
+      setExpandedPattern(null)
+      return
+    }
+    let active = true
+    setDnaStatus('loading')
+    setDnaError('')
+    call<{ status: string; dna: MusicalDna | null }>('insights', undefined, { kind: 'dna' })
+      .then((data) => {
+        if (!active) return
+        if (data.status === 'ready' && data.dna) {
+          setMusicalDna(data.dna)
+          setDnaStatus('ready')
+          return
+        }
+        setMusicalDna(null)
+        if (data.status === 'consent_required') setDnaStatus('consent_required')
+        else if (data.status === 'unavailable') setDnaStatus('unavailable')
+        else setDnaStatus('error')
+      })
+      .catch(() => {
+        if (!active) return
+        setMusicalDna(null)
+        setDnaStatus('error')
+        setDnaError('Musical DNA is unavailable right now.')
+      })
+    return () => {
+      active = false
+    }
+  }, [session, tab, connection?.connected, connection?.shareForAi])
 
   useEffect(() => {
     if (session !== 'signed-in' || tab !== 'profile') return
@@ -681,6 +730,11 @@ export default function Home() {
           ? 'ListenBrainz connected with AI sharing on.'
           : 'ListenBrainz connected in display-only mode.',
       )
+      if (!status.shareForAi) {
+        setMusicalDna(null)
+        setDnaStatus('consent_required')
+        setExpandedPattern(null)
+      }
       await refreshListenbrainz()
     } catch {
       setListenMessage('Could not update ListenBrainz sharing.')
@@ -698,10 +752,19 @@ export default function Home() {
       setConnection(status)
       setListenbrainzRecent(null)
       setListenbrainzError('')
+      setMusicalDna(null)
+      setDnaStatus('consent_required')
+      setExpandedPattern(null)
       setListenMessage('ListenBrainz disconnected.')
     } catch {
       setListenMessage('Could not disconnect ListenBrainz.')
     }
+  }
+
+  function dnaTrackLabel(trackId: string): string {
+    const fromListens = listenbrainzRecent?.items.find((item) => item.id === trackId)
+    if (fromListens) return `${fromListens.title} · ${fromListens.artist}`
+    return trackId
   }
 
   // MU0d: playlist sync, browse and deletion controls. Insufficient-scope
@@ -916,6 +979,10 @@ export default function Home() {
       setConnection(undefined)
       setSpotifyRecent(null)
       setListenbrainzRecent(null)
+      setMusicalDna(null)
+      setDnaStatus('idle')
+      setDnaError('')
+      setExpandedPattern(null)
       setPlaylists(null)
       setPlaylistsMessage('')
       setPlaylistsError('')
@@ -1426,6 +1493,85 @@ export default function Home() {
               )}
             </article>
           </div>
+          <article className="listen-card musical-dna-card">
+            <h3>Musical DNA</h3>
+            <small>
+              Deterministic patterns from permitted ListenBrainz listens and your in-app play
+              history. Nothing speculative is shown.
+            </small>
+            {!connection || dnaStatus === 'loading' ? (
+              <p>Calculating your Musical DNA…</p>
+            ) : dnaStatus === 'consent_required' ||
+              !connection.connected ||
+              !connection.shareForAi ? (
+              <p role="status">
+                Connect ListenBrainz and enable AI sharing to generate your Musical DNA.
+              </p>
+            ) : dnaError ? (
+              <p role="status">{dnaError}</p>
+            ) : dnaStatus === 'unavailable' ? (
+              <p role="status">Musical DNA is unavailable right now.</p>
+            ) : musicalDna ? (
+              <>
+                <p className="dna-summary">
+                  {musicalDna.totalTracks} track{musicalDna.totalTracks === 1 ? '' : 's'} ·{' '}
+                  {musicalDna.uniqueArtists} artist{musicalDna.uniqueArtists === 1 ? '' : 's'}
+                </p>
+                {musicalDna.totalTracks < 2 ? (
+                  <p role="status">Listen to more tracks to unlock musical patterns.</p>
+                ) : (
+                  <>
+                    <div>
+                      <strong>Top genres</strong>
+                      {musicalDna.topGenres.length > 0 ? (
+                        <div className="dna-genre-pills" aria-label="Top genres">
+                          {musicalDna.topGenres.map((entry) => (
+                            <span key={entry.genre} className="dna-genre-pill">
+                              {entry.genre} ({entry.count})
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="subtle">No genre labels in this sample yet.</p>
+                      )}
+                    </div>
+                    <div className="dna-patterns">
+                      <strong>Verified patterns</strong>
+                      {musicalDna.patterns.length > 0 ? (
+                        musicalDna.patterns.map((pattern, index) => (
+                          <div key={`${pattern.kind}-${index}`} className="dna-pattern-card">
+                            <p className="dna-pattern-kind">{pattern.kind.replace(/_/g, ' ')}</p>
+                            <p className="dna-pattern-description">{pattern.description}</p>
+                            <button
+                              type="button"
+                              className="pill dna-why"
+                              aria-expanded={expandedPattern === index}
+                              onClick={() =>
+                                setExpandedPattern((current) => (current === index ? null : index))
+                              }
+                            >
+                              Why?
+                            </button>
+                            {expandedPattern === index && (
+                              <ul className="dna-contributing-tracks">
+                                {pattern.contributingTrackIds.map((trackId) => (
+                                  <li key={trackId}>{dnaTrackLabel(trackId)}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        ))
+                      ) : (
+                        <p className="subtle">No repeated patterns in this sample yet.</p>
+                      )}
+                    </div>
+                  </>
+                )}
+              </>
+            ) : (
+              <p role="status">Musical DNA is unavailable right now.</p>
+            )}
+          </article>
         </section>
       ) : tab !== 'room' ? (
         <Future key={tab} feature={tab} />

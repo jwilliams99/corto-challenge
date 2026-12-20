@@ -672,6 +672,78 @@ small {
 .playlists-card .listen-list li button {
   flex-shrink: 0;
 }
+.musical-dna-card {
+  margin-top: 22px;
+}
+.dna-summary {
+  font-size: 14px;
+  font-weight: 650;
+  color: #4d494b;
+}
+.dna-genre-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.dna-genre-pill {
+  background: #d6d3c9;
+  padding: 5px 12px;
+  border-radius: 14px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.dna-patterns {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.dna-pattern-card {
+  background: #f7f6f0;
+  padding: 14px;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+.dna-pattern-kind {
+  margin: 0;
+  font: 700 11px monospace;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #777068;
+}
+.dna-pattern-description {
+  margin: 0;
+  font-size: 15px;
+}
+.dna-why {
+  font-size: 13px;
+  padding: 8px 14px;
+}
+.dna-why[aria-expanded='true'] {
+  background: var(--ink);
+  color: white;
+}
+.dna-contributing-tracks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  border-top: 1px solid #d6d3c9;
+}
+.dna-contributing-tracks li {
+  padding: 8px 0;
+  border-bottom: 1px solid #d6d3c9;
+  font-size: 14px;
+  font-weight: 600;
+}
+.subtle {
+  color: #666259;
+  font-size: 14px;
+  margin: 6px 0 0;
+}
 .dj-ai {
   margin: 6px 0 20px;
   display: flex;

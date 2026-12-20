@@ -159,10 +159,10 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 ### Implementation steps
 
 - Step: P8.2
-  Status: ⏳ In Progress
+  Status: 🧪 Testing
   Implementation action: Create `api/src/insights/dna.ts`. Export `musicalDnaSchema`, `MusicalDna`, and `insightRequestSchema` in `shared/src/index.ts`. In `computeMusicalDna()`, combine the listener's current permitted ListenBrainz snapshot with account-scoped Encore in-app `track_plays` history. Compute deterministic summary metrics: distinct tracks, distinct artists, top genre distribution, and verified patterns (e.g. repeated artist across different styles, repeated artist frequency). In `api/src/api.ts`, add endpoint `POST /api/insights` handling `{ kind: 'dna' }`, returning the verified Musical DNA payload with `status` (`ready` | `insufficient_data` | `consent_required`), `origin` (`demo` | `connected`), and verified pattern claims. In `ui/app/page.tsx` and `ui/app/style.css`, add a dedicated "Musical DNA" card within the Listening view displaying discovery posture, genre distribution pills, and pattern cards with an expandable "Why?" drawer showing contributing tracks. Keep computation ephemeral in memory; no database migration required.
   Verification action: Add unit tests in `api/src/insights/dna.test.ts` for empty samples, single-track samples (descriptive fact only, no pattern), two-track single-artist patterns, and mixed-provider inputs; add API tests in `api/src/api.test.ts` for authentication, consent enforcement, and demo-mode simulated insights; add Playwright E2E test in `tests/e2e/party.mjs` asserting Musical DNA renders in the Listening tab with evidence inspection; `npm run check`.
-  Evidence: pending
+  Evidence: backend engine commit `d14eee5`; UI Musical DNA card, styles and Playwright coverage committed on `plan/encore/p8-mu2-musical-dna`; `npm run check` green (241 unit/integration tests, build); `npm run test:e2e` green (host: Musical DNA heading, Afterhours pattern, Why drawer contributing tracks; demo: indie dance/house genre pills, pattern Why drawer).
 
 ### Validation boundary
 
