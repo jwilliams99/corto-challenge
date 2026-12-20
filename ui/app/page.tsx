@@ -5,6 +5,7 @@ import {
   previewSchema,
   presetDjs,
   MAX_CUSTOM_DJS_PER_ACCOUNT,
+  MAX_CUSTOM_DJ_PROMPT_LENGTH,
   type Feature,
   type Preview,
   type Party,
@@ -896,7 +897,7 @@ export default function Home() {
                                 aria-label="Edit DJ Prompt"
                                 value={editDjPrompt}
                                 onChange={(e) => setEditDjPrompt(e.target.value)}
-                                maxLength={1000}
+                                maxLength={MAX_CUSTOM_DJ_PROMPT_LENGTH}
                                 rows={2}
                               />
                             </label>
@@ -975,7 +976,7 @@ export default function Home() {
                         placeholder="e.g. Announce each song with aggressive energy and interesting metal facts."
                         value={newDjPrompt}
                         onChange={(e) => setNewDjPrompt(e.target.value)}
-                        maxLength={1000}
+                        maxLength={MAX_CUSTOM_DJ_PROMPT_LENGTH}
                         rows={2}
                       />
                     </label>

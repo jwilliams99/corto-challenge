@@ -71,10 +71,17 @@ test('http adapter serves static files, security headers and API requests', asyn
     assert.equal(cookieResponse.headers.get('set-cookie'), 'encore_session=abc; HttpOnly; Path=/')
     assert.equal(cookieResponse.headers.get('x-test'), 'yes')
 
+    const largeAllowed = await fetch(url + '/api/echo', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: 'x'.repeat(4000) }),
+    })
+    assert.equal(largeAllowed.status, 200)
+
     const tooLarge = await fetch(url + '/api/echo', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: 'x'.repeat(5000),
+      body: 'x'.repeat(17000),
     })
     assert.equal(tooLarge.status, 413)
   } finally {

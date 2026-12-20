@@ -305,9 +305,8 @@ try {
 
   await hostPage.getByPlaceholder(/Metalhead/).fill('Metalhead')
   await hostPage.getByPlaceholder(/Heavy Metal/).fill('Heavy Metal')
-  await hostPage
-    .getByPlaceholder(/Announce each song/)
-    .fill('Announce each song with aggressive metal facts.')
+  const longPrompt = 'Announce each song with aggressive metal facts. '.repeat(35)
+  await hostPage.getByPlaceholder(/Announce each song/).fill(longPrompt)
   await hostPage.getByRole('button', { name: 'Create DJ' }).click()
   await hostPage.getByText('Created DJ Metalhead.').waitFor()
   await hostPage.getByText(/1 \/ 3 DJ slots used/).waitFor()

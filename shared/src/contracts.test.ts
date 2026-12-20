@@ -4,6 +4,8 @@ import {
   changeSchema,
   changeSchemaWithRevision,
   connectionStatusSchema,
+  createDjInputSchema,
+  customDjSchema,
   evidenceSchema,
   features,
   listenbrainzConsentSchema,
@@ -18,6 +20,7 @@ import {
   roomSchema,
   roomTrackSchema,
   updateCurrentSchema,
+  updateDjInputSchema,
   usernameSchema,
 } from './index.ts'
 
@@ -291,8 +294,9 @@ test('connection status and recommendation schemas validate shapes', () => {
 test('centralized domain and protocol constants are exported and match invariants', async () => {
   const shared = await import('./index.ts')
   assert.equal(shared.MAX_CUSTOM_DJS_PER_ACCOUNT, 3)
+  assert.equal(shared.MAX_CUSTOM_DJ_PROMPT_LENGTH, 4000)
   assert.equal(shared.MAX_DJ_REASON_LENGTH, 500)
-  assert.equal(shared.MAX_HTTP_BODY_BYTES, 4096)
+  assert.equal(shared.MAX_HTTP_BODY_BYTES, 16384)
   assert.equal(shared.PARTY_TTL_MS, 4 * 60 * 60 * 1000)
   assert.equal(shared.MAX_PENDING_OAUTH_STATES, 1000)
   assert.equal(shared.MAX_ACTIVE_ROOMS_PER_OWNER, 2)
@@ -311,6 +315,10 @@ test('player token response schema is strict and data-minimal', async () => {
   assert.deepEqual(shared.playerTokenResponseSchema.parse({ token: 'at-1' }), { token: 'at-1' })
   assert.equal(shared.playerTokenResponseSchema.safeParse({ token: '' }).success, false)
   assert.equal(shared.playerTokenResponseSchema.safeParse({}).success, false)
+  assert.equal(
+    shared.playerTokenResponseSchema.safeParse({ token: 'x'.repeat(4096) }).success,
+    true,
+  )
   assert.equal(
     shared.playerTokenResponseSchema.safeParse({ token: 'x'.repeat(4097) }).success,
     false,
@@ -362,6 +370,42 @@ test('playback failure contract discriminates upstream Spotify failures', async 
   )
   assert.equal(
     shared.playFailureResponseSchema.safeParse({ ...failure, extra: true }).success,
+    false,
+  )
+})
+
+test('custom DJ schemas enforce bounded prompt up to MAX_CUSTOM_DJ_PROMPT_LENGTH', () => {
+  const valid4000 = 'p'.repeat(4000)
+  const invalid4001 = 'p'.repeat(4001)
+
+  assert.equal(createDjInputSchema.safeParse({ name: 'DJ 4K', prompt: valid4000 }).success, true)
+  assert.equal(createDjInputSchema.safeParse({ name: 'DJ 4K', prompt: invalid4001 }).success, false)
+
+  assert.equal(updateDjInputSchema.safeParse({ prompt: valid4000 }).success, true)
+  assert.equal(updateDjInputSchema.safeParse({ prompt: invalid4001 }).success, false)
+
+  assert.equal(
+    customDjSchema.safeParse({
+      id: 'dj-1',
+      accountId: 'acc-1',
+      name: 'DJ 4K',
+      prompt: valid4000,
+      style: 'Rock',
+      createdAt: '2026-12-20T00:00:00.000Z',
+      updatedAt: '2026-12-20T00:00:00.000Z',
+    }).success,
+    true,
+  )
+  assert.equal(
+    customDjSchema.safeParse({
+      id: 'dj-1',
+      accountId: 'acc-1',
+      name: 'DJ 4K',
+      prompt: invalid4001,
+      style: 'Rock',
+      createdAt: '2026-12-20T00:00:00.000Z',
+      updatedAt: '2026-12-20T00:00:00.000Z',
+    }).success,
     false,
   )
 })

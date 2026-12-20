@@ -2433,16 +2433,28 @@ test('custom DJ endpoints allow CRUD, arbitrary renaming, and enforce 3-DJ limit
   const dj1 = (await create1.json()) as { id: string; name: string }
   assert.equal(dj1.name, 'Heavy Metal Luna')
 
-  // Create DJ 2
+  // Create DJ 2 with a 4000-character prompt (MAX_CUSTOM_DJ_PROMPT_LENGTH)
+  const prompt4000 = 'x'.repeat(4000)
   const create2 = await stack.api(
     makeRequest('/api/djs', {
       method: 'POST',
       cookie: user.sessionCookie,
-      body: { name: 'Chill Frankie', prompt: 'Relaxing ambient vibes', style: 'Ambient' },
+      body: { name: 'Chill Frankie', prompt: prompt4000, style: 'Ambient' },
     }),
   )
   assert.equal(create2.status, 201)
-  const dj2 = (await create2.json()) as { id: string; name: string }
+  const dj2 = (await create2.json()) as { id: string; name: string; prompt: string }
+  assert.equal(dj2.prompt.length, 4000)
+
+  // Attempting to create a DJ with 4001 characters returns 400 Bad Request
+  const tooLongCreate = await stack.api(
+    makeRequest('/api/djs', {
+      method: 'POST',
+      cookie: user.sessionCookie,
+      body: { name: 'Too Long DJ', prompt: 'x'.repeat(4001), style: 'Ambient' },
+    }),
+  )
+  assert.equal(tooLongCreate.status, 400)
 
   // Create DJ 3
   const create3 = await stack.api(
