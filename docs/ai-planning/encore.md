@@ -83,10 +83,10 @@ None recorded before 18 December 2026.
 - Reason: Owner product direction in conversation on 19 December 2026.
 - Policy findings presented before recording: Spotify Developer Policy III.3 (prohibited AI agents/assistants — ambiguity for AI-controlled playback, mitigated by user-confirmed queuing), III.7 (no segueing/mixing of Spotify Content), III.13–III.14 (no analysis/profiling and no ingestion of Spotify Content into AI models), IV.1 (streaming only for Premium subscribers), Development Mode allowlist cap (approximately 25 users), and automatic licence termination on breach — which would also disable Spotify sign-in, the sole account path. Compliant design recorded in the Phase 4 plan: the model proposes from its own knowledge plus ListenBrainz/MusicBrainz CC0 evidence only; proposals are resolved server-side via Spotify Search; resolved metadata is displayed with attribution and never fed to the model; playback is sequential and user-confirmed; Premium allowlist gating with Audio Preview Clip or labelled sample fallbacks for other guests.
 - Impact: Parent-plan Audio decision; `api/src/providers` catalogue and policy boundaries; DJ validation pipeline; UI player; Phase 4 plan; Phase 2 MU6 `track_plays` consumption for genre continuity.
-- Remedy: Phase 4 plan re-scoped (unapproved preparation); implementation gated on explicit Phase 4 approval, the Phase 2–3 sequence or an owner-directed resequence recorded as a further deviation, and resolution of the open fictional-catalogue decision.
+- Remedy: Phase 4 plan re-scoped (unapproved preparation); implementation gated on explicit Phase 4 approval, the Phase 2–3 sequence or an owner-directed resequence recorded as a further deviation, and resolution of the open fictional-catalogue decision. The fictional-catalogue decision was subsequently superseded by the "Phase 5 real-playback MU0 group, complete synth removal and chat persistence" deviation below.
 - Requires re-approval: yes
-- Re-approved by: Pending
-- Re-approved date: Pending
+- Re-approved by: Jason Williams
+- Re-approved date: 2026-12-20 11:06 Australia/Sydney
 
 ### WebSocket party chat with DJ mention addressing
 
@@ -107,10 +107,10 @@ None recorded before 18 December 2026.
 - Deviation: The Phase 5 plan is amended to host the real-playback obligations deferred from Phase 4 as a leading MU0 group — MU0a real-track room contract and synth removal, MU0b player token exchange and Web Playback SDK device lifecycle (absorbing issue #120), MU0c real-track room experience UI (absorbing issue #139) — executing before the conversational chat merge units, with a new MU1b for persisted party chat. The synth tier and fictional catalogue are removed completely, superseding item 2 of the Phase 4 "Forward obligations disposition" deviation recorded on PR #134 (full multi-track Web Audio synthesis, previously deferred to Phase 5) and the Phase 4 resolution retaining the catalogue as an offline/development fallback. The Phase 5 open decisions recorded above are resolved: party chat is persisted, and invited guests interact with the room's active DJ.
 - Reason: Jason Williams directed real music as the product priority, complete removal of the synth tier, chat persistence, and guest interaction with the DJ in conversation on 20 December 2026.
 - Impact: The Phase 5 scope and evidence rows in the table above now understate the phase (nine merge units including the real-playback engine); Evaluator Demo Mode loses playable audio and must be honestly labelled; the Phase 1 Audio decision's sample-party catalogue ceases to exist as playable content; the merge of PR #134 becomes a Phase 5 dependency.
-- Remedy: Phase 5 plan re-scoped in `encore_phase_5_conversational_dj.md`; implementation gated on explicit Phase 5 approval. The pending re-approval of the "Real-song DJ proposals and Spotify playback engine" deviation above remains an open owner action.
+- Remedy: Phase 5 plan re-scoped in `encore_phase_5_conversational_dj.md`; implementation gated on explicit Phase 5 approval. The "Real-song DJ proposals and Spotify playback engine" deviation above was re-approved by the owner in the same operator session.
 - Requires re-approval: yes
-- Re-approved by: Pending
-- Re-approved date: Pending
+- Re-approved by: Jason Williams
+- Re-approved date: 2026-12-20 11:06 Australia/Sydney
 
 ## 🧾 Completion record
 

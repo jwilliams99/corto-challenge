@@ -246,5 +246,5 @@ Execution order: **MU0a → MU0b → MU0c → MU1 → MU1b → MU2 → MU3 → M
 - Impact: Five merge units become nine; Evaluator Demo Mode loses playable audio and must be honestly labelled; the room-entry and fallback flows require redesign around a catalogue-free room; the parent-plan Phase 5 scope and evidence rows diverge further; a parent-plan deviation is recorded in `encore.md`.
 - Remedy: Parent-plan deviation recorded; implementation remains gated on explicit approval of this re-scoped plan.
 - Requires re-approval: yes
-- Re-approved by: Pending
-- Re-approved date: Pending
+- Re-approved by: Jason Williams
+- Re-approved date: 2026-12-20 11:06 Australia/Sydney
