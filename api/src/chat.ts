@@ -1,0 +1,340 @@
+import { randomBytes } from 'node:crypto'
+import type { IncomingMessage } from 'node:http'
+import type { Duplex } from 'node:stream'
+import { WebSocket, WebSocketServer } from 'ws'
+import {
+  CHAT_RATE_LIMIT_PER_MINUTE,
+  MAX_HTTP_BODY_BYTES,
+  PRESENCE_SETTLE_GRACE_MS,
+  djChatMessageSchema,
+  djChatRequestSchema,
+  djChatResponseSchema,
+  parseChatMentions,
+  type DjChatMessage,
+  type DjChatResponse,
+} from '@encore/contracts'
+import type { Auth } from './auth.ts'
+import type { RoomRepository } from './repositories/room-repository.ts'
+import type { InvitationRepository } from './repositories/invitation-repository.ts'
+
+// MU1: the app's first WebSocket surface — a room-scoped party chat transport.
+// Connections authenticate with the canonical session cookie (hashed-key
+// lookup), bind to the persisted Phase 3 rooms and memberships, and relay
+// human-to-human and DJ messages. Chat persistence and history replay are
+// MU1b; the conversational DJ engine wires onto the pipeline entry point in
+// MU2; the browser chat pane is MU4.
+export const CHAT_PATH = '/api/party/chat'
+
+// DJ pipeline entry point (threat-model item 6 stays relay-only here): MU2
+// registers the conversational engine, which receives every relayed human
+// message and answers through sendDjMessage.
+export type DjPipelineSink = {
+  onHumanMessage(message: DjChatMessage): void | Promise<void>
+}
+
+export type PartyChatOptions = {
+  auth: Pick<Auth, 'current'>
+  roomRepo: RoomRepository
+  invitationRepo: InvitationRepository
+  clock?: () => number
+  presenceGraceMs?: number
+  rateLimitPerMinute?: number
+  djPipeline?: DjPipelineSink
+}
+
+export type PartyChat = {
+  handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void
+  sendDjMessage(roomId: string, input: { text: string }): Promise<boolean>
+  humansPresent(roomId: string): number
+  close(): Promise<void>
+}
+
+type Connection = {
+  socket: WebSocket
+  accountId: string
+  roomId: string
+  // Per-connection minute bucket, mirroring the MU0b player-token pattern.
+  bucket: { minute: number; count: number }
+}
+
+const upgradeReasons: Record<number, string> = {
+  400: 'Bad Request',
+  401: 'Unauthorized',
+  403: 'Forbidden',
+  404: 'Not Found',
+  500: 'Internal Server Error',
+}
+
+export function createPartyChat(options: PartyChatOptions): PartyChat {
+  const { auth, roomRepo, invitationRepo, djPipeline } = options
+  const clock = options.clock ?? Date.now
+  const presenceGraceMs = options.presenceGraceMs ?? PRESENCE_SETTLE_GRACE_MS
+  const rateLimitPerMinute = options.rateLimitPerMinute ?? CHAT_RATE_LIMIT_PER_MINUTE
+
+  // Frame payloads are capped at the canonical HTTP body limit; oversized
+  // frames are closed with 1009 at the protocol layer (threat model 6).
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_HTTP_BODY_BYTES })
+  const connections = new Map<string, Set<Connection>>()
+  // Departures settle only after the grace window: a reconnect inside the
+  // window cancels the pending departure, so a brief disconnect never flaps
+  // the settled presence count broadcast to the room.
+  const pendingDepartures = new Map<string, Map<string, NodeJS.Timeout>>()
+  let closed = false
+
+  const accountConnections = (roomId: string, accountId: string) => {
+    let count = 0
+    for (const connection of connections.get(roomId) ?? []) {
+      if (connection.accountId === accountId) count++
+    }
+    return count
+  }
+
+  const humansPresent = (roomId: string) => {
+    const humans = new Set<string>()
+    for (const connection of connections.get(roomId) ?? []) humans.add(connection.accountId)
+    // Humans inside their grace window still count as present.
+    for (const accountId of pendingDepartures.get(roomId)?.keys() ?? []) humans.add(accountId)
+    return humans.size
+  }
+
+  const send = (socket: WebSocket, frame: DjChatResponse) => {
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify(djChatResponseSchema.parse(frame)))
+    }
+  }
+
+  const broadcast = (roomId: string, frame: DjChatResponse) => {
+    const payload = JSON.stringify(djChatResponseSchema.parse(frame))
+    for (const connection of connections.get(roomId) ?? []) {
+      if (connection.socket.readyState === WebSocket.OPEN) connection.socket.send(payload)
+    }
+  }
+
+  const presenceFrame = (roomId: string): DjChatResponse => ({
+    type: 'presence',
+    roomId,
+    humans: humansPresent(roomId),
+  })
+
+  // Upgrade rejections answer as plain HTTP before any handshake completes, so
+  // clients see honest status codes (401/403/404) rather than a socket drop.
+  const reject = (socket: Duplex, status: number) => {
+    if (socket.destroyed) return
+    socket.write(
+      `HTTP/1.1 ${status} ${upgradeReasons[status] ?? 'Error'}\r\nConnection: close\r\n\r\n`,
+    )
+    socket.destroy()
+  }
+
+  const onFrame = async (
+    connection: Connection,
+    senderName: string,
+    data: Buffer,
+    isBinary: boolean,
+  ) => {
+    // Per-connection rate limit: every inbound frame counts, including
+    // invalid ones, so abuse cannot probe the schema for free.
+    const minute = Math.floor(clock() / 60000)
+    const count = connection.bucket.minute === minute ? connection.bucket.count + 1 : 1
+    connection.bucket = { minute, count }
+    if (count > rateLimitPerMinute) {
+      send(connection.socket, {
+        type: 'error',
+        code: 'rate_limited',
+        message: 'Too many chat frames; slow down',
+      })
+      connection.socket.close(1008, 'rate_limited')
+      return
+    }
+    if (isBinary) {
+      send(connection.socket, {
+        type: 'error',
+        code: 'binary_unsupported',
+        message: 'Chat frames must be JSON text',
+      })
+      return
+    }
+    let parsed: unknown = null
+    try {
+      parsed = JSON.parse(data.toString('utf8'))
+    } catch {
+      parsed = null
+    }
+    const frame = parsed === null ? null : djChatRequestSchema.safeParse(parsed)
+    if (!frame || !frame.success) {
+      send(connection.socket, {
+        type: 'error',
+        code: 'invalid_frame',
+        message: 'Chat frames must be a bounded send frame',
+      })
+      return
+    }
+    const message = djChatMessageSchema.parse({
+      id: randomBytes(16).toString('base64url'),
+      roomId: connection.roomId,
+      sender: 'human',
+      // Sender identity is server-derived from the session, never
+      // client-asserted (threat model 5).
+      senderId: connection.accountId,
+      senderName,
+      text: frame.data.text,
+      mentions: parseChatMentions(frame.data.text),
+      createdAt: new Date(clock()).toISOString(),
+    })
+    broadcast(connection.roomId, { type: 'message', message })
+    if (djPipeline) {
+      // DJ pipeline entry point: delivery failures are isolated from the
+      // human-to-human relay.
+      try {
+        await djPipeline.onHumanMessage(message)
+      } catch (err) {
+        console.error('Encore: DJ pipeline delivery failed:', err)
+      }
+    }
+  }
+
+  const detach = (connection: Connection) => {
+    if (closed) return
+    const room = connections.get(connection.roomId)
+    if (room) {
+      room.delete(connection)
+      if (room.size === 0) connections.delete(connection.roomId)
+    }
+    // The account is still connected elsewhere (another tab): nothing settles.
+    if (accountConnections(connection.roomId, connection.accountId) > 0) return
+    let departures = pendingDepartures.get(connection.roomId)
+    if (!departures) {
+      departures = new Map()
+      pendingDepartures.set(connection.roomId, departures)
+    }
+    if (departures.has(connection.accountId)) return
+    const settled = departures
+    const timer = setTimeout(() => {
+      settled.delete(connection.accountId)
+      if (settled.size === 0) pendingDepartures.delete(connection.roomId)
+      broadcast(connection.roomId, presenceFrame(connection.roomId))
+    }, presenceGraceMs)
+    settled.set(connection.accountId, timer)
+  }
+
+  const attach = (socket: WebSocket, account: { id: string; name: string }, roomId: string) => {
+    const connection: Connection = {
+      socket,
+      accountId: account.id,
+      roomId,
+      bucket: { minute: -1, count: 0 },
+    }
+    let room = connections.get(roomId)
+    if (!room) {
+      room = new Set()
+      connections.set(roomId, room)
+    }
+    room.add(connection)
+
+    const departures = pendingDepartures.get(roomId)
+    const pendingTimer = departures?.get(account.id)
+    if (departures && pendingTimer) {
+      // Reconnect inside the grace window: cancel the departure; the settled
+      // count never dropped, so no flap is broadcast.
+      clearTimeout(pendingTimer)
+      departures.delete(account.id)
+      if (departures.size === 0) pendingDepartures.delete(roomId)
+      send(socket, presenceFrame(roomId))
+    } else if (accountConnections(roomId, account.id) === 1) {
+      // A newly present human settles the count immediately.
+      broadcast(roomId, presenceFrame(roomId))
+    } else {
+      // An extra connection for an already-present human changes no count;
+      // the newcomer still receives the current settled presence.
+      send(socket, presenceFrame(roomId))
+    }
+
+    socket.on('message', (data, isBinary) => {
+      void onFrame(connection, account.name, Buffer.from(data as ArrayBuffer), isBinary)
+    })
+    socket.on('close', () => detach(connection))
+    socket.on('error', () => {
+      // Transport errors end the connection; presence settles through detach.
+      try {
+        socket.terminate()
+      } catch {
+        // Socket already gone
+      }
+    })
+  }
+
+  const handleUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+    void (async () => {
+      try {
+        const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`)
+        if (url.pathname !== CHAT_PATH) return reject(socket, 404)
+        // Session authentication reuses the canonical hashed-key lookup: the
+        // raw session key exists only in the client cookie and in memory.
+        const headers = new Headers()
+        if (typeof request.headers.cookie === 'string') {
+          headers.set('cookie', request.headers.cookie)
+        }
+        const account = await auth.current(new Request(url.href, { headers }))
+        if (!account) return reject(socket, 401)
+        const roomId = url.searchParams.get('room')
+        if (!roomId) return reject(socket, 400)
+        const room = await roomRepo.findById(roomId, clock())
+        if (!room) return reject(socket, 404)
+        // Room-scoped channels bind to the persisted Phase 3 rooms and
+        // memberships; session auth alone never grants room access.
+        const isMember =
+          account.id === room.ownerId ||
+          (await invitationRepo.findMembershipsByRoom(room.id)).some(
+            (membership) => membership.accountId === account.id,
+          )
+        if (!isMember) return reject(socket, 403)
+        if (socket.destroyed) return
+        wss.handleUpgrade(request, socket, head, (ws) => attach(ws, account, room.id))
+      } catch (err) {
+        console.error('Encore: party chat upgrade failed:', err)
+        reject(socket, 500)
+      }
+    })()
+  }
+
+  // DJ relay entry point: MU2's conversational engine answers through here.
+  // Unknown or expired rooms and out-of-contract text are refused honestly.
+  const sendDjMessage = async (roomId: string, input: { text: string }): Promise<boolean> => {
+    const room = await roomRepo.findById(roomId, clock())
+    if (!room) return false
+    const parsed = djChatMessageSchema.safeParse({
+      id: randomBytes(16).toString('base64url'),
+      roomId,
+      sender: 'dj',
+      senderId: room.dj,
+      senderName: room.dj,
+      text: input.text,
+      mentions: parseChatMentions(input.text),
+      createdAt: new Date(clock()).toISOString(),
+    })
+    if (!parsed.success) return false
+    broadcast(roomId, { type: 'message', message: parsed.data })
+    return true
+  }
+
+  const close = async () => {
+    closed = true
+    for (const departures of pendingDepartures.values()) {
+      for (const timer of departures.values()) clearTimeout(timer)
+    }
+    pendingDepartures.clear()
+    for (const room of connections.values()) {
+      for (const connection of room) {
+        try {
+          connection.socket.close(1001, 'server shutting down')
+        } catch {
+          // Socket already gone
+        }
+      }
+    }
+    connections.clear()
+    await new Promise<void>((resolveClose) => wss.close(() => resolveClose()))
+  }
+
+  return { handleUpgrade, sendDjMessage, humansPresent, close }
+}

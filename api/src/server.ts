@@ -4,6 +4,7 @@ import type { Server } from 'node:http'
 import type { Knex } from 'knex'
 import { createApi } from './api.ts'
 import { createAuth } from './auth.ts'
+import { createPartyChat, type PartyChat } from './chat.ts'
 import { getDb, closeDb } from './db/connection.ts'
 import { createEncoreServer } from './http.ts'
 import { KnexAccountRepository } from './repositories/account-repository.ts'
@@ -33,6 +34,9 @@ export type ServerOptions = {
 
 export type RunningServer = Server & {
   stop: () => Promise<void>
+  // MU1: the party chat hub. MU2 wires the conversational DJ engine onto its
+  // pipeline entry point and answers through sendDjMessage.
+  chat: PartyChat
 }
 
 export async function startServer(options: ServerOptions = {}): Promise<RunningServer> {
@@ -90,7 +94,11 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
         'http://127.0.0.1:3000/api/auth/musicbrainz/callback',
     },
   })
-  const server = createEncoreServer(api) as RunningServer
+  // MU1: the WebSocket party chat transport shares this HTTP server through
+  // the upgrade hook; relay-only in this unit (no persistence, no DJ engine).
+  const partyChat = createPartyChat({ auth, roomRepo, invitationRepo })
+  const server = createEncoreServer(api, { onUpgrade: partyChat.handleUpgrade }) as RunningServer
+  server.chat = partyChat
   const port = options.port ?? Number(process.env.PORT || 3000)
   const host = options.host ?? (process.env.HOST || '127.0.0.1')
 
@@ -98,6 +106,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   server.stop = async () => {
     if (stopping) return
     stopping = true
+    // Close chat connections first so the HTTP server close can complete.
+    await partyChat.close()
     await new Promise<void>((resolveClose) => {
       if (server.listening) {
         server.close(() => resolveClose())

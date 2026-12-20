@@ -6,7 +6,8 @@
   "dependencies": {
     "@encore/contracts": "*",
     "knex": "^3.1.0",
-    "pg": "^8.13.0"
+    "pg": "^8.13.0",
+    "ws": "^8.23.4"
   },
   "scripts": {
     "migrate:latest": "knex --knexfile src/db/knexfile.ts migrate:latest",

@@ -373,6 +373,93 @@ export const playbackEventSchema = z.object({
 })
 export type PlaybackEvent = z.infer<typeof playbackEventSchema>
 
+// MU1: WebSocket party chat transport contracts (the app's first WebSocket
+// surface). Frame payloads are capped at MAX_HTTP_BODY_BYTES by the transport;
+// message text is bounded well below that cap so even worst-case UTF-8 text
+// plus envelope overhead stays inside the frame limit.
+export const MAX_CHAT_MESSAGE_LENGTH = 2048
+export const MAX_CHAT_MENTIONS = 10
+// Per-connection inbound-frame rate limit, enforced in minute buckets.
+export const CHAT_RATE_LIMIT_PER_MINUTE = 30
+// Departures settle only after this grace window, so a brief disconnect and
+// reconnect never flaps the presence count (or the addressing mode MU2 drives
+// from it).
+export const PRESENCE_SETTLE_GRACE_MS = 5000
+
+export const djChatSenders = ['human', 'dj'] as const
+export type DjChatSender = (typeof djChatSenders)[number]
+
+// The canonical chat message: room-bound, with a server-derived sender class
+// (human or DJ) and parsed mentions. Sender identity is never client-asserted.
+export const djChatMessageSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    roomId: z.string().min(1).max(64),
+    sender: z.enum(djChatSenders),
+    senderId: z.string().min(1).max(64),
+    senderName: z.string().min(1).max(64),
+    text: z.string().min(1).max(MAX_CHAT_MESSAGE_LENGTH),
+    mentions: z.array(z.string().min(1).max(64)).max(MAX_CHAT_MENTIONS),
+    createdAt: z.string(),
+  })
+  .strict()
+export type DjChatMessage = z.infer<typeof djChatMessageSchema>
+
+export const djChatErrorCodes = ['invalid_frame', 'binary_unsupported', 'rate_limited'] as const
+export type DjChatErrorCode = (typeof djChatErrorCodes)[number]
+
+// The server→client frame envelope: relayed messages, settled presence counts
+// and honest bounded errors.
+export const djChatResponseSchema = z.discriminatedUnion('type', [
+  z
+    .object({
+      type: z.literal('message'),
+      message: djChatMessageSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('presence'),
+      roomId: z.string().min(1).max(64),
+      humans: z.number().int().nonnegative(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('error'),
+      code: z.enum(djChatErrorCodes),
+      message: z.string().min(1).max(200),
+    })
+    .strict(),
+])
+export type DjChatResponse = z.infer<typeof djChatResponseSchema>
+
+// The client→server envelope: a single bounded send frame. Room binding and
+// sender identity come from the session and the room membership, never from
+// the frame.
+export const djChatRequestSchema = z
+  .object({
+    type: z.literal('send'),
+    text: z.string().trim().min(1).max(MAX_CHAT_MESSAGE_LENGTH),
+  })
+  .strict()
+export type DjChatRequest = z.infer<typeof djChatRequestSchema>
+
+// Canonical mention parser: `@token` mentions bounded to the DJ-name length,
+// deduplicated and capped. An @ preceded by a word character (for example an
+// email address) is not a mention. MU2 addressing consumes this same parser;
+// no parallel implementation.
+const MENTION_PATTERN = /(?:^|[^\p{L}\p{N}_.-])@([\p{L}\p{N}][\p{L}\p{N}_.-]{0,63})/gu
+export function parseChatMentions(text: string): string[] {
+  const mentions: string[] = []
+  for (const match of text.matchAll(MENTION_PATTERN)) {
+    const name = match[1]
+    if (!mentions.includes(name)) mentions.push(name)
+    if (mentions.length >= MAX_CHAT_MENTIONS) break
+  }
+  return mentions
+}
+
 // Listening insight fact-checking and claim verification contracts (Phase 8 MU1).
 // Ground-truth facts extracted deterministically from permitted evidence sets
 // prevent unchecked model prose and hallucinated musical relationships.
