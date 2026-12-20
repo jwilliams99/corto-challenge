@@ -22,34 +22,66 @@ export const previewSchema = z.object({
 })
 export type Preview = z.infer<typeof previewSchema>
 
-export type Track = {
-  id: string
-  title: string
-  artist: string
-  bpm: number
-  root: number
-  colour: string
-  style: string
-}
-export const modes = ['Roxy', 'Luna', 'Frankie'] as const
-export type DJ = (typeof modes)[number]
-export type Programme = { dj: DJ; tracks: Track[]; reason: string }
-export const changeSchema = z.object({ track: z.string().min(1).max(40) }).strict()
+// Resolved, playable real tracks. Rooms carry Spotify tracks only (MU0a); the
+// provider policy keeps display data, AI evidence and playable audio separate.
+export const roomTrackSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    provider: z.literal('spotify'),
+    uri: z.string().regex(/^spotify:track:[A-Za-z0-9_-]+$/),
+    title: z.string().min(1).max(255),
+    artist: z.string().min(1).max(255),
+    previewUrl: z.string().url().nullable().optional(),
+    durationMs: z.number().int().nonnegative().optional(),
+    genre: z.string().min(1).max(64).nullable().optional(),
+  })
+  .strict()
+export type RoomTrack = z.infer<typeof roomTrackSchema>
+
+// Preset DJs describe genre affinity and a curation brief; no tempo or catalogue content.
+export const presetDjs = [
+  {
+    dj: 'Roxy',
+    style: 'indie dance',
+    reason: 'Open with danceable indie energy and keep the groove bright.',
+  },
+  {
+    dj: 'Luna',
+    style: 'downtempo',
+    reason: 'Ease into the night with slower, moodier selections.',
+  },
+  {
+    dj: 'Frankie',
+    style: 'disco',
+    reason: 'Keep a steady disco groove with warm vocal hooks.',
+  },
+] as const
+export type PresetDj = (typeof presetDjs)[number]
+
+export const djNameSchema = z.string().trim().min(1).max(64)
+export const roomSchema = z.object({ dj: djNameSchema, current: roomTrackSchema }).strict()
+export const changeSchema = z.object({ track: roomTrackSchema }).strict()
 export const changeSchemaWithRevision = changeSchema
   .extend({ revision: z.number().int().nonnegative().optional() })
-  .strict()
-export const djNameSchema = z.string().trim().min(1).max(64)
-export const roomSchema = z
-  .object({ dj: z.enum(modes), current: z.string().min(1).max(40) })
   .strict()
 export const updateCurrentSchema = z
   .object({
     dj: djNameSchema,
-    current: z.string().min(1).max(40),
+    current: roomTrackSchema,
     revision: z.number().int().nonnegative().optional(),
   })
   .strict()
-export type Party = { current: string; dj: DJ; requests: string[]; revision: number }
+export const partySchema = z
+  .object({
+    current: z.string().min(1).max(64),
+    currentTrack: roomTrackSchema.nullable(),
+    dj: djNameSchema,
+    requests: z.array(z.string().min(1).max(64)),
+    requestTracks: z.array(roomTrackSchema),
+    revision: z.number().int().nonnegative(),
+  })
+  .strict()
+export type Party = z.infer<typeof partySchema>
 
 export const listeningItemSchema = z.object({
   id: z.string().min(1).max(40),
@@ -101,6 +133,7 @@ export const recommendationSchema = z.object({
   artist: z.string().min(1).max(200).optional(),
   spotifyUri: z.string().min(1).max(128).optional(),
   previewUrl: z.string().url().nullable().optional(),
+  track: roomTrackSchema.optional(),
   dj: z.string().min(1).max(64),
   reason: z.string().min(1).max(MAX_DJ_REASON_LENGTH),
   evidenceIds: z.array(z.string()).max(10),

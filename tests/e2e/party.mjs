@@ -66,6 +66,23 @@ const apiFetcher = async (input, init) => {
     return json({ sub: 'listener' })
   }
   if (url.startsWith('https://api.spotify.com/v1/search')) {
+    const q = new URL(url).searchParams.get('q') ?? ''
+    if (q.includes('Red Lights')) {
+      return json({
+        tracks: {
+          items: [
+            {
+              id: 'sp-red-1',
+              uri: 'spotify:track:sp-red-1',
+              name: 'Red Lights',
+              artists: [{ name: 'The Afterhours' }],
+              preview_url: 'https://p.scdn.co/mp3-preview/red',
+              duration_ms: 210000,
+            },
+          ],
+        },
+      })
+    }
     return json({
       tracks: {
         items: [
@@ -93,7 +110,6 @@ const apiFetcher = async (input, init) => {
             content: JSON.stringify({
               title: 'Sun Room',
               artist: 'Mira Lane',
-              trackId: 'sun',
               evidenceIds: ['lb-1'],
               reason: 'Builds from your shared ListenBrainz evidence.',
             }),
@@ -254,11 +270,8 @@ try {
   await hostPage.getByRole('heading', { name: 'Steel DJ' }).waitFor()
 
   await hostPage.getByRole('button', { name: 'Host room' }).click()
-  await hostPage.getByText('Room DJ set to Steel DJ.').waitFor()
+  await hostPage.getByText('Steel DJ selected. Seed an opener to start the party.').waitFor()
   await hostPage.getByRole('button', { name: 'Steel DJ', exact: true }).waitFor()
-  await hostPage.getByText('Steel DJ’s mix').waitFor()
-
-  await hostPage.getByRole('button', { name: 'Next ↠' }).click()
   await hostPage.getByText('Steel DJ’s mix').waitFor()
 
   await hostPage.locator('nav').getByRole('button', { name: 'Profile & DJs', exact: true }).click()
@@ -267,7 +280,16 @@ try {
   await hostPage.getByText(/0 \/ 3 DJ slots used/).waitFor()
 
   await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
+
+  // Room entry: seed the opener with a resolved real track (MU0a flow)
+  await hostPage.getByLabel('Opener title').fill('Red Lights')
+  await hostPage.getByLabel('Opener artist').fill('The Afterhours')
+  await hostPage.getByRole('button', { name: 'Resolve & start party' }).click()
+  await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
+  await hostPage.getByText(/Party started\./).waitFor()
+
   await hostPage.getByRole('button', { name: 'Roxy', exact: true }).click()
+  await hostPage.getByText('Room DJ set to Roxy.').waitFor()
   await hostPage.getByRole('button', { name: 'Ask DJ for next' }).click()
   await hostPage.getByText('Model insight · grounded evidence').waitFor()
   await hostPage.getByText('Builds from your shared ListenBrainz evidence.').waitFor()
@@ -295,9 +317,11 @@ try {
   await hostPage.getByRole('button', { name: 'DJ voice: Off' }).click()
   await hostPage.getByRole('button', { name: 'DJ voice: On' }).waitFor()
 
-  await hostPage.getByRole('button', { name: 'Play loop' }).click()
+  // Honest playback tiers replace the removed synth loop
+  await hostPage.getByRole('button', { name: '▶ Play' }).click()
   await hostPage.getByRole('button', { name: /Stop/ }).waitFor()
   await hostPage.getByRole('button', { name: /Stop/ }).click()
+  await hostPage.getByRole('button', { name: '▶ Play' }).waitFor()
 
   await hostPage.getByRole('button', { name: /Copy invite|Invite friends/ }).click()
   const inviteValue = await hostPage.locator('.invite input').inputValue()
@@ -312,15 +336,23 @@ try {
   await guestPage.getByText('Guest Account').waitFor({ state: 'attached' })
   await guestPage.getByText('Make a request').waitFor()
   await guestPage.getByText(/Host selection/).waitFor()
-  assert.equal(await guestPage.getByRole('button', { name: 'Play loop' }).count(), 0)
+  assert.equal(await guestPage.getByRole('button', { name: '▶ Play' }).count(), 0)
   assert.equal(await guestPage.getByRole('button', { name: 'Ask DJ for next' }).count(), 0)
   assert.equal(
     await guestPage.getByRole('button', { name: /Copy invite|Invite friends/ }).count(),
     0,
   )
-  await guestPage.getByRole('button', { name: /Low Orbit/ }).click()
+  // Guest requests go through real-track resolution (MU0a flow)
+  await guestPage.getByLabel('Request title').fill('Red Lights')
+  await guestPage.getByLabel('Request artist').fill('The Afterhours')
+  await guestPage.getByRole('button', { name: 'Request +' }).click()
+  await guestPage.getByText('Request sent to the host.').waitFor()
   await guestPage.getByText('Requested').waitFor()
-  await hostPage.getByText('Requested').waitFor()
+  await hostPage.locator('.queue').getByText('Red Lights').waitFor()
+
+  // Host plays the first queued request
+  await hostPage.getByRole('button', { name: 'Next ↠' }).click()
+  await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
 
   const deniedContext = await browser.newContext({ viewport: { width: 390, height: 844 } })
   await mockSpotify(deniedContext, 'denied', 'deny')
@@ -344,7 +376,7 @@ try {
   await demoPage.getByRole('button', { name: 'Disable AI sharing' }).waitFor()
 
   console.log(
-    'Browser checks passed: host/guest flow, listening consent, model recommendation, announcements, profile & custom DJs, denied sign-in, evaluator demo mode',
+    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, denied sign-in, evaluator demo mode',
   )
   await Promise.all([
     hostContext.close(),

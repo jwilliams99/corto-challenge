@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { ConnectionStatus, Track, Programme, CustomDj } from '@encore/contracts'
-import { MAX_CUSTOM_DJS_PER_ACCOUNT } from '@encore/contracts'
+import type { ConnectionStatus, RoomTrack, CustomDj } from '@encore/contracts'
+import { MAX_CUSTOM_DJS_PER_ACCOUNT, presetDjs } from '@encore/contracts'
 import {
   authMessage,
   connectedMessage,
@@ -11,7 +11,6 @@ import {
   djSlotLabel,
   canCreateDj,
   formatDiscoveryPosture,
-  resolveRoomDjIndex,
   resolveActiveDjReason,
   resolveNextRoomDj,
   listenbrainzMessage,
@@ -20,33 +19,33 @@ import {
   recommendationSourceLabel,
 } from './logic.ts'
 
-const tracks: Track[] = [
+// Resolved real-track fixtures (MU0a): rooms carry playable Spotify tracks.
+const tracks: RoomTrack[] = [
   {
-    id: 'lights',
+    id: 'sp-red-1',
+    provider: 'spotify',
+    uri: 'spotify:track:spred1',
     title: 'Red Lights',
     artist: 'The Afterhours',
-    bpm: 122,
-    root: 45,
-    colour: '#ff6644',
-    style: 'Indie dance',
+    previewUrl: null,
+    durationMs: 210000,
+    genre: 'indie dance',
   },
   {
-    id: 'sun',
+    id: 'sp-sun-1',
+    provider: 'spotify',
+    uri: 'spotify:track:spsun1',
     title: 'Sun Room',
     artist: 'Mira Lane',
-    bpm: 115,
-    root: 48,
-    colour: '#ffa8c8',
-    style: 'Disco',
+    genre: 'disco',
   },
   {
-    id: 'orbit',
-    title: 'Low Orbit',
-    artist: 'Astral Club',
-    bpm: 96,
-    root: 43,
-    colour: '#b49bff',
-    style: 'Downtempo',
+    id: 'sp-night-1',
+    provider: 'spotify',
+    uri: 'spotify:track:spnight1',
+    title: 'Two Past Midnight',
+    artist: 'Juniper Signal',
+    genre: 'house',
   },
 ]
 
@@ -101,12 +100,10 @@ test('search, invite and recommendation helpers enforce UI boundaries', () => {
   assert.equal(recommendationEvidenceLabel('fallback', []), 'No model inference used.')
 })
 
-test('nextTrack prefers a requested track then wraps in programme order', () => {
-  assert.equal(nextTrack(tracks, tracks[0], ['orbit'])?.id, 'orbit')
-  assert.equal(nextTrack(tracks, tracks[0], [])?.id, 'sun')
-  assert.equal(nextTrack(tracks, tracks[2], [])?.id, 'lights')
-  assert.equal(nextTrack(tracks, tracks[0], ['lights', 'unknown'])?.id, 'sun')
-  assert.equal(nextTrack([], undefined, []), undefined)
+test('nextTrack plays the first queued request track', () => {
+  assert.equal(nextTrack(tracks)?.id, 'sp-red-1')
+  assert.equal(nextTrack([tracks[1], tracks[0]])?.id, 'sp-sun-1')
+  assert.equal(nextTrack([]), undefined)
 })
 
 test('profile and DJ slot helpers enforce boundaries and labels', () => {
@@ -129,12 +126,7 @@ test('profile and DJ slot helpers enforce boundaries and labels', () => {
   assert.equal(formatDiscoveryPosture(''), 'Balanced')
 })
 
-test('custom DJ room resolution preserves valid programme index and harmonises copy', () => {
-  const mockShows: Programme[] = [
-    { dj: 'Roxy', tracks, reason: 'High-energy indie and electronic.' },
-    { dj: 'Luna', tracks, reason: 'Deep cuts and mellow grooves.' },
-    { dj: 'Frankie', tracks, reason: 'Upbeat funk and soulful house.' },
-  ]
+test('custom DJ room resolution harmonises briefs and persists the room DJ', () => {
   const mockCustomDjs: CustomDj[] = [
     {
       id: 'custom-1',
@@ -147,23 +139,23 @@ test('custom DJ room resolution preserves valid programme index and harmonises c
     },
   ]
 
-  // 1. Preset room DJ matches findIndex
-  assert.equal(resolveRoomDjIndex(mockShows, 'Luna', 0), 1)
+  // 1. Preset DJs take their brief from the shared presetDjs descriptor
+  const roxy = presetDjs.find((preset) => preset.dj === 'Roxy')
+  assert.ok(roxy)
+  assert.equal(resolveActiveDjReason(mockCustomDjs, 'Roxy'), roxy.reason)
 
-  // 2. Custom room DJ preserves current non-negative index, preventing guest -1 room crash
-  assert.equal(resolveRoomDjIndex(mockShows, 'Steel DJ', 0), 0)
-  assert.equal(resolveRoomDjIndex(mockShows, 'Steel DJ', 2), 2)
-  assert.equal(resolveRoomDjIndex(mockShows, 'Steel DJ', -1), 0)
-
-  // 3. Harmonised DJ brief/reason
+  // 2. Harmonised custom DJ brief/reason
   assert.equal(
-    resolveActiveDjReason(mockCustomDjs, mockShows, 'Roxy', 0),
-    'High-energy indie and electronic.',
-  )
-  assert.equal(
-    resolveActiveDjReason(mockCustomDjs, mockShows, 'Steel DJ', 0),
+    resolveActiveDjReason(mockCustomDjs, 'Steel DJ'),
     'Announce with aggressive metal trivia. (Style: Heavy Metal)',
   )
+
+  // 3. Unknown or absent DJs fall back to the standard brief
+  assert.equal(
+    resolveActiveDjReason(mockCustomDjs, 'Unknown DJ'),
+    'Curation with genre continuity.',
+  )
+  assert.equal(resolveActiveDjReason(mockCustomDjs, undefined), 'Curation with genre continuity.')
 
   // 4. Room DJ persistence across track changes vs explicit preset change
   assert.equal(resolveNextRoomDj('Steel DJ', undefined), 'Steel DJ')

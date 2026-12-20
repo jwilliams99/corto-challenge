@@ -1,29 +1,30 @@
-import type { DJ, Programme, Track } from '@encore/contracts'
+import type { RoomTrack } from '@encore/contracts'
 
-export const presets = {
-  Roxy: { target: 122, reason: 'Start with a dance beat, then stay close to 122 BPM.' },
-  Luna: { target: 96, reason: 'Ease into the night with the slowest tracks first.' },
-  Frankie: { target: 115, reason: 'Keep a steady groove around 115 BPM.' },
-} satisfies Record<DJ, { target: number; reason: string }>
-
-// Deterministic reference ordering for evaluating a future model against the same candidates.
-export function programme(dj: DJ, source: readonly Track[]): Programme {
-  const { target, reason } = presets[dj]
-  const tracks = [...source].sort(
-    (a, b) => Math.abs(a.bpm - target) - Math.abs(b.bpm - target) || a.id.localeCompare(b.id),
-  )
-  return { dj, tracks, reason }
+function tokenize(value: string): string[] {
+  return value
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
 }
 
-// Fair rotation fallback: requested tracks get a turn before the preset order repeats.
-export function fairRotation(
-  dj: DJ,
-  source: readonly Track[],
+// Genre affinity: how many DJ style tokens appear in the track's genre.
+export function djAffinityScore(djStyle: string, track: Pick<RoomTrack, 'genre'>): number {
+  if (!track.genre) return 0
+  const genre = track.genre.toLowerCase()
+  return tokenize(djStyle).filter((token) => genre.includes(token)).length
+}
+
+// Deterministic fallback rotation over the room's resolved pool: queued requests
+// lead in request order, then the remaining pool ranks by DJ genre affinity with
+// stable ID ordering so the same inputs always produce the same programme.
+export function fallbackRotation(
+  djStyle: string,
+  pool: readonly RoomTrack[],
   requests: readonly string[],
   currentId?: string,
-): Track[] {
-  const byId = new Map(source.map((track) => [track.id, track]))
-  const ordered: Track[] = []
+): RoomTrack[] {
+  const byId = new Map(pool.map((track) => [track.id, track]))
+  const ordered: RoomTrack[] = []
   const seen = new Set<string>()
   for (const id of requests) {
     const track = byId.get(id)
@@ -31,10 +32,12 @@ export function fairRotation(
     seen.add(track.id)
     ordered.push(track)
   }
-  for (const track of programme(dj, source).tracks) {
-    if (track.id === currentId || seen.has(track.id)) continue
-    seen.add(track.id)
-    ordered.push(track)
-  }
+  const rest = pool
+    .filter((track) => track.id !== currentId && !seen.has(track.id))
+    .sort(
+      (a, b) =>
+        djAffinityScore(djStyle, b) - djAffinityScore(djStyle, a) || a.id.localeCompare(b.id),
+    )
+  ordered.push(...rest)
   return ordered
 }

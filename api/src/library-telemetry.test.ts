@@ -117,7 +117,7 @@ test('telemetry endpoint: record DJ track interaction events', async () => {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin: 'http://localhost' },
       body: JSON.stringify({
-        trackId: 'sun',
+        trackId: 'sp-sun-1',
         event: 'skipped',
         roomId: 'room-123',
       }),
@@ -125,7 +125,7 @@ test('telemetry endpoint: record DJ track interaction events', async () => {
   )
   assert.equal(telRes.status, 201)
   const telBody = await telRes.json()
-  assert.equal(telBody.trackId, 'sun')
+  assert.equal(telBody.trackId, 'sp-sun-1')
   assert.equal(telBody.event, 'skipped')
   assert.equal(telBody.accountId, 'user-1')
 })

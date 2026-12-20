@@ -15,6 +15,36 @@ function mockHostAuth(user = { id: 'host-1', name: 'Host User' }): Auth {
   }
 }
 
+// Resolved real-track fixtures (MU0a): rooms carry playable Spotify tracks.
+const realTrack = {
+  id: 'sp-red-1',
+  provider: 'spotify',
+  uri: 'spotify:track:spred1',
+  title: 'Red Lights',
+  artist: 'The Afterhours',
+  previewUrl: null,
+  durationMs: 210000,
+  genre: 'indie dance',
+}
+
+const sunTrack = {
+  ...realTrack,
+  id: 'sp-sun-1',
+  uri: 'spotify:track:spsun1',
+  title: 'Sun Room',
+  artist: 'Mira Lane',
+  genre: 'disco',
+}
+
+const metalTrack = {
+  ...realTrack,
+  id: 'sp-metal-1',
+  uri: 'spotify:track:spmetal1',
+  title: 'Run to the Hills',
+  artist: 'Iron Maiden',
+  genre: 'heavy metal',
+}
+
 test('DJ recommendation candidate list strictly excludes active muted tracks', async () => {
   const roomRepo = new InMemoryRoomRepository()
   const invitationRepo = new InMemoryInvitationRepository()
@@ -28,35 +58,44 @@ test('DJ recommendation candidate list strictly excludes active muted tracks', a
     mutedTrackRepo,
   })
 
-  // Create party room with current track 'sun'
+  // Create party room with a resolved current track
   const createRes = await api(
     new Request('http://localhost/api/party', {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin: 'http://localhost' },
-      body: JSON.stringify({ dj: 'Roxy', current: 'sun' }),
+      body: JSON.stringify({ dj: 'Roxy', current: realTrack }),
     }),
   )
   assert.equal(createRes.status, 201)
-  const { host } = await createRes.json()
+  const { guest, host } = await createRes.json()
 
-  // Mute all other catalogue tracks except 'lights'
-  for (const trackId of ['coast', 'orbit', 'midnight', 'pulse']) {
+  // Seed the room pool with two queued request tracks
+  for (const track of [sunTrack, metalTrack]) {
+    const requestRes = await api(
+      new Request('http://localhost/api/party/requests', {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer ' + guest,
+          origin: 'http://localhost',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ track }),
+      }),
+    )
+    assert.equal(requestRes.status, 200)
+  }
+
+  // Mute every queued candidate -> the recommendation pool is empty
+  for (const track of [sunTrack, metalTrack]) {
     await mutedTrackRepo.muteTrack({
       accountId: 'host-1',
-      trackId,
-      title: trackId,
-      artist: 'Artist',
+      trackId: track.id,
+      title: track.title,
+      artist: track.artist,
     })
   }
-  // Now also mute 'lights' -> all candidate tracks are muted
-  await mutedTrackRepo.muteTrack({
-    accountId: 'host-1',
-    trackId: 'lights',
-    title: 'Red Lights',
-    artist: 'The Afterhours',
-  })
 
-  // Asking for a recommendation when all other candidates are muted should yield 409
+  // Asking for a recommendation when all candidates are muted should yield 409
   const recRes = await api(
     new Request('http://localhost/api/party/recommendation', {
       method: 'POST',
@@ -70,12 +109,12 @@ test('DJ recommendation candidate list strictly excludes active muted tracks', a
   )
   assert.equal(recRes.status, 409)
   const recBody = await recRes.json()
-  assert.equal(recBody.error, 'No playable track available')
+  assert.match(recBody.error, /no candidate/i)
 
-  // Unmute 'lights'
-  await mutedTrackRepo.unmuteTrack('host-1', 'lights')
+  // Unmute the disco track
+  await mutedTrackRepo.unmuteTrack('host-1', 'sp-sun-1')
 
-  // Recommendation should now succeed and return 'lights' (since 'orbit' is still muted)
+  // Recommendation should now succeed and return the unmuted queued track
   const recRes2 = await api(
     new Request('http://localhost/api/party/recommendation', {
       method: 'POST',
@@ -89,5 +128,5 @@ test('DJ recommendation candidate list strictly excludes active muted tracks', a
   )
   assert.equal(recRes2.status, 200)
   const recBody2 = await recRes2.json()
-  assert.equal(recBody2.trackId, 'lights')
+  assert.equal(recBody2.trackId, 'sp-sun-1')
 })
