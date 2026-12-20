@@ -38,11 +38,16 @@ export const changeSchema = z.object({ track: z.string().min(1).max(40) }).stric
 export const changeSchemaWithRevision = changeSchema
   .extend({ revision: z.number().int().nonnegative().optional() })
   .strict()
+export const djNameSchema = z.string().trim().min(1).max(64)
 export const roomSchema = z
   .object({ dj: z.enum(modes), current: z.string().min(1).max(40) })
   .strict()
-export const updateCurrentSchema = roomSchema
-  .extend({ revision: z.number().int().nonnegative().optional() })
+export const updateCurrentSchema = z
+  .object({
+    dj: djNameSchema,
+    current: z.string().min(1).max(40),
+    revision: z.number().int().nonnegative().optional(),
+  })
   .strict()
 export type Party = { current: string; dj: DJ; requests: string[]; revision: number }
 

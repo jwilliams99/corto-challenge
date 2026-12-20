@@ -53,6 +53,10 @@ test('room and change schemas enforce strict bounded input', () => {
     true,
   )
   assert.equal(
+    updateCurrentSchema.safeParse({ dj: 'Steel DJ', current: 'sun', revision: 3 }).success,
+    true,
+  )
+  assert.equal(
     updateCurrentSchema.safeParse({ dj: 'Roxy', current: 'sun', revision: -1 }).success,
     false,
   )

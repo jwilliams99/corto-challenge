@@ -1,4 +1,5 @@
-import type { ConnectionStatus, Track } from '@encore/contracts'
+import type { ConnectionStatus, Track, Programme, CustomDj } from '@encore/contracts'
+import { MAX_CUSTOM_DJS_PER_ACCOUNT } from '@encore/contracts'
 
 const authMessages: Record<string, string> = {
   denied: 'Spotify sign-in was cancelled.',
@@ -31,6 +32,62 @@ export function connectedMessage(status: ConnectionStatus): string {
 
 export function isListeningView(search: string): boolean {
   return new URLSearchParams(search).get('view') === 'listening'
+}
+
+export function isProfileView(search: string): boolean {
+  return new URLSearchParams(search).get('view') === 'profile'
+}
+
+export function canCreateDj(count: number, maxAllowed = MAX_CUSTOM_DJS_PER_ACCOUNT): boolean {
+  return count < maxAllowed
+}
+
+export function djSlotLabel(count: number, maxAllowed = MAX_CUSTOM_DJS_PER_ACCOUNT): string {
+  if (count >= maxAllowed) {
+    return `${count} / ${maxAllowed} DJ slots used (maximum reached)`
+  }
+  return `${count} / ${maxAllowed} DJ slots used`
+}
+
+export function formatDiscoveryPosture(posture: string): string {
+  if (!posture) return 'Balanced'
+  return posture.charAt(0).toUpperCase() + posture.slice(1).toLowerCase()
+}
+
+export function resolveRoomDjIndex(
+  shows: readonly Programme[],
+  currentDj: string | undefined,
+  currentIndex: number,
+): number {
+  if (!currentDj) return Math.max(0, currentIndex)
+  const found = shows.findIndex((s) => s.dj === currentDj)
+  if (found >= 0) return found
+  return Math.max(0, currentIndex)
+}
+
+export function resolveActiveDjReason(
+  customDjs: readonly CustomDj[],
+  shows: readonly Programme[],
+  activeDjName: string | undefined,
+  currentIndex: number,
+): string {
+  if (activeDjName) {
+    const custom = customDjs.find((d) => d.name === activeDjName)
+    if (custom) {
+      return custom.prompt
+        ? `${custom.prompt} (Style: ${custom.style})`
+        : `${custom.style} curation.`
+    }
+  }
+  return shows[currentIndex]?.reason ?? 'Curation with genre continuity.'
+}
+
+export function resolveNextRoomDj(
+  currentRoomDj: string | undefined,
+  selectedPresetDj?: string,
+): string {
+  if (selectedPresetDj) return selectedPresetDj
+  return currentRoomDj ?? 'Roxy'
 }
 
 export function inviteToken(hash: string): string | null {

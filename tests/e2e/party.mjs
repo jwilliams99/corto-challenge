@@ -231,7 +231,43 @@ try {
   await hostPage.getByRole('heading', { name: 'Merch' }).waitFor()
   await hostPage.getByText('Coming soon').waitFor()
 
+  await hostPage.locator('nav').getByRole('button', { name: 'Profile & DJs', exact: true }).click()
+  await hostPage.getByRole('heading', { name: 'Profile & DJs' }).waitFor()
+  await hostPage.getByRole('heading', { name: 'Taste fingerprint' }).waitFor()
+  await hostPage.getByRole('heading', { name: 'Custom DJs' }).waitFor()
+  await hostPage.getByText(/0 \/ 3 DJ slots used/).waitFor()
+
+  await hostPage.getByPlaceholder(/Metalhead/).fill('Metalhead')
+  await hostPage.getByPlaceholder(/Heavy Metal/).fill('Heavy Metal')
+  await hostPage
+    .getByPlaceholder(/Announce each song/)
+    .fill('Announce each song with aggressive metal facts.')
+  await hostPage.getByRole('button', { name: 'Create DJ' }).click()
+  await hostPage.getByText('Created DJ Metalhead.').waitFor()
+  await hostPage.getByText(/1 \/ 3 DJ slots used/).waitFor()
+  await hostPage.getByText('Heavy Metal').waitFor()
+
+  await hostPage.getByRole('button', { name: 'Rename / Edit' }).click()
+  await hostPage.getByLabel('Edit DJ Name').fill('Steel DJ')
+  await hostPage.getByRole('button', { name: 'Save' }).click()
+  await hostPage.getByText('Updated DJ Steel DJ.').waitFor()
+  await hostPage.getByRole('heading', { name: 'Steel DJ' }).waitFor()
+
+  await hostPage.getByRole('button', { name: 'Host room' }).click()
+  await hostPage.getByText('Room DJ set to Steel DJ.').waitFor()
+  await hostPage.getByRole('button', { name: 'Steel DJ', exact: true }).waitFor()
+  await hostPage.getByText('Steel DJ’s mix').waitFor()
+
+  await hostPage.getByRole('button', { name: 'Next ↠' }).click()
+  await hostPage.getByText('Steel DJ’s mix').waitFor()
+
+  await hostPage.locator('nav').getByRole('button', { name: 'Profile & DJs', exact: true }).click()
+  await hostPage.getByRole('button', { name: 'Delete' }).click()
+  await hostPage.getByText('DJ deleted.').waitFor()
+  await hostPage.getByText(/0 \/ 3 DJ slots used/).waitFor()
+
   await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
+  await hostPage.getByRole('button', { name: 'Roxy', exact: true }).click()
   await hostPage.getByRole('button', { name: 'Ask DJ for next' }).click()
   await hostPage.getByText('Model insight · grounded evidence').waitFor()
   await hostPage.getByText('Builds from your shared ListenBrainz evidence.').waitFor()
@@ -308,7 +344,7 @@ try {
   await demoPage.getByRole('button', { name: 'Disable AI sharing' }).waitFor()
 
   console.log(
-    'Browser checks passed: host/guest flow, listening consent, model recommendation, denied sign-in, evaluator demo mode',
+    'Browser checks passed: host/guest flow, listening consent, model recommendation, announcements, profile & custom DJs, denied sign-in, evaluator demo mode',
   )
   await Promise.all([
     hostContext.close(),
