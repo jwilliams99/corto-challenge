@@ -26,6 +26,9 @@ import {
   factSchema,
   modelProposalSchema,
   verificationResultSchema,
+  musicalDnaPatternSchema,
+  musicalDnaSchema,
+  insightRequestSchema,
 } from './index.ts'
 
 const resolvedTrack = {
@@ -539,4 +542,66 @@ test('Phase 8 MU1 fact, proposal, and verification schemas validate correctly', 
   }
   assert.deepEqual(verificationResultSchema.parse(rejectedResult), rejectedResult)
   assert.equal(verificationResultSchema.safeParse({ ...validResult, extra: true }).success, false)
+})
+
+// Phase 8 MU2: Musical DNA private insight contracts.
+test('Phase 8 MU2 Musical DNA schemas validate pattern, summary and insight request shapes', () => {
+  const pattern = {
+    kind: 'repeated_artist' as const,
+    description: 'Artist "The Afterhours" appears across 2 tracks in this sample.',
+    contributingTrackIds: ['lb-1', 'sp-night-1'],
+    count: 2,
+  }
+  assert.deepEqual(musicalDnaPatternSchema.parse(pattern), pattern)
+  assert.equal(musicalDnaPatternSchema.safeParse({ ...pattern, kind: 'unknown' }).success, false)
+  assert.equal(
+    musicalDnaPatternSchema.safeParse({ ...pattern, description: 'x'.repeat(301) }).success,
+    false,
+  )
+  assert.equal(musicalDnaPatternSchema.safeParse({ ...pattern, count: 0 }).success, false)
+  assert.equal(
+    musicalDnaPatternSchema.safeParse({ ...pattern, contributingTrackIds: ['x'.repeat(65)] })
+      .success,
+    false,
+  )
+
+  for (const kind of ['repeated_artist', 'genre_breadth', 'style_evolution'] as const) {
+    assert.equal(musicalDnaPatternSchema.safeParse({ ...pattern, kind }).success, true)
+  }
+
+  const dna = {
+    totalTracks: 3,
+    uniqueArtists: 2,
+    topGenres: [
+      { genre: 'indie dance', count: 2 },
+      { genre: 'house', count: 1 },
+    ],
+    patterns: [pattern],
+  }
+  assert.deepEqual(musicalDnaSchema.parse(dna), dna)
+  assert.equal(musicalDnaSchema.safeParse({ ...dna, totalTracks: -1 }).success, false)
+  assert.equal(musicalDnaSchema.safeParse({ ...dna, uniqueArtists: -1 }).success, false)
+  assert.equal(
+    musicalDnaSchema.safeParse({
+      ...dna,
+      topGenres: [{ genre: 'x'.repeat(61), count: 1 }],
+    }).success,
+    false,
+  )
+  assert.equal(
+    musicalDnaSchema.safeParse({
+      ...dna,
+      topGenres: [{ genre: 'indie dance', count: 0 }],
+    }).success,
+    false,
+  )
+
+  const emptyDna = { totalTracks: 0, uniqueArtists: 0, topGenres: [], patterns: [] }
+  assert.deepEqual(musicalDnaSchema.parse(emptyDna), emptyDna)
+
+  assert.deepEqual(insightRequestSchema.parse({ kind: 'dna' }), { kind: 'dna' })
+  assert.equal(insightRequestSchema.safeParse({ kind: 'connection' }).success, false)
+  assert.equal(insightRequestSchema.safeParse({ kind: 'dna', extra: true }).success, false)
+  assert.equal(insightRequestSchema.safeParse({}).success, false)
+  assert.equal(insightRequestSchema.safeParse({ kind: 'DNA' }).success, false)
 })
