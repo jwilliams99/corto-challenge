@@ -666,6 +666,48 @@ test('chat persistence and retention constants are canonical (MU1b)', async () =
   assert.ok(shared.MAX_CHAT_MESSAGES_PER_PAGE > 0)
 })
 
+test('operator prompt, action card and addressing policy contracts are canonical (MU2)', async () => {
+  const shared = await import('./index.ts')
+  assert.equal(shared.MAX_OPERATOR_PROMPT_LENGTH, 2000)
+  assert.equal(shared.DJ_INFERENCE_RATE_LIMIT_PER_USER_PER_MINUTE, 5)
+  assert.equal(shared.DJ_INFERENCE_RATE_LIMIT_PER_ROOM_PER_MINUTE, 10)
+
+  const card = {
+    type: 'queue_suggestion' as const,
+    track: {
+      id: 'sp-1',
+      provider: 'spotify' as const,
+      uri: 'spotify:track:sp-1',
+      title: 'Around the World',
+      artist: 'Daft Punk',
+    },
+    reason: 'Audience recommendation',
+  }
+  assert.deepEqual(shared.djChatActionCardSchema.parse(card), card)
+
+  const messageWithCard = {
+    id: 'msg-card',
+    roomId: 'room-1',
+    sender: 'dj' as const,
+    senderId: 'Roxy',
+    senderName: 'Roxy',
+    text: 'Here is Daft Punk!',
+    mentions: [],
+    actionCard: card,
+    createdAt: '2026-12-20T00:00:00.000Z',
+  }
+  assert.deepEqual(shared.djChatMessageSchema.parse(messageWithCard), messageWithCard)
+
+  // Addressing policy tests
+  assert.equal(shared.isDjAddressed({ text: 'hi', djName: 'Roxy', humansPresent: 1 }), true)
+  assert.equal(shared.isDjAddressed({ text: 'hi', djName: 'Roxy', humansPresent: 2 }), false)
+  assert.equal(shared.isDjAddressed({ text: 'hi @Roxy', djName: 'Roxy', humansPresent: 2 }), true)
+  assert.equal(
+    shared.isDjAddressed({ text: 'hi @Steel DJ', djName: 'Steel DJ', humansPresent: 2 }),
+    true,
+  )
+})
+
 test('Phase 8 MU1 fact, proposal, and verification schemas validate correctly', () => {
   // factKindSchema
   assert.equal(factKindSchema.parse('artist_credit_match'), 'artist_credit_match')

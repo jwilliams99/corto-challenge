@@ -12,6 +12,7 @@ import {
   djChatRequestSchema,
   djChatResponseSchema,
   parseChatMentions,
+  type DjChatActionCard,
   type DjChatMessage,
   type DjChatResponse,
 } from '@encore/contracts'
@@ -50,7 +51,10 @@ export type PartyChatOptions = {
 
 export type PartyChat = {
   handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void
-  sendDjMessage(roomId: string, input: { text: string }): Promise<boolean>
+  sendDjMessage(
+    roomId: string,
+    input: { text: string; actionCard?: DjChatActionCard },
+  ): Promise<boolean>
   humansPresent(roomId: string): number
   close(): Promise<void>
 }
@@ -333,7 +337,10 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
 
   // DJ relay entry point: MU2's conversational engine answers through here.
   // Unknown or expired rooms and out-of-contract text are refused honestly.
-  const sendDjMessage = async (roomId: string, input: { text: string }): Promise<boolean> => {
+  const sendDjMessage = async (
+    roomId: string,
+    input: { text: string; actionCard?: DjChatActionCard },
+  ): Promise<boolean> => {
     const room = await roomRepo.findById(roomId, clock())
     if (!room) return false
     const parsed = djChatMessageSchema.safeParse({
@@ -344,6 +351,7 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
       senderName: room.dj,
       text: input.text,
       mentions: parseChatMentions(input.text),
+      actionCard: input.actionCard,
       createdAt: new Date(clock()).toISOString(),
     })
     if (!parsed.success) return false

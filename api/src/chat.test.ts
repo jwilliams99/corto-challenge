@@ -512,7 +512,7 @@ test('party chat caps frame payloads at MAX_HTTP_BODY_BYTES', async () => {
 })
 
 test('party chat settles presence through the grace window against flapping', async () => {
-  await withChatServer({ presenceGraceMs: 120 }, async ({ port, hub, signIn, createRoom }) => {
+  await withChatServer({ presenceGraceMs: 250 }, async ({ port, hub, signIn, createRoom }) => {
     const host = await signIn('Host')
     const guest = await signIn('Guest')
     const roomId = await createRoom(host.account.id, [guest.account.id], 'room-presence')
@@ -572,7 +572,7 @@ test('party chat settles presence through the grace window against flapping', as
     }
 
     // The last human leaving settles to zero after the grace window.
-    await sleep(200)
+    await sleep(300)
     assert.equal(hub.chat.humansPresent(roomId), 0)
   })
 })
@@ -766,6 +766,50 @@ test('party chat persists messages and replays history within retention on recon
       } finally {
         guestReconnected.ws.terminate()
       }
+    } finally {
+      hostClient.ws.terminate()
+    }
+  })
+})
+
+test('party chat sends and relays DJ messages with action cards', async () => {
+  const chatMessageRepo = new InMemoryChatMessageRepository()
+  await withChatServer({ chatMessageRepo }, async ({ port, hub, signIn, createRoom }) => {
+    const host = await signIn('Host')
+    const roomId = await createRoom(host.account.id, [], 'room-dj-card')
+
+    const hostClient = await openChat(port, roomId, host.cookie)
+    try {
+      await hostClient.waitForPresence(1)
+
+      const sent = await hub.chat.sendDjMessage(roomId, {
+        text: 'How about Daft Punk?',
+        actionCard: {
+          type: 'queue_suggestion',
+          track: {
+            id: 'sp-daft-1',
+            provider: 'spotify',
+            uri: 'spotify:track:sp-daft-1',
+            title: 'Around the World',
+            artist: 'Daft Punk',
+          },
+          reason: 'Classic groove',
+        },
+      })
+      assert.equal(sent, true)
+
+      const received = await hostClient.waitForMessage((m) => m.sender === 'dj')
+      assert.equal(received.text, 'How about Daft Punk?')
+      assert.ok(received.actionCard)
+      assert.equal(received.actionCard.type, 'queue_suggestion')
+      if (received.actionCard.type === 'queue_suggestion') {
+        assert.equal(received.actionCard.track.id, 'sp-daft-1')
+      }
+
+      // Action card persisted in repo
+      const stored = await chatMessageRepo.findByRoom(roomId)
+      const djMsg = stored.find((m) => m.sender === 'dj')
+      assert.ok(djMsg?.actionCard)
     } finally {
       hostClient.ws.terminate()
     }

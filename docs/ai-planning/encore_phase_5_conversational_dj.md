@@ -437,16 +437,16 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 
 - PR merged to `main`: PR #175, merge commit `e4898a8efdb1d0eff4f09434fbb068174aa20de8` (20 December 2026).
 
-### 🔎 🗄️ MU1b · Party chat persistence and deletion controls
+### 🟢 🗄️ MU1b · Party chat persistence and deletion controls
 
 ### Status
 
-🔎 Under Review
+🟢 Complete
 
 ### Implementation steps
 
 - Step: P5.1b
-  Status: 🔎 Under Review
+  Status: ✅ Complete
   Implementation action: Persist party chat messages per owner direction (20 December 2026): reversible migration `0010_chat_messages` for a room-scoped chat-messages table; `ChatMessageRepository` following the Knex parameterised-query and isolated-test-schema patterns; retention limits; deletion controls (room-scoped purge on party close plus user-facing deletion of own messages); message reads remain room-membership scoped; reconnection continuity replays persisted history within the retention window.
   Verification action: Migration reversibility tests; repository scope-leak tests (cross-room and non-member reads rejected); retention and deletion unit tests; reconnection continuity integration test; `npm run check`.
   Evidence: Red commit `043e46c` ([tdd-red], 5 files: `shared/src/contracts.test.ts`, `api/src/db/migrations.test.ts`, `api/src/chat.test.ts`, `api/src/chat-persistence.test.ts`, `api/src/repositories/chat-message-repository.test.ts`) followed by green commit `adea2ea` on branch `plan/encore/p5-mu1b-chat-persistence` (base `e4898a8`). Red observed for the right reasons: missing `CHAT_MESSAGE_RETENTION_MS` export in contracts, missing `chat_messages` table in migration 0010 test, and missing `chat-message-repository.ts` module in repository, persistence, and transport suites. Green implementation commit `adea2ea`: added reversible migration `0010_chat_messages` with foreign-key room cascade; implemented `KnexChatMessageRepository` and `InMemoryChatMessageRepository` with parameterised queries and isolated test schemas; added canonical retention limits and per-room message caps (`CHAT_MESSAGE_RETENTION_MS`, `MAX_CHAT_MESSAGES_PER_ROOM`, `MAX_CHAT_MESSAGES_PER_PAGE`) to `@encore/contracts`; wired chat persistence, secret/token redaction (`redactSecrets`), and reconnection history replay into the WebSocket chat transport (`api/src/chat.ts`); added party close room-scoped chat purge and user-facing message deletion controls to `api/src/api.ts` (`DELETE /api/party`, `GET /api/party/messages`, `DELETE /api/party/messages/:id`); wired `KnexChatMessageRepository` in `api/src/server.ts`. All DB-touching suites ran against scratch database `encore_mu1b_scratch` (`POSTGRES_DB` override, created via compose postgres psql; divergence recorded on issue #50, comment #7884867177). Observed on 20 December 2026: `npm run check` exit 0 (Prettier format check, ESLint, TypeScript typecheck, duplication scan 0.75% below 5.0% threshold, 276/276 unit and integration tests passing, Next.js production build). `npm run test:e2e` not run — no browser behaviour changed (the chat pane UI is MU4).
@@ -457,21 +457,21 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 
 ### Merge boundary
 
-- PR merged to `main`. Record PR number and merge commit hash at completion.
+- PR merged to main: PR #194, merge commit 0d4b13a6b4f79537063ca64750456be2ee4b9bc6 (20 December 2026).
 
-### ⚪ 🧠 MU2 · Conversational DJ engine, prompt layering and addressing policy
+### 🔎 🧠 MU2 · Conversational DJ engine, prompt layering and addressing policy
 
 ### Status
 
-⚪ Not Started
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P5.2
-  Status: ⚪ Not Started
+  Status: 🔎 Under Review
   Implementation action: Build the OpenRouter conversational chat pipeline with layered prompt composition — operator platform prompt (server-side config, trusted layer) → standard genre-continuity prompt → active DJ personality prompt (Phase 4 custom prompts, untrusted, bounded) — moving the interpolated persona out of the privileged system message; enforce the operator-governance properties — the operator prompt is never visible to users and never exposed in any API response, chat message, log or echoed model output, and its governance takes precedence over every lower layer and input, so no personality prompt, chat content, playlist text or model output can override or contradict it (owner clarification 20 December 2026); implement the addressing policy: `@<dj name>` mention parsing normalised against the DJ's current arbitrary name, auto-addressing while exactly one human (the owner) is present, mention-only once two or more humans are present (applied to every human including the owner), silence on unaddressed chatter; dynamic music adaptation — the DJ adapts song choices and running orders from conversational instructions and audience feedback, validated against the real-song resolution path and queued only through user-confirmed action cards; deterministic DJ-genre fallback (MU0a design) on invalid output, timeout or unavailable service; per-room and per-user inference budgets; DJ-originated queue actions emit actor-attributed telemetry (MU0e contract, actor class DJ); only the room's active DJ is present and addressable — guests do not summon their own DJs.
   Verification action: Unit tests in `api/src/dj/dj.test.ts` covering mention parsing, solo auto-addressing, mention-only with two or more humans, renamed-DJ mentions, silence on unaddressed messages, prompt-injection guard cases per vector, operator-prompt layering with permission-invariance assertions, operator-prompt non-disclosure tests (a unique marker in the operator prompt never appears in any API response, chat message, log or rendered output), override-resistance tests (hostile persona prompts and chat attempts to contradict operator governance do not alter behaviour), adaptation fallback determinism; budget and rate tests; DJ-actor telemetry tests; `npm run check`.
-  Evidence: pending
+  Evidence: Red-first commit `2efbb3c` ([tdd-red], failing tests in `api/src/dj/dj.test.ts` covering normalized DJ mention parsing across arbitrary names, solo auto-addressing vs multi-human mention-only, renamed-DJ mentions, silence on unaddressed chatter, prompt-injection guard cases per vector, operator-prompt layering with permission-invariance, operator-prompt non-disclosure asserting canary token non-leakage, override resistance, adaptation fallback determinism, per-user and per-room inference budgets/rate limits, and DJ-actor telemetry emission; red failure observed: `ERR_MODULE_NOT_FOUND` for `api/src/dj/conversational.ts`). Green implementation commit `7a025fb`: added `MAX_OPERATOR_PROMPT_LENGTH`, `DJ_INFERENCE_RATE_LIMIT_PER_USER_PER_MINUTE`, `DJ_INFERENCE_RATE_LIMIT_PER_ROOM_PER_MINUTE`, `djChatActionCardSchema`, `normalizeDjMention`, and `isDjAddressed` to `@encore/contracts` (`shared/src/index.ts`); updated `djChatMessageSchema` with optional `actionCard`; implemented `api/src/dj/conversational.ts` with layered prompt composition (operator platform prompt → standard genre-continuity prompt → untrusted active DJ personality prompt placed outside the privileged system message), operator-prompt non-disclosure sanitization (`sanitizeDjOutput`), override resistance, dynamic music adaptation validating against candidate pool and real-track resolution, deterministic fallback rotation over DJ genre affinities, per-user and per-room rate limiting, and actor-attributed DJ queue telemetry; wired `djPipeline` into `partyChat` in `api/src/server.ts`; updated `sendDjMessage` in `api/src/chat.ts` to accept and broadcast action cards; added contract tests in `shared/src/contracts.test.ts` and transport action-card tests in `api/src/chat.test.ts`. Review remediation: wired `resolveTrack` in production `api/src/server.ts` via server Spotify client-credentials token and `resolveSpotifyTrack` (issue #208); removed premature `queue-add` telemetry from action card proposal path in `handleMessage` so telemetry emits only on confirmed queue mutation, with unit test coverage (issue #209); moved `DEFAULT_OPERATOR_PROMPT` to API-only `api/src/dj/conversational.ts` so platform directives are not bundled into client contracts (issue #210); enforced `MAX_OPERATOR_PROMPT_LENGTH` clamping in engine and prompt layering with unit test (issue #211). DB-touching suites ran against scratch database `encore_mu2_check` (`POSTGRES_DB` override, created via compose postgres psql and dropped on completion). Observed on 20 December 2026: `npm run check` exit 0 (Prettier format check, ESLint, TypeScript typecheck, duplication scan 0.74% below 5.0% threshold, 293/293 unit and integration tests passing, Next.js production build). `npm run test:e2e` not run — no browser behaviour changed (the chat pane UI is MU4).
 
 ### Validation boundary
 
@@ -579,8 +579,8 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 | Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | 🟢 Complete     |
 | Playlist sync, browse and room seeding within bounds                              | MU0d       | 🟢 Complete     |
 | Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | 🟢 Complete     |
-| Persisted party chat with retention and deletion controls                         | MU1b       | 🔎 Under Review |
-| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started  |
+| Persisted party chat with retention and deletion controls                         | MU1b       | 🟢 Complete     |
+| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | 🔎 Under Review |
 | Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started  |
 | Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started  |
 | Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started  |

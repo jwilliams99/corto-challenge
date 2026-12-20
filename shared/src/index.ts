@@ -394,11 +394,35 @@ export const CHAT_MESSAGE_RETENTION_MS = 24 * 60 * 60 * 1000
 export const MAX_CHAT_MESSAGES_PER_ROOM = 100
 export const MAX_CHAT_MESSAGES_PER_PAGE = 100
 
+// MU2: Operator platform prompt layer, inference rate limits and addressing contracts.
+export const MAX_OPERATOR_PROMPT_LENGTH = 2000
+export const DJ_INFERENCE_RATE_LIMIT_PER_USER_PER_MINUTE = 5
+export const DJ_INFERENCE_RATE_LIMIT_PER_ROOM_PER_MINUTE = 10
+
+export const djChatActionCardSchema = z.discriminatedUnion('type', [
+  z
+    .object({
+      type: z.literal('queue_suggestion'),
+      track: roomTrackSchema,
+      reason: z.string().max(MAX_DJ_REASON_LENGTH).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('running_order'),
+      tracks: z.array(roomTrackSchema).min(1).max(20),
+      reason: z.string().max(MAX_DJ_REASON_LENGTH).optional(),
+    })
+    .strict(),
+])
+export type DjChatActionCard = z.infer<typeof djChatActionCardSchema>
+
 export const djChatSenders = ['human', 'dj'] as const
 export type DjChatSender = (typeof djChatSenders)[number]
 
 // The canonical chat message: room-bound, with a server-derived sender class
-// (human or DJ) and parsed mentions. Sender identity is never client-asserted.
+// (human or DJ), parsed mentions, and optional action cards. Sender identity is
+// never client-asserted.
 export const djChatMessageSchema = z
   .object({
     id: z.string().min(1).max(64),
@@ -408,6 +432,7 @@ export const djChatMessageSchema = z
     senderName: z.string().min(1).max(64),
     text: z.string().min(1).max(MAX_CHAT_MESSAGE_LENGTH),
     mentions: z.array(z.string().min(1).max(64)).max(MAX_CHAT_MENTIONS),
+    actionCard: djChatActionCardSchema.optional(),
     createdAt: z.string(),
   })
   .strict()
@@ -466,6 +491,57 @@ export function parseChatMentions(text: string): string[] {
     if (mentions.length >= MAX_CHAT_MENTIONS) break
   }
   return mentions
+}
+
+// Normalised DJ name helper for mention matching across arbitrary DJ names.
+export function normalizeDjMention(name: string): string {
+  return name
+    .toLowerCase()
+    .normalize('NFKC')
+    .replace(/[^\p{L}\p{N}]/gu, '')
+}
+
+// Canonical addressing policy:
+// - Solo auto-addressing when exactly one human (the owner) is present.
+// - Mention-only once two or more humans are present (applied to everyone).
+// - Mentions are normalised against the room's current arbitrary DJ name.
+export function isDjAddressed(input: {
+  text: string
+  mentions?: readonly string[]
+  djName: string
+  humansPresent: number
+}): boolean {
+  if (input.humansPresent <= 1) {
+    return true
+  }
+  const target = normalizeDjMention(input.djName)
+  if (!target) return false
+
+  const mentions = input.mentions ?? parseChatMentions(input.text)
+  for (const mention of mentions) {
+    if (normalizeDjMention(mention) === target) {
+      return true
+    }
+  }
+
+  // Check multi-word or hyphenated @mentions in raw text (e.g. "@Steel DJ" or "@electric-roxy")
+  const atMatches = input.text.matchAll(/(?:^|[^\p{L}\p{N}_.-])@([^\s@,!?]+(?:\s+[^\s@,!?]+)*)/gu)
+  for (const match of atMatches) {
+    const candidate = match[1]
+    if (normalizeDjMention(candidate) === target) {
+      return true
+    }
+    const tokens = candidate.split(/\s+/)
+    let prefix = ''
+    for (const token of tokens) {
+      prefix += token
+      if (normalizeDjMention(prefix) === target) {
+        return true
+      }
+    }
+  }
+
+  return false
 }
 
 // Listening insight fact-checking and claim verification contracts (Phase 8 MU1).
