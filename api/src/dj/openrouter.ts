@@ -86,7 +86,10 @@ export async function recommendNext(
   // Extract eligible ground-truth facts across all candidate tracks against permitted evidence
   const allEligibleFacts: Fact[] = []
   for (const candidate of input.candidates) {
-    const facts = extractFacts(candidate, input.evidence)
+    const facts = extractFacts(candidate, input.evidence, {
+      currentTrack: input.currentTrack,
+      genreHistory: input.genreHistory,
+    })
     allEligibleFacts.push(...facts)
   }
 
@@ -225,7 +228,10 @@ export async function recommendNext(
       artist: artist ?? 'Unknown Artist',
     }
 
-    const candidateFacts = extractFacts(candidateTrack, input.evidence)
+    const candidateFacts = extractFacts(candidateTrack, input.evidence, {
+      currentTrack: input.currentTrack,
+      genreHistory: input.genreHistory,
+    })
 
     let effectiveFactIds = proposal.factIds
     if (effectiveFactIds.length === 0 && proposal.evidenceIds && proposal.evidenceIds.length > 0) {

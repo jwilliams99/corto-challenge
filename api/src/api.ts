@@ -1146,14 +1146,22 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             previewUrl: 'https://p.scdn.co/mp3-preview/demo',
             durationMs: 180000,
           }
-          const demoFacts = extractFacts(demoTrack, evidence)
+          const extractOpts = {
+            currentTrack: input.currentTrack,
+            genreHistory: input.genreHistory,
+          }
+          const demoFacts = extractFacts(demoTrack, evidence, extractOpts)
+          const demoFactIds =
+            recommendation.factIds && recommendation.factIds.length > 0
+              ? demoFacts.filter((f) => recommendation.factIds?.includes(f.id)).map((f) => f.id)
+              : demoFacts.map((f) => f.id)
           const demoVerification = verifyClaims(
             {
               candidateId: demoTrack.id,
               trackId: demoTrack.id,
               title: demoTrack.title,
               artist: demoTrack.artist,
-              factIds: demoFacts.map((f) => f.id),
+              factIds: demoFactIds,
               evidenceIds: recommendation.evidenceIds,
             },
             demoFacts,
@@ -1193,14 +1201,24 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
                 previewUrl: resolved.previewUrl,
                 durationMs: resolved.durationMs,
               }
-              const resolvedFacts = extractFacts(resolvedTrack, evidence)
+              const extractOpts = {
+                currentTrack: input.currentTrack,
+                genreHistory: input.genreHistory,
+              }
+              const resolvedFacts = extractFacts(resolvedTrack, evidence, extractOpts)
+              const resolvedFactIds =
+                recommendation.factIds && recommendation.factIds.length > 0
+                  ? resolvedFacts
+                      .filter((f) => recommendation.factIds?.includes(f.id))
+                      .map((f) => f.id)
+                  : resolvedFacts.map((f) => f.id)
               const resolvedVerification = verifyClaims(
                 {
                   candidateId: resolvedTrack.id,
                   trackId: resolvedTrack.id,
                   title: resolvedTrack.title,
                   artist: resolvedTrack.artist,
-                  factIds: resolvedFacts.map((f) => f.id),
+                  factIds: resolvedFactIds,
                   evidenceIds: recommendation.evidenceIds,
                 },
                 resolvedFacts,
@@ -1239,12 +1257,20 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           }
         }
       } else if (recommendation.source === 'model' && recommendation.track) {
-        const poolFacts = extractFacts(recommendation.track, evidence)
+        const extractOpts = {
+          currentTrack: input.currentTrack,
+          genreHistory: input.genreHistory,
+        }
+        const poolFacts = extractFacts(recommendation.track, evidence, extractOpts)
+        const poolFactIds =
+          recommendation.factIds && recommendation.factIds.length > 0
+            ? poolFacts.filter((f) => recommendation.factIds?.includes(f.id)).map((f) => f.id)
+            : poolFacts.map((f) => f.id)
         const poolVerification = verifyClaims(
           {
             candidateId: recommendation.track.id,
             trackId: recommendation.track.id,
-            factIds: poolFacts.map((f) => f.id),
+            factIds: poolFactIds,
             evidenceIds: recommendation.evidenceIds,
           },
           poolFacts,

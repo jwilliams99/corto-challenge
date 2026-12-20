@@ -2639,7 +2639,7 @@ test('recommendation: true positive credit match returns model recommendation wi
               message: {
                 content: JSON.stringify({
                   trackId: 'sp-afterhours-1',
-                  factIds: ['f1'],
+                  factIds: ['f-sp-afterhours-1-1'],
                   kind: 'artist_credit_match',
                   reason: 'Fabricated model prose that must not be displayed.',
                 }),

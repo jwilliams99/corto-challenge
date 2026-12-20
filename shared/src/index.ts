@@ -140,6 +140,7 @@ export const recommendationSchema = z.object({
   dj: z.string().min(1).max(64),
   reason: z.string().min(1).max(MAX_DJ_REASON_LENGTH),
   evidenceIds: z.array(z.string()).max(10),
+  factIds: z.array(z.string()).optional(),
   source: z.enum(['model', 'fallback']),
   revision: z.number().int().nonnegative(),
 })

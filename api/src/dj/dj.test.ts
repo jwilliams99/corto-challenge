@@ -318,7 +318,7 @@ test('recommendNext: true positive credit match returns model recommendation wit
     chat(
       JSON.stringify({
         trackId: 'sp-afterhours-1',
-        factIds: ['f1'],
+        factIds: ['f-sp-afterhours-1-1'],
         kind: 'artist_credit_match',
         reason: 'Fabricated ungrounded model prose that must not be displayed.',
       }),
@@ -366,4 +366,67 @@ test('recommendNext: no unverified claims reach the response when proposal cites
   assert.equal(result.source, 'fallback')
   assert.equal(result.trackId, 'sp-metal-1')
   assert.equal(result.reason.includes('Invented connection story'), false)
+})
+
+test('recommendNext: genre bridge verification returns verified reason when genres connect', async () => {
+  const matchingGenreTrack: RoomTrack = {
+    id: 'sp-indie-2',
+    provider: 'spotify',
+    uri: 'spotify:track:sp-indie-2',
+    title: 'Neon Glow',
+    artist: 'Future Sound',
+    previewUrl: null,
+    durationMs: 200000,
+    genre: 'indie dance',
+  }
+  const inputWithGenre: RecommendationInput = {
+    ...input,
+    candidates: [...candidates, matchingGenreTrack],
+  }
+  const fetcher = (async () =>
+    chat(
+      JSON.stringify({
+        trackId: 'sp-indie-2',
+        factIds: ['f-sp-indie-2-1'],
+        kind: 'genre_bridge',
+        reason: 'Fabricated text',
+      }),
+    )) as typeof fetch
+
+  const result = await recommendNext(inputWithGenre, { apiKey: 'k', model: 'm' }, fetcher)
+  assert.equal(result.source, 'model')
+  assert.equal(result.trackId, 'sp-indie-2')
+  assert.match(result.reason, /indie dance/i)
+  assert.equal(result.reason.includes('Fabricated text'), false)
+})
+
+test('recommendNext: refreshed lb-1 evidence with different artist causes prior proposal to fail verification', async () => {
+  const afterhoursTrack: RoomTrack = {
+    id: 'sp-afterhours-1',
+    provider: 'spotify',
+    uri: 'spotify:track:sp-afterhours-1',
+    title: 'Two Past Midnight',
+    artist: 'The Afterhours',
+    genre: 'indie dance',
+  }
+  const refreshedEvidence: Evidence[] = [
+    { id: 'lb-1', title: 'New Song', artist: 'Completely Different', source: 'listenbrainz' },
+  ]
+  const inputRefreshed: RecommendationInput = {
+    ...input,
+    evidence: refreshedEvidence,
+    candidates: [...candidates, afterhoursTrack],
+  }
+  const fetcher = (async () =>
+    chat(
+      JSON.stringify({
+        trackId: 'sp-afterhours-1',
+        evidenceIds: ['lb-1'],
+        reason: 'Stale cached assumption: The Afterhours connects to lb-1.',
+      }),
+    )) as typeof fetch
+
+  const result = await recommendNext(inputRefreshed, { apiKey: 'k', model: 'm' }, fetcher)
+  assert.equal(result.source, 'fallback')
+  assert.match(result.reason, /verification|fair rotation/i)
 })

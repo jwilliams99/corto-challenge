@@ -11,7 +11,16 @@ function normaliseArtist(artist: string): string {
   return artist.trim().toLowerCase().replace(/\s+/g, ' ')
 }
 
-export function extractFacts(candidate: RoomTrack, evidence: readonly Evidence[]): Fact[] {
+export type ExtractFactsOptions = {
+  currentTrack?: { id?: string; title: string; artist: string; genre?: string | null }
+  genreHistory?: readonly string[]
+}
+
+export function extractFacts(
+  candidate: RoomTrack,
+  evidence: readonly Evidence[],
+  options?: ExtractFactsOptions,
+): Fact[] {
   const facts: Fact[] = []
   let factCounter = 0
 
@@ -24,7 +33,7 @@ export function extractFacts(candidate: RoomTrack, evidence: readonly Evidence[]
       matchingArtistCount++
       factCounter++
       facts.push({
-        id: `f${factCounter}`,
+        id: `f-${candidate.id}-${factCounter}`,
         kind: 'artist_credit_match',
         candidateTrackId: candidate.id,
         evidenceId: item.id,
@@ -38,13 +47,29 @@ export function extractFacts(candidate: RoomTrack, evidence: readonly Evidence[]
   if (matchingArtistCount > 1) {
     factCounter++
     facts.push({
-      id: `f${factCounter}`,
+      id: `f-${candidate.id}-${factCounter}`,
       kind: 'artist_track_count',
       candidateTrackId: candidate.id,
       artist: candidate.artist,
       count: matchingArtistCount,
       summary: `Artist "${candidate.artist}" appears ${matchingArtistCount} times in recent listens.`,
     })
+  }
+
+  // Genre bridge: candidate genre connects with currently playing track's genre
+  if (candidate.genre && options?.currentTrack?.genre) {
+    const candidateGenreNorm = candidate.genre.trim().toLowerCase()
+    const currentGenreNorm = options.currentTrack.genre.trim().toLowerCase()
+    if (candidateGenreNorm === currentGenreNorm) {
+      factCounter++
+      facts.push({
+        id: `f-${candidate.id}-${factCounter}`,
+        kind: 'genre_bridge',
+        candidateTrackId: candidate.id,
+        genre: candidate.genre,
+        summary: `Bridges genre "${candidate.genre}" with current track "${options.currentTrack.title}".`,
+      })
+    }
   }
 
   return facts
