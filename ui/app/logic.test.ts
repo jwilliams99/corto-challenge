@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { ConnectionStatus, RoomTrack, CustomDj } from '@encore/contracts'
-import { MAX_CUSTOM_DJS_PER_ACCOUNT, presetDjs } from '@encore/contracts'
+import type { ConnectionStatus, RoomTrack, CustomDj, PlaylistTrack } from '@encore/contracts'
+import { MAX_CUSTOM_DJS_PER_ACCOUNT, presetDjs, roomTrackSchema } from '@encore/contracts'
 import {
   authMessage,
   connectedMessage,
@@ -15,6 +15,8 @@ import {
   resolveNextRoomDj,
   listenbrainzMessage,
   nextTrack,
+  playlistSyncMessage,
+  playlistTrackToRoomTrack,
   recommendationEvidenceLabel,
   recommendationSourceLabel,
 } from './logic.ts'
@@ -161,4 +163,50 @@ test('custom DJ room resolution harmonises briefs and persists the room DJ', () 
   assert.equal(resolveNextRoomDj('Steel DJ', undefined), 'Steel DJ')
   assert.equal(resolveNextRoomDj('Steel DJ', 'Frankie'), 'Frankie')
   assert.equal(resolveNextRoomDj(undefined, undefined), 'Roxy')
+})
+
+// MU0d: playlist browsing seeds rooms and queues only through the MU0a
+// real-track contract, so the mapping must always produce a valid RoomTrack.
+test('playlist tracks map into the real-track contract for room and queue seeding', () => {
+  const track: PlaylistTrack = {
+    id: 'sp-low-1',
+    uri: 'spotify:track:sp-low-1',
+    title: 'Low Orbit',
+    artist: 'Astral Club',
+    previewUrl: null,
+    durationMs: 190000,
+  }
+  assert.deepEqual(playlistTrackToRoomTrack(track), {
+    id: 'sp-low-1',
+    provider: 'spotify',
+    uri: 'spotify:track:sp-low-1',
+    title: 'Low Orbit',
+    artist: 'Astral Club',
+    previewUrl: null,
+    durationMs: 190000,
+  })
+  assert.equal(roomTrackSchema.safeParse(playlistTrackToRoomTrack(track)).success, true)
+
+  // Tracks without optional metadata still seed as valid room tracks.
+  const minimal: PlaylistTrack = {
+    id: 'sp-sun-1',
+    uri: 'spotify:track:sp-sun-1',
+    title: 'Sun Room',
+    artist: 'Mira Lane',
+  }
+  assert.deepEqual(playlistTrackToRoomTrack(minimal), {
+    id: 'sp-sun-1',
+    provider: 'spotify',
+    uri: 'spotify:track:sp-sun-1',
+    title: 'Sun Room',
+    artist: 'Mira Lane',
+    previewUrl: null,
+  })
+  assert.equal(roomTrackSchema.safeParse(playlistTrackToRoomTrack(minimal)).success, true)
+})
+
+test('playlist sync message reports honest bounded counts', () => {
+  assert.equal(playlistSyncMessage(1), 'Synced 1 playlist from Spotify.')
+  assert.equal(playlistSyncMessage(2), 'Synced 2 playlists from Spotify.')
+  assert.equal(playlistSyncMessage(0), 'No playlists found on your Spotify account.')
 })

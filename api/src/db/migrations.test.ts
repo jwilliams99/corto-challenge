@@ -512,7 +512,8 @@ test('migration 0007 expands custom_djs.prompt to accommodate 4000 characters re
     assert.equal(inserted.prompt.length, 4000)
 
     // Rollback of 0007 truncates and alters back to varchar(1000);
-    // 0008 applied after it, so roll that back first
+    // 0008 and 0009 applied after it, so roll those back first
+    await testDb.migrate.down()
     await testDb.migrate.down()
     await testDb.migrate.down()
     const rolledBack = await testDb('custom_djs').where({ id: 'dj_mig_0007' }).first()
@@ -573,6 +574,135 @@ test('migration 0008 creates playback_events table reversibly', async () => {
     // Re-running migration recreates it
     await testDb.migrate.latest()
     assert.equal(await testDb.schema.hasTable('playback_events'), true)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
+
+test('migration 0009 creates spotify_playlists and spotify_playlist_tracks tables reversibly', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0009_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+
+  try {
+    await testDb.migrate.latest()
+
+    assert.equal(
+      await testDb.schema.hasTable('spotify_playlists'),
+      true,
+      'spotify_playlists table must exist',
+    )
+    for (const col of [
+      'id',
+      'account_id',
+      'provider',
+      'provider_playlist_id',
+      'name',
+      'synced_at',
+    ]) {
+      assert.equal(
+        await testDb.schema.hasColumn('spotify_playlists', col),
+        true,
+        `spotify_playlists.${col} must exist`,
+      )
+    }
+
+    assert.equal(
+      await testDb.schema.hasTable('spotify_playlist_tracks'),
+      true,
+      'spotify_playlist_tracks table must exist',
+    )
+    for (const col of [
+      'id',
+      'playlist_id',
+      'provider_track_id',
+      'uri',
+      'title',
+      'artist',
+      'preview_url',
+      'duration_ms',
+      'position',
+    ]) {
+      assert.equal(
+        await testDb.schema.hasColumn('spotify_playlist_tracks', col),
+        true,
+        `spotify_playlist_tracks.${col} must exist`,
+      )
+    }
+
+    // Account deletion cascades to synced playlists and their track snapshots.
+    await testDb('accounts').insert({ id: 'acc_mig_0009', name: 'Playlist Mig' })
+    await testDb('spotify_playlists').insert({
+      id: 'pl_mig_0009',
+      account_id: 'acc_mig_0009',
+      provider_playlist_id: 'pl-night',
+      name: 'Late Night Drive',
+    })
+    await testDb('spotify_playlist_tracks').insert({
+      id: 'trk_mig_0009',
+      playlist_id: 'pl_mig_0009',
+      provider_track_id: 'sp-low-1',
+      uri: 'spotify:track:sp-low-1',
+      title: 'Low Orbit',
+      artist: 'Astral Club',
+      position: 0,
+    })
+    await testDb('accounts').where({ id: 'acc_mig_0009' }).delete()
+    assert.equal(
+      await testDb('spotify_playlists')
+        .count('* as count')
+        .first()
+        .then((r) => Number(r?.count)),
+      0,
+    )
+    assert.equal(
+      await testDb('spotify_playlist_tracks')
+        .count('* as count')
+        .first()
+        .then((r) => Number(r?.count)),
+      0,
+    )
+
+    // Playlist deletion cascades to its track snapshots.
+    await testDb('accounts').insert({ id: 'acc_mig_0009b', name: 'Playlist Mig 2' })
+    await testDb('spotify_playlists').insert({
+      id: 'pl_mig_0009b',
+      account_id: 'acc_mig_0009b',
+      provider_playlist_id: 'pl-morning',
+      name: 'Morning Commute',
+    })
+    await testDb('spotify_playlist_tracks').insert({
+      id: 'trk_mig_0009b',
+      playlist_id: 'pl_mig_0009b',
+      provider_track_id: 'sp-sun-1',
+      uri: 'spotify:track:sp-sun-1',
+      title: 'Sun Room',
+      artist: 'Mira Lane',
+      position: 0,
+    })
+    await testDb('spotify_playlists').where({ id: 'pl_mig_0009b' }).delete()
+    assert.equal(
+      await testDb('spotify_playlist_tracks')
+        .count('* as count')
+        .first()
+        .then((r) => Number(r?.count)),
+      0,
+    )
+
+    // Rollback drops the tables cleanly (tracks first), re-run recreates them.
+    await testDb.migrate.rollback()
+    assert.equal(await testDb.schema.hasTable('spotify_playlist_tracks'), false)
+    assert.equal(await testDb.schema.hasTable('spotify_playlists'), false)
+    await testDb.migrate.latest()
+    assert.equal(await testDb.schema.hasTable('spotify_playlists'), true)
+    assert.equal(await testDb.schema.hasTable('spotify_playlist_tracks'), true)
   } finally {
     await testDb.destroy()
     await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
