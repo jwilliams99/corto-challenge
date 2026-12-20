@@ -61,15 +61,17 @@ deviation below.
 - Operator prompt mechanism: server-side configuration (environment/database), no admin UI in Phase 5. Recorded as a
   design decision; the owner may revise it through the deviation process.
 
-## 🔵 Phase status
+## 🟡 Phase status
 
-🔵 Not Started
+🟡 In Progress
 
 Phase 5 was approved by Jason Williams on 20 December 2026 Australia/Sydney in the conversation recorded above.
 Phase 5 follows the merged completion of Phase 4
 ([`complete/encore_phase_4_profile_and_djs.md`](complete/encore_phase_4_profile_and_djs.md), PR #134 merged as commit
 `9248633`) — the recorded Phase 5 dependency is satisfied. The pre-implementation gates below are complete in this
 document; the phase flips to 🟡 In Progress when MU0a implementation begins, per the pre-implementation phase gate.
+MU0a implementation began on 20 December 2026 on branch `plan/encore/p5-mu0a-real-track-room` (base `748b3df`,
+the merge of PR #142); the phase is now 🟡 In Progress.
 
 ## 🎯 Outcome
 
@@ -253,19 +255,61 @@ Migration numbers `0006`–`0008` named below are the expected next free numbers
 `api/src/db/migrations/` at `558aa81`); if MU0a requires a schema migration it takes `0006` and each subsequent MU
 takes the next free number, recording the actual name in its evidence.
 
-### ⚪ 🗄️ MU0a · Real-track room contract, synth removal and DJ-genre fallback
+### 🟡 🗄️ MU0a · Real-track room contract, synth removal and DJ-genre fallback
 
 ### Status
 
-⚪ Not Started
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P5.0a
-  Status: ⚪ Not Started
+  Status: ⏳ In Progress
   Implementation action: Extend `shared/src/index.ts` so room state, queues and requests carry resolved real tracks (Spotify URI, preview URL, display metadata, attribution) instead of catalogue IDs; replace the catalogue-only `isPlayable` gate on `POST /api/party/current` and `POST /api/party/requests` with a policy gate over resolved tracks; persist real-track identifiers in room and queue state (migration where the existing schema does not accommodate them); record real plays in `track_plays` with provider source; remove the fictional catalogue and synth programme construction from `api/src/providers` and `api/src/dj`, keeping demo-mode simulated resolution; implement the resolved fallback design decision — deterministic fair rotation selects from in-app pools (recently resolved tracks, queued requests, play history) filtered and ranked by the active DJ's genre affinities and personality style, never fictional content (owner direction 20 December 2026); state the replacement room-entry and queue-seeding flow in this plan before implementation, and opportunistically reconcile the `Party.dj` contract type (issue #138) if the contract work allows.
-  Verification action: Red-first API integration tests for real-track current/requests (positive authorisation, negative authorisation, room scope-leak); contract tests for the extended schemas; fallback-determinism unit tests asserting DJ genre/personality alignment; migration reversibility tests where migrations are added; `npm run check` plus a synth-free grep of the tree.
+  Verification action: Red-first API integration tests for real-track current/requests (positive authorisation, negative authorisation, room scope-leak); contract tests for the extended schemas; fallback-determinism unit tests asserting DJ genre/personality alignment; migration reversibility tests where migrations are added; `npm run check` plus a synth-free grep of the tree. `npm run test:e2e` is additionally required because the room-entry browser behaviour changes (per `AGENTS.md`).
   Evidence: pending
+
+**MU0a design note — replacement room-entry and queue-seeding flow (recorded before implementation,
+20 December 2026; satisfies the risk-register item "Room-model redesign breadth"):**
+
+- **Real-track contract (`shared/src/index.ts`):** new `RoomTrack` type and `roomTrackSchema` — a resolved real track
+  `{ id, provider: 'spotify', uri, title, artist, previewUrl?, durationMs?, genre? }`, mirroring
+  `resolvedSpotifyTrackSchema` plus a genre signal. `roomSchema.current`, `updateCurrentSchema.current` and
+  `changeSchema.track` carry a full `RoomTrack` instead of a catalogue ID; `Party` gains
+  `currentTrack: RoomTrack | null` and `requestTracks: RoomTrack[]` beside the existing IDs, with the revision
+  protocol unchanged. `roomSchema.dj` and `Party.dj` widen from the preset enum to any DJ name (the opportunistic
+  issue #138 reconciliation). The fictional `Track` and `Programme` types are removed.
+- **Room entry (replaces programmes/shows):** `GET /api/programmes` and the synth programme construction are removed;
+  the preset DJs become a shared `presetDjs` descriptor constant (name, genre-affinity style, reason — no BPM
+  targets, no tracks). The host picks a DJ (preset or custom) and seeds the opener by resolving a real song through
+  the existing `POST /api/spotify/resolve` (title + artist; verified three-tier match; demo mode keeps simulated
+  resolution with zero external calls). `POST /api/party` gates on the resolved `RoomTrack` through a
+  provider-policy playability gate (a resolved-real-track allowlist replacing catalogue-membership `isPlayable`)
+  and persists both the room and the track metadata.
+- **Queue seeding:** guests request resolved real tracks through the same resolve endpoint;
+  `POST /api/party/requests` gates via the policy gate, persists metadata and enqueues the ID. Host "Next" plays the
+  first queued request — there is no fictional auto-rotation. DJ suggestions queue through the user-confirmed action
+  carrying the resolved `RoomTrack` returned by `/api/party/recommendation`. Playlist-driven seeding (MU0d) enters
+  through this same contract.
+- **Persistence:** additive reversible migration `0006_room_tracks` — a room-scoped resolved-track table (`room_id`
+  FK cascade, `track_id`, `uri`, `title`, `artist`, `preview_url`, `duration_ms`, `genre`, `source`, `added_by`,
+  unique(`room_id`, `track_id`)) with a new `RoomTrackRepository` (Knex + in-memory). `rooms.current_track` and
+  `queue_items.track_id` stay ID-based and now reference persisted real-track IDs; dev rooms still referencing
+  catalogue IDs expire through the existing TTL sweep (no backfill — recorded in the migration comment). The
+  `track_plays.source` column is an unconstrained `string(32)` (verified `0002_listening_history.ts:38`): the
+  `'catalogue'` value is replaced with honest sources (`'host'`, `'request'`, `'recommendation'`), and genre records
+  the resolved genre or `'unknown'` (the column is notNullable).
+- **DJ fallback:** catalogue-based `programme()`/`fairRotation()` and the BPM preset targets are removed from
+  `api/src/dj`; `fallbackRecommendation` deterministically ranks the in-app pools — the room's resolved tracks,
+  queued requests and the host's `track_plays` history — by the active DJ's genre affinities and personality style
+  (custom DJ `style`; preset style from `presetDjs`), never fictional content. An empty pool yields an honest
+  "no candidate tracks — seed the room first" response, never a fabricated track.
+- **Minimal UI adaptation (a consequence; the full room-view rebuild stays in MU0c):** `ui/app/page.tsx` drops the
+  programmes/shows flow for a DJ picker plus opener-seeding form, renders `party.currentTrack`/`requestTracks`,
+  queues resolved recommendations, and removes `playLoop` synth usage and the catalogue artwork fields so the tree
+  compiles and e2e stays honest; deleting the synth engine files themselves remains MU0c scope.
+  `tests/e2e/party.mjs` is updated in this MU: the "Play loop" synth assertion is replaced with honest
+  playback-tier assertions and the guest request journey goes through resolve.
 
 ### Validation boundary
 
@@ -521,7 +565,7 @@ takes the next free number, recording the actual name in its evidence.
 
 | Evidence required                                                                 | Merge unit | Current state  |
 | --------------------------------------------------------------------------------- | ---------- | -------------- |
-| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | ⚪ Not Started |
+| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | ⏳ In Progress |
 | Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | ⚪ Not Started |
 | Actor-attributed playback telemetry with server-derived actor class               | MU0e       | ⚪ Not Started |
 | Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | ⚪ Not Started |
@@ -545,7 +589,8 @@ takes the next free number, recording the actual name in its evidence.
 - **Preview availability:** Spotify `preview_url` is frequently null; the fallback tier ends at an honest labelled
   "playback unavailable" state rather than audio.
 - **Room-model redesign breadth:** the programmes/shows room-entry flow is built on the fictional catalogue; MU0a must
-  state the replacement room-entry and queue-seeding flow in this plan before implementation.
+  state the replacement room-entry and queue-seeding flow in this plan before implementation — recorded in the MU0a
+  design note (20 December 2026).
 - **Playlist sync volume:** large libraries could overwhelm sync bounds; new shared constants cap synced playlists and
   tracks per playlist (MU0d).
 - **Chat latency:** bounding output tokens and instant typing indicators keep the conversational flow responsive.
@@ -563,8 +608,9 @@ takes the next free number, recording the actual name in its evidence.
   guests interact with it); complete synth/catalogue removal; fallback source (DJ personality and genres over in-app
   pools); playlist ingestion (Decision B, narrowly scoped); guest player manipulation (transport controls yes, queue
   acceptance host-authoritative); operator-prompt mechanism (server-side config, no admin UI in Phase 5).
-- **Open design items (non-blocking):** the MU0a replacement room-entry/queue-seeding flow note; the connection-verifier
-  single-owner agreement with the Phase 8 proposal (MU3).
+- **Open design items (non-blocking):** the connection-verifier single-owner agreement with the Phase 8 proposal
+  (MU3). The MU0a replacement room-entry/queue-seeding flow note is recorded in the MU0a design note above
+  (20 December 2026).
 
 ## 📝 Deviations
 
