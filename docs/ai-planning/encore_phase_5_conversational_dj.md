@@ -368,11 +368,11 @@ takes the next free number, recording the actual name in its evidence.
 
 - PR merged to `main`: PR #158, merge commit `3cb859d` (20 December 2026).
 
-### 🟡 🎛️ MU0c · Real-track room UI, player controls and synth excision
+### 🔎 🎛️ MU0c · Real-track room UI, player controls and synth excision
 
 ### Status
 
-🟡 In Progress
+🔎 Under Review
 
 MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-real-track-ui`
 (base `c98fbcd`, the merge of PR #164), following the merged completion of MU0a, MU0b and MU0e.
@@ -380,10 +380,10 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 ### Implementation steps
 
 - Step: P5.0c
-  Status: ⏳ In Progress
+  Status: 🔎 Under Review
   Implementation action: Rebuild the room view around real tracks: Queue action for resolved real-song recommendations (today the button renders only on catalogue matches in `ui/app/page.tsx`); room and queue rendering of real-track metadata with Spotify attribution; artwork independent of catalogue colour/root fields; remove the `playLoop` synth engine and the static demo disclaimer copy; add player transport controls (play/pause/resume/skip/volume) on the shared room player for the host and joined guests, emitting actor-attributed events through the MU0e contract; queue acceptance remains host-authoritative; guest playback tiers (Audio Preview Clip → honest labelled "playback unavailable"); announcement sequencing intact against SDK playback; guest-context e2e journeys covering custom-DJ-hosted rooms, closing issue #139.
   Verification action: Component tests for real-track rendering, fallback tiers and transport controls; telemetry emission tests (host and guest actor classes); Playwright journeys for the host real-track queue transition, the guest view of a real-track room including custom-DJ hosting, and the demo-mode journey; `npm run check` and `npm run test:e2e`.
-  Evidence: pending
+  Evidence: Red-first commit `f984567` (transport telemetry payloads, verified preview tier, CSP media-src expectation; red recorded by the implementer: transport module not found, missing `initiatePreviewPlayback`/`spotifyTrackUrl` exports, CSP mismatch). Green implementation commit `d709435` on branch `plan/encore/p5-mu0c-real-track-ui` (base `c98fbcd`). Test fix `30ebee6` (the new hero attribution badge duplicated the recommendation card's `Resolved on Spotify` text, so the journey assertion was scoped to the `.recommendation` container) and `0df50c6` (Playwright `route.fulfill` spelling in the preview-clip mock). CSS fix `4baf584`: the `max-width: 680px` media rule hid every `.controls small` including the honest playback-tier label the guest journey asserts — the label is meaningful content and stays visible on mobile (issue #163). Observed at `4baf584` on 20 December 2026: `npm run check` exit 0 (Prettier, ESLint, typecheck, duplication scan below threshold, 192/192 unit and integration tests, production build) and `npm run test:e2e` exit 0 (host/guest journeys including host and guest transport controls with actor-attributed telemetry read-back via `GET /api/playback/events`, verified guest preview clips served from a mocked `p.scdn.co`, honest degradation with preview media blocked, demo controllability asserts, and a Steel DJ custom-DJ-hosted room for the guest context). No migration in this unit; the shared compose catalogue matches the tree (0001–0008), so suites ran against the shared compose database. Issue #163 fixed in-unit: CSP `media-src` allow-lists exactly `https://p.scdn.co` and `initiatePreviewPlayback` verifies the media element actually starts before reporting playing. Issue #139 acceptance criteria covered: guest-context assertions while a custom DJ hosts (guest sees the room, the custom DJ name in the heading, and the correct current track). Implementation performed by the `mu0c-real-track-ui` child agent; after the child's runs exited prematurely three times before pushing, the orchestrator session completed the branch tail (green commit, gates, this evidence, push and PR opening) — recorded in the PR body.
 
 ### Validation boundary
 
@@ -571,20 +571,20 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 
 ## 📊 Verification matrix
 
-| Evidence required                                                                 | Merge unit | Current state  |
-| --------------------------------------------------------------------------------- | ---------- | -------------- |
-| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🟢 Complete    |
-| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🟢 Complete    |
-| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🟢 Complete    |
-| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | 🟡 In Progress |
-| Playlist sync, browse and room seeding within bounds                              | MU0d       | ⚪ Not Started |
-| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | ⚪ Not Started |
-| Persisted party chat with retention and deletion controls                         | MU1b       | ⚪ Not Started |
-| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started |
-| Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started |
-| Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started |
-| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started |
-| Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started |
+| Evidence required                                                                 | Merge unit | Current state   |
+| --------------------------------------------------------------------------------- | ---------- | --------------- |
+| Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🟢 Complete     |
+| Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🟢 Complete     |
+| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🟢 Complete     |
+| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | 🔎 Under Review |
+| Playlist sync, browse and room seeding within bounds                              | MU0d       | ⚪ Not Started  |
+| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | ⚪ Not Started  |
+| Persisted party chat with retention and deletion controls                         | MU1b       | ⚪ Not Started  |
+| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started  |
+| Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started  |
+| Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started  |
+| Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started  |
+| Full suite green (`check` + `e2e`) and evidence record                            | MU5        | ⚪ Not Started  |
 
 ## ⚠️ Risks and unresolved decisions
 
