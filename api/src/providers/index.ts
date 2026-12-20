@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import {
   MAX_PROVIDER_RECENT_ITEMS,
+  MAX_SYNCED_PLAYLISTS,
+  MAX_TRACKS_PER_PLAYLIST,
   PROVIDER_TIMEOUT_MS,
   listeningItemSchema,
   type ListeningItem,
@@ -25,6 +27,8 @@ export function isPlayableRoomTrack(track: { provider: string }): boolean {
 
 const providerTimeoutMs = PROVIDER_TIMEOUT_MS
 const maxItems = MAX_PROVIDER_RECENT_ITEMS
+const maxSyncedPlaylists = MAX_SYNCED_PLAYLISTS
+const maxTracksPerPlaylist = MAX_TRACKS_PER_PLAYLIST
 
 const spotifyRecentSchema = z.object({
   items: z.array(
@@ -144,6 +148,108 @@ export async function resolveSpotifyTrack(
   } catch {
     return null
   }
+}
+
+// MU0d: playlist sync is display-and-seed data under providerPolicy.spotify
+// (display_only). Spotify 403s are discriminated so the UI can route the
+// account through the MU0b re-consent path instead of showing a generic error.
+export class SpotifyInsufficientScopeError extends Error {
+  constructor() {
+    super('Insufficient Spotify scope')
+    this.name = 'SpotifyInsufficientScopeError'
+  }
+}
+
+export type SyncedPlaylistTrack = {
+  providerTrackId: string
+  uri: string
+  title: string
+  artist: string
+  previewUrl: string | null
+  durationMs: number
+}
+
+export type SyncedPlaylist = {
+  providerPlaylistId: string
+  name: string
+  tracks: SyncedPlaylistTrack[]
+}
+
+const spotifyPlaylistsPageSchema = z.object({
+  items: z.array(z.object({ id: z.string().min(1), name: z.string().min(1) })),
+})
+
+const spotifyPlaylistTracksSchema = z.object({
+  items: z.array(
+    z.object({
+      track: z
+        .object({
+          id: z.string().min(1),
+          uri: z.string().min(1),
+          name: z.string().min(1),
+          artists: z.array(z.object({ name: z.string().min(1) })).min(1),
+          preview_url: z.string().nullable().optional(),
+          duration_ms: z.number().nonnegative(),
+        })
+        .nullable()
+        .optional(),
+    }),
+  ),
+})
+
+export async function spotifyPlaylists(
+  accessToken: string,
+  fetcher: typeof fetch = fetch,
+): Promise<SyncedPlaylist[]> {
+  const headers = { authorization: `Bearer ${accessToken}` }
+  const guard = (response: Response) => {
+    if (response.status === 403) throw new SpotifyInsufficientScopeError()
+    if (!response.ok) throw new Error('Spotify playlists request failed')
+  }
+  const playlistsResponse = await fetcher(
+    `https://api.spotify.com/v1/me/playlists?limit=${maxSyncedPlaylists}`,
+    { headers, signal: AbortSignal.timeout(providerTimeoutMs) },
+  )
+  guard(playlistsResponse)
+  const page = spotifyPlaylistsPageSchema.parse(await playlistsResponse.json())
+  const fields = encodeURIComponent(
+    'items(track(id,uri,name,artists(name),preview_url,duration_ms))',
+  )
+  const seen = new Set<string>()
+  const playlists: SyncedPlaylist[] = []
+  for (const item of page.items) {
+    if (seen.has(item.id)) continue
+    seen.add(item.id)
+    const tracksResponse = await fetcher(
+      `https://api.spotify.com/v1/playlists/${encodeURIComponent(item.id)}/tracks?limit=${maxTracksPerPlaylist}&fields=${fields}`,
+      { headers, signal: AbortSignal.timeout(providerTimeoutMs) },
+    )
+    guard(tracksResponse)
+    const tracksPage = spotifyPlaylistTracksSchema.parse(await tracksResponse.json())
+    const tracks: SyncedPlaylistTrack[] = []
+    for (const entry of tracksPage.items) {
+      const track = entry.track
+      // Local files and unavailable entries carry no spotify:track URI and are
+      // never seedable through the MU0a real-track contract.
+      if (!track || !/^spotify:track:[A-Za-z0-9_-]+$/.test(track.uri)) continue
+      tracks.push({
+        providerTrackId: track.id,
+        uri: track.uri,
+        title: track.name.trim().slice(0, 255),
+        artist: track.artists[0].name.trim().slice(0, 255),
+        previewUrl: track.preview_url ?? null,
+        durationMs: Math.round(track.duration_ms),
+      })
+      if (tracks.length >= maxTracksPerPlaylist) break
+    }
+    playlists.push({
+      providerPlaylistId: item.id,
+      name: item.name.trim().slice(0, 255),
+      tracks,
+    })
+    if (playlists.length >= maxSyncedPlaylists) break
+  }
+  return playlists
 }
 
 const listenbrainzRecentSchema = z.object({

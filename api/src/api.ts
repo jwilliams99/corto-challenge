@@ -7,6 +7,7 @@ import {
   PARTY_TTL_MS,
   PLAYBACK_EVENT_RETENTION_MS,
   PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE,
+  PLAYLIST_RETENTION_MS,
   PROVIDER_TIMEOUT_MS,
   changeSchemaWithRevision,
   connectionStatusSchema,
@@ -18,6 +19,9 @@ import {
   playFailureResponseSchema,
   playbackEventInputSchema,
   playbackEventSchema,
+  playlistDeleteResponseSchema,
+  playlistSyncResponseSchema,
+  playlistsResponseSchema,
   previewSchema,
   presetDjs,
   recommendationSchema,
@@ -48,6 +52,8 @@ import {
   listenbrainzRecent,
   providerPolicy,
   resolveSpotifyTrack,
+  SpotifyInsufficientScopeError,
+  spotifyPlaylists,
   spotifyRecent,
 } from './providers/index.ts'
 import {
@@ -91,6 +97,10 @@ import {
   type PlaybackEventRepository,
   InMemoryPlaybackEventRepository,
 } from './repositories/playback-event-repository.ts'
+import {
+  type PlaylistRepository,
+  InMemoryPlaylistRepository,
+} from './repositories/playlist-repository.ts'
 import type { Auth } from './auth.ts'
 import { isTrustedOrigin } from './auth.ts'
 
@@ -112,6 +122,7 @@ export type ApiOptions = {
   djTrackEventRepo?: DjTrackEventRepository
   mutedTrackRepo?: MutedTrackRepository
   playbackEventRepo?: PlaybackEventRepository
+  playlistRepo?: PlaylistRepository
 }
 
 const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
@@ -128,6 +139,54 @@ const demoListenbrainzRecent = [
   { id: 'lb-1', title: 'Red Lights', artist: 'The Afterhours' },
   { id: 'lb-2', title: 'Low Orbit', artist: 'Astral Club' },
   { id: 'lb-3', title: 'Sun Room', artist: 'Mira Lane' },
+]
+// MU0d: demo playlist snapshots are local fixtures, so evaluator demo mode
+// never calls Spotify for playlist sync, browse or seeding.
+const demoSpotifyPlaylists = [
+  {
+    providerPlaylistId: 'demo-pl-night',
+    name: 'Late Night Drive',
+    tracks: [
+      {
+        providerTrackId: 'demo-sp-1',
+        uri: 'spotify:track:demo-sp-1',
+        title: 'Solar Echoes',
+        artist: 'Nigel Stanford',
+        previewUrl: null,
+        durationMs: 214000,
+      },
+      {
+        providerTrackId: 'demo-sp-4',
+        uri: 'spotify:track:demo-sp-4',
+        title: 'Resonance',
+        artist: 'HOME',
+        previewUrl: null,
+        durationMs: 202000,
+      },
+    ],
+  },
+  {
+    providerPlaylistId: 'demo-pl-morning',
+    name: 'Morning Commute',
+    tracks: [
+      {
+        providerTrackId: 'demo-sp-2',
+        uri: 'spotify:track:demo-sp-2',
+        title: 'Midnight City',
+        artist: 'M83',
+        previewUrl: null,
+        durationMs: 244000,
+      },
+      {
+        providerTrackId: 'demo-sp-3',
+        uri: 'spotify:track:demo-sp-3',
+        title: 'Breathe',
+        artist: 'Télépopmusik',
+        previewUrl: null,
+        durationMs: 213000,
+      },
+    ],
+  },
 ]
 
 const token = () => randomBytes(24).toString('base64url')
@@ -227,6 +286,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const djTrackEventRepo = options.djTrackEventRepo ?? new InMemoryDjTrackEventRepository()
   const mutedTrackRepo = options.mutedTrackRepo ?? new InMemoryMutedTrackRepository()
   const playbackEventRepo = options.playbackEventRepo ?? new InMemoryPlaybackEventRepository()
+  const playlistRepo = options.playlistRepo ?? new InMemoryPlaylistRepository()
   const listening = new Map<string, ListeningConnection>()
   const initializedDemoAccounts = new Set<string>()
   // Per-account minute buckets for the player-token exchange (MU0b).
@@ -678,6 +738,68 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         if (!trackId) return error(400, 'Track ID required')
         const unmuted = await mutedTrackRepo.unmuteTrack(account.id, trackId)
         return Response.json({ unmuted })
+      }
+      // MU0d: Spotify playlist sync, browse and deletion controls. Synced
+      // playlists are display-and-seed snapshots; their content never reaches
+      // the model in this merge unit (MU2b owns ingestion behind a kill-switch).
+      if (path === '/api/library/spotify/playlists/sync' && req.method === 'POST') {
+        if (isDemoAccount(account)) {
+          const synced = await playlistRepo.replaceForAccount(account.id, demoSpotifyPlaylists)
+          return Response.json(playlistSyncResponseSchema.parse({ synced }))
+        }
+        const accessToken = await auth.accessToken(req)
+        if (!accessToken) return error(502, 'Spotify access unavailable')
+        try {
+          const playlists = await spotifyPlaylists(accessToken, fetcher)
+          const synced = await playlistRepo.replaceForAccount(account.id, playlists)
+          return Response.json(playlistSyncResponseSchema.parse({ synced }))
+        } catch (err) {
+          // Sessions granted before the playlist-read-private expansion get an
+          // honest 403 the UI turns into the MU0b re-consent prompt.
+          if (err instanceof SpotifyInsufficientScopeError) {
+            return error(403, 'Spotify permissions are missing playlist scopes')
+          }
+          return error(502, 'Failed to fetch Spotify playlists')
+        }
+      }
+      if (path === '/api/library/playlists' && req.method === 'GET') {
+        // Retention pruning runs on the read path, mirroring playback events.
+        await playlistRepo.deleteOlderThan(now - PLAYLIST_RETENTION_MS)
+        const records = await playlistRepo.findByAccount(account.id)
+        return Response.json(
+          playlistsResponseSchema.parse({
+            provider: 'spotify',
+            usage: providerPolicy.spotify.usage,
+            playlists: records.map((playlist) => ({
+              id: playlist.id,
+              provider: playlist.provider,
+              providerPlaylistId: playlist.providerPlaylistId,
+              name: playlist.name,
+              syncedAt: playlist.syncedAt,
+              // Data minimisation: persistence metadata (account, position,
+              // provider track IDs) never leaks through the strict contract.
+              tracks: playlist.tracks.map((track) => ({
+                id: track.providerTrackId,
+                uri: track.uri,
+                title: track.title,
+                artist: track.artist,
+                previewUrl: track.previewUrl,
+                ...(track.durationMs === undefined ? {} : { durationMs: track.durationMs }),
+              })),
+            })),
+          }),
+        )
+      }
+      if (path === '/api/library/playlists' && req.method === 'DELETE') {
+        const deleted = await playlistRepo.deleteByAccount(account.id)
+        return Response.json(playlistDeleteResponseSchema.parse({ deleted }))
+      }
+      if (path.startsWith('/api/library/playlists/') && req.method === 'DELETE') {
+        const providerPlaylistId = decodeURIComponent(path.slice('/api/library/playlists/'.length))
+        if (!providerPlaylistId) return error(400, 'Playlist ID required')
+        const deleted = await playlistRepo.deleteByProviderId(account.id, providerPlaylistId)
+        if (!deleted) return missing()
+        return Response.json({ deleted: true })
       }
       return missing()
     }

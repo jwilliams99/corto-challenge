@@ -199,8 +199,11 @@ export function createAuth(options: {
         response_type: 'code',
         redirect_uri: redirectUri,
         state,
+        // MU0d adds playlist-read-private so accounts can browse and seed
+        // rooms from their own Spotify playlists; the re-consent path shares
+        // this scope string with sessions granted before the expansion.
         scope:
-          'user-read-recently-played user-library-read streaming user-read-email user-read-private user-modify-playback-state user-read-playback-state',
+          'user-read-recently-played user-library-read streaming user-read-email user-read-private user-modify-playback-state user-read-playback-state playlist-read-private',
         code_challenge_method: 'S256',
         code_challenge: challenge,
       }))

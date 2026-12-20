@@ -639,6 +639,23 @@ small {
   border-left: 3px solid var(--accent);
   background: #f3eee2;
 }
+.playlist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.playlist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.playlist-head h4 {
+  margin: 0;
+}
+.playlists-card .listen-list li button {
+  flex-shrink: 0;
+}
 .dj-ai {
   margin: 6px 0 20px;
   display: flex;
