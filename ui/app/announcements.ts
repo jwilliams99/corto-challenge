@@ -126,7 +126,7 @@ export async function playAnnouncement(
   })
 }
 
-export type QueueTransitionOptions = {
+export type QueueTransitionOptions<T extends { label: string; stop?: () => void }> = {
   announcementText: string
   voiceEnabled: boolean
   stopPriorAudio: () => void
@@ -135,20 +135,23 @@ export type QueueTransitionOptions = {
     voiceEnabled: boolean
   }) => Promise<{ cancelled: boolean }>
   changeTrack: () => Promise<void>
-  initiatePlayback: () => Promise<{ label: string; stop?: () => void }>
+  initiatePlayback: () => Promise<T>
   isStale: () => boolean
   onStatus: (status: string) => void
 }
 
-export type QueueTransitionResult = {
+export type QueueTransitionResult<T extends { label: string; stop?: () => void }> = {
   success: boolean
   playbackLabel?: string
   stopHandle?: (() => void) | null
+  // MU0c: the full playback result is passed through so callers can wire
+  // transport controls without re-deriving them.
+  playback?: T
 }
 
-export async function executeQueueTransition(
-  options: QueueTransitionOptions,
-): Promise<QueueTransitionResult> {
+export async function executeQueueTransition<T extends { label: string; stop?: () => void }>(
+  options: QueueTransitionOptions<T>,
+): Promise<QueueTransitionResult<T>> {
   // 0. Silence any prior track playback before announcement speech begins
   options.stopPriorAudio()
 
@@ -186,5 +189,6 @@ export async function executeQueueTransition(
     success: true,
     playbackLabel: playback.label,
     stopHandle: playback.stop ?? null,
+    playback,
   }
 }

@@ -5,18 +5,41 @@ import {
   playerTokenResponseSchema,
   type PlaybackFailureReason,
 } from '@encore/contracts'
+import type { TransportHandle } from './transport.ts'
 
-export type PlaybackMode = 'spotify-sdk' | 'audio-preview' | 'synth-loop' | 'unavailable'
+// MU0c: honest playback tiers only — the Web Playback SDK device, a verified
+// Audio Preview Clip, or a labelled unavailable state. The synth loop is gone.
+export type PlaybackMode = 'spotify-sdk' | 'audio-preview' | 'unavailable'
 
-export type PlaybackResult = {
+// Transport controls ride on the playback result: every controllable session
+// exposes pause/resume/setVolume/stop; simulated or failed sessions expose none.
+export type PlaybackResult = TransportHandle & {
   mode: PlaybackMode
   playing: boolean
   label: string
-  stop?: () => void
   error?: string
   // Issue #120: discriminated upstream failure, when the API reported one.
   failure?: PlaybackFailureReason
   needsReconsent?: boolean
+}
+
+// The minimal media-element surface the preview tier drives. A real
+// HTMLAudioElement satisfies it; tests inject a controllable fake.
+export type PreviewAudioElement = {
+  play(): Promise<void>
+  pause(): void
+  currentTime: number
+  volume: number
+}
+export type AudioFactory = (url: string) => PreviewAudioElement | null
+
+const defaultAudioFactory: AudioFactory = (url) => {
+  if (typeof Audio === 'undefined') return null
+  try {
+    return new Audio(url)
+  } catch {
+    return null
+  }
 }
 
 export type PlaybackOptions = {
@@ -24,6 +47,7 @@ export type PlaybackOptions = {
   previewUrl?: string | null
   deviceId?: string | null
   fetcher?: typeof fetch
+  audioFactory?: AudioFactory
 }
 
 // MU0b: canonical paths and player defaults for the Web Playback SDK lifecycle.
@@ -49,11 +73,15 @@ type SdkPlayer = {
   addListener: (event: string, callback: (data: unknown) => void) => boolean | void
   connect: () => Promise<boolean>
   disconnect: () => void
+  pause: () => Promise<void>
+  resume: () => Promise<void>
   setVolume: (volume: number) => Promise<void>
 }
 
 export type SpotifyPlayerHandle = {
   deviceId: string
+  pause: () => Promise<void>
+  resume: () => Promise<void>
   setVolume: (volume: number) => Promise<void>
   disconnect: () => void
 }
@@ -145,6 +173,8 @@ export async function connectSpotifyPlayer(
       if (typeof deviceId !== 'string' || !deviceId) return
       const handle: SpotifyPlayerHandle = {
         deviceId,
+        pause: () => player.pause(),
+        resume: () => player.resume(),
         setVolume: (volume) => player.setVolume(volume),
         disconnect: () => dispose(player),
       }
@@ -179,6 +209,47 @@ export function loadSpotifySdk(): Promise<boolean> {
   })
 }
 
+// Guest playback tiers (MU0c): a verified Audio Preview Clip, otherwise an
+// honest labelled unavailable state. Issue #163: the element must actually
+// start playing before the tier reports success — a blocked, expired or
+// preview-less track is never announced as playing.
+export async function initiatePreviewPlayback(
+  previewUrl: string | null | undefined,
+  options: { audioFactory?: AudioFactory } = {},
+): Promise<PlaybackResult> {
+  const unavailable: PlaybackResult = {
+    mode: 'unavailable',
+    playing: false,
+    label: 'Playback unavailable for this track',
+  }
+  if (!previewUrl) return unavailable
+  const audio = (options.audioFactory ?? defaultAudioFactory)(previewUrl)
+  if (!audio) return unavailable
+  try {
+    await audio.play()
+  } catch {
+    return {
+      mode: 'unavailable',
+      playing: false,
+      label: 'Audio preview could not load; playback unavailable',
+    }
+  }
+  return {
+    mode: 'audio-preview',
+    playing: true,
+    label: 'Playing Spotify Audio Preview Clip (30s fallback)',
+    stop: () => {
+      audio.pause()
+      audio.currentTime = 0
+    },
+    pause: () => audio.pause(),
+    resume: () => audio.play(),
+    setVolume: (volume: number) => {
+      audio.volume = volume
+    },
+  }
+}
+
 export async function initiateTrackPlayback(options: PlaybackOptions): Promise<PlaybackResult> {
   const fetcher = options.fetcher ?? fetch
 
@@ -198,12 +269,24 @@ export async function initiateTrackPlayback(options: PlaybackOptions): Promise<P
       })
       if (response.ok) {
         const data = (await response.json().catch(() => ({}))) as { demo?: boolean }
+        // MU0c: transport controls are wired from the connected SDK device.
+        // Simulated demo playback has no device and must not pretend to be
+        // controllable.
+        const device = activeHandle
         return {
           mode: 'spotify-sdk',
           playing: true,
           label: data.demo
             ? 'Playing in Evaluator Demo Mode (Simulated Spotify Playback)'
             : 'Playing via Spotify Web Playback (Premium)',
+          ...(device
+            ? {
+                pause: () => device.pause(),
+                resume: () => device.resume(),
+                setVolume: (volume: number) => device.setVolume(volume),
+                stop: () => void device.pause(),
+              }
+            : {}),
         }
       }
       // Issue #120: keep the discriminated upstream failure instead of flattening it.
@@ -220,29 +303,12 @@ export async function initiateTrackPlayback(options: PlaybackOptions): Promise<P
       ...(failureError ? { error: failureError } : {}),
       ...(failure === 'insufficient_scope' ? { needsReconsent: true } : {}),
     }
-    // 2. If a preview URL is present, fall back to the audio preview clip
+    // 2. Verified audio preview clip tier (issue #163)
     if (options.previewUrl) {
-      let audio: HTMLAudioElement | undefined
-      if (typeof Audio !== 'undefined') {
-        try {
-          audio = new Audio(options.previewUrl)
-          void audio.play().catch(() => {})
-        } catch {
-          // Fall back if the audio element cannot play
-        }
-      }
-      return {
-        mode: 'audio-preview',
-        playing: true,
-        label: 'Playing Spotify Audio Preview Clip (30s fallback)',
-        stop: () => {
-          if (audio) {
-            audio.pause()
-            audio.currentTime = 0
-          }
-        },
-        ...detail,
-      }
+      const preview = await initiatePreviewPlayback(options.previewUrl, {
+        audioFactory: options.audioFactory,
+      })
+      return { ...preview, ...detail }
     }
     // 3. A real track with no preview is honestly unavailable; never fabricate audio.
     return {
@@ -253,10 +319,11 @@ export async function initiateTrackPlayback(options: PlaybackOptions): Promise<P
     }
   }
 
-  // 4. Nothing real to play: fall back to the local synth loop
+  // 4. Nothing resolved to play: honest unavailability. The synth loop is
+  // removed (MU0c); the room never fabricates audio.
   return {
-    mode: 'synth-loop',
-    playing: true,
-    label: 'Playing Encore Synth Loop Fallback',
+    mode: 'unavailable',
+    playing: false,
+    label: 'Playback unavailable',
   }
 }

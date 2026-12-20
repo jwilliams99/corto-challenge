@@ -101,3 +101,8 @@ export function recommendationEvidenceLabel(
 export function nextTrack(requestTracks: readonly RoomTrack[]): RoomTrack | undefined {
   return requestTracks[0]
 }
+
+// MU0c: canonical Spotify attribution link for a room track URI.
+export function spotifyTrackUrl(uri: string): string {
+  return `https://open.spotify.com/track/${uri.replace(/^spotify:track:/, '')}`
+}

@@ -4,7 +4,7 @@ import './style.css'
 import type { ReactNode } from 'react'
 export const metadata = {
   title: 'Encore · Listening room',
-  description: 'A shared listening room with original browser synth loops.',
+  description: 'A shared listening room for real tracks, curated by your AI DJs.',
 }
 export default function Layout({ children }: { children: ReactNode }) {
   return (
