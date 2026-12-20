@@ -127,7 +127,12 @@ test('acceptRunningOrderAction queues all tracks through user-confirmed flow', a
   const mockCall = async (path: string, _keys: unknown, body: { track: RoomTrack }) => {
     assert.equal(path, 'party/requests')
     queuedTracks.push(body.track.id)
-    return { id: 'room-1', current: 'sp-red-1', requests: [...queuedTracks], revision: queuedTracks.length }
+    return {
+      id: 'room-1',
+      current: 'sp-red-1',
+      requests: [...queuedTracks],
+      revision: queuedTracks.length,
+    }
   }
 
   const card: DjChatActionCard = {
@@ -172,14 +177,14 @@ test('ChatClient lifecycle: connection, messages, typing indicator and presence'
   let presenceCount = 0
   let connectionStatus = ''
 
-  let mockWs: MockWebSocket | null = null
+  const createdSockets: MockWebSocket[] = []
   const client = new ChatClient({
     url: 'ws://127.0.0.1:3000/api/party/chat?room=room-1',
     djName: 'Roxy',
     WebSocketClass: class extends MockWebSocket {
       constructor() {
         super()
-        mockWs = this
+        createdSockets.push(this)
       }
     } as unknown as typeof WebSocket,
     onMessage: (msg) => messages.push(msg),
@@ -195,15 +200,16 @@ test('ChatClient lifecycle: connection, messages, typing indicator and presence'
   })
 
   client.connect()
-  assert.ok(mockWs)
+  const activeWs = createdSockets[0]
+  assert.ok(activeWs)
   assert.equal(connectionStatus, 'connecting')
 
   // Simulate socket open
-  mockWs!.emit('open', {})
+  activeWs.emit('open', {})
   assert.equal(connectionStatus, 'connected')
 
   // Inbound presence frame
-  mockWs!.emit('message', {
+  activeWs.emit('message', {
     data: JSON.stringify({ type: 'presence', roomId: 'room-1', humans: 2 }),
   })
   assert.equal(presenceCount, 2)
@@ -211,11 +217,11 @@ test('ChatClient lifecycle: connection, messages, typing indicator and presence'
   // Send message addressing DJ -> typing indicator activates
   client.send('Hey @Roxy play disco')
   assert.equal(typingState, true)
-  assert.equal(mockWs!.sent.length, 1)
-  assert.deepEqual(JSON.parse(mockWs!.sent[0]), { type: 'send', text: 'Hey @Roxy play disco' })
+  assert.equal(activeWs.sent.length, 1)
+  assert.deepEqual(JSON.parse(activeWs.sent[0]), { type: 'send', text: 'Hey @Roxy play disco' })
 
   // DJ replies -> typing indicator clears
-  mockWs!.emit('message', {
+  activeWs.emit('message', {
     data: JSON.stringify({ type: 'message', message: sampleDjMsg }),
   })
   assert.equal(typingState, false)

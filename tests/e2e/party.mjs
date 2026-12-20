@@ -166,6 +166,7 @@ const apiFetcher = async (input, init) => {
         systemContent.includes('Encore Platform Governance') ||
         userContent.includes('userMessage')
       ) {
+        await new Promise((resolve) => setTimeout(resolve, 200))
         return json({
           choices: [
             {
@@ -796,66 +797,6 @@ try {
   await guestPage.getByText('Requested').waitFor()
   await hostPage.locator('.queue').getByText('Red Lights').waitFor()
 
-  // MU4: Interactive room chat pane UI
-  // 1. Host and guest both see the live chat pane beside the player
-  await hostPage.locator('.chat-pane').waitFor()
-  await guestPage.locator('.chat-pane').waitFor()
-
-  // 2. Host sends a greeting
-  await hostPage.getByLabel('Chat message').fill('Hello room!')
-  await hostPage.getByRole('button', { name: 'Send' }).click()
-  await hostPage.locator('.chat-message-human').getByText('Hello room!').waitFor()
-  await guestPage.locator('.chat-message-human').getByText('Hello room!').waitFor()
-  await guestPage.locator('.chat-message-header').getByText('Host Account').waitFor()
-
-  // 3. Guest uses the @Steel DJ mention affordance to address the DJ
-  await guestPage.getByRole('button', { name: 'Mention @Steel DJ' }).click()
-  assert.equal(await guestPage.getByLabel('Chat message').inputValue(), '@Steel DJ ')
-  await guestPage.getByLabel('Chat message').fill('@Steel DJ play something smooth')
-  await guestPage.getByRole('button', { name: 'Send' }).click()
-
-  // 4. Typing indicator appears while DJ is responding
-  await guestPage.getByText('Steel DJ is typing…').waitFor()
-
-  // 5. DJ replies with action card
-  await guestPage
-    .locator('.chat-message-dj')
-    .getByText('Smooth sounds coming right up! Check out this track.')
-    .waitFor()
-  await guestPage.locator('.dj-badge').getByText('DJ').waitFor()
-  await hostPage
-    .locator('.chat-message-dj')
-    .getByText('Smooth sounds coming right up! Check out this track.')
-    .waitFor()
-
-  // 6. Action card: Queue suggestion queues through user-confirmed flow
-  await hostPage.locator('.chat-action-card').waitFor()
-  await hostPage.locator('.chat-action-card').getByText('Sun Room').waitFor()
-  await hostPage.locator('.chat-action-card').getByText('Mira Lane').waitFor()
-  await hostPage.getByRole('button', { name: 'Queue suggestion' }).click()
-  await hostPage.getByRole('button', { name: 'Queued' }).waitFor()
-  await hostPage.locator('.queue').getByText('Sun Room').waitFor()
-
-  // 7. Socket-drop recovery: guest socket drops, reconnects, history is replayed and deduplicated
-  await guestPage.evaluate(() => {
-    window.__encoreChatClose?.()
-  })
-  // After socket drop, guest reconnects and history survives without duplicates
-  await guestPage
-    .locator('.chat-message-dj')
-    .getByText('Smooth sounds coming right up! Check out this track.')
-    .waitFor()
-  const humanMsgCount = await guestPage
-    .locator('.chat-message-human')
-    .getByText('Hello room!')
-    .count()
-  assert.equal(humanMsgCount, 1, 'replayed history must be deduplicated by id')
-
-  // Guest can send another message after recovery
-  await guestPage.getByLabel('Chat message').fill('Reconnected and ready!')
-  await guestPage.getByRole('button', { name: 'Send' }).click()
-  await hostPage.locator('.chat-message-human').getByText('Reconnected and ready!').waitFor()
-
   // Phase 8 MU7: guest opts into room taste sharing; host reads consensus and queues.
   // MetaBrainz OAuth redirects away from the invite hash, so rejoin after connecting.
   await guestPage.locator('nav').getByRole('button', { name: 'Listening', exact: true }).click()
@@ -948,6 +889,66 @@ try {
         JSON.stringify(hostEvents.map((event) => `${event.actorClass}:${event.kind}`)),
     )
   }
+
+  // MU4: Interactive room chat pane UI
+  // 1. Host and guest both see the live chat pane beside the player
+  await hostPage.locator('.chat-pane').waitFor()
+  await guestPage.locator('.chat-pane').waitFor()
+
+  // 2. Host sends a greeting
+  await hostPage.getByLabel('Chat message').fill('Hello room!')
+  await hostPage.getByRole('button', { name: 'Send' }).click()
+  await hostPage.locator('.chat-message-human').getByText('Hello room!').waitFor()
+  await guestPage.locator('.chat-message-human').getByText('Hello room!').waitFor()
+  await guestPage.locator('.chat-message-header').getByText('Host Account').waitFor()
+
+  // 3. Guest uses the @Steel DJ mention affordance to address the DJ
+  await guestPage.getByRole('button', { name: 'Mention @Steel DJ' }).click()
+  assert.equal(await guestPage.getByLabel('Chat message').inputValue(), '@Steel DJ ')
+  await guestPage.getByLabel('Chat message').fill('@Steel DJ play something smooth')
+  await guestPage.getByRole('button', { name: 'Send' }).click()
+
+  // 4. Typing indicator appears while DJ is responding
+  await guestPage.getByText('Steel DJ is typing…').waitFor()
+
+  // 5. DJ replies with action card
+  await guestPage
+    .locator('.chat-message-dj')
+    .getByText('Smooth sounds coming right up! Check out this track.')
+    .waitFor()
+  await guestPage.locator('.dj-badge').getByText('DJ').waitFor()
+  await hostPage
+    .locator('.chat-message-dj')
+    .getByText('Smooth sounds coming right up! Check out this track.')
+    .waitFor()
+
+  // 6. Action card: Queue suggestion queues through user-confirmed flow
+  await hostPage.locator('.chat-action-card').waitFor()
+  await hostPage.locator('.chat-action-card').getByText('Sun Room').waitFor()
+  await hostPage.locator('.chat-action-card').getByText('Mira Lane').waitFor()
+  await hostPage.getByRole('button', { name: 'Queue suggestion' }).click()
+  await hostPage.getByRole('button', { name: 'Queued' }).waitFor()
+  await hostPage.locator('.queue').getByText('Sun Room').waitFor()
+
+  // 7. Socket-drop recovery: guest socket drops, reconnects, history is replayed and deduplicated
+  await guestPage.evaluate(() => {
+    window.__encoreChatClose?.()
+  })
+  // After socket drop, guest reconnects and history survives without duplicates
+  await guestPage
+    .locator('.chat-message-dj')
+    .getByText('Smooth sounds coming right up! Check out this track.')
+    .waitFor()
+  const humanMsgCount = await guestPage
+    .locator('.chat-message-human')
+    .getByText('Hello room!')
+    .count()
+  assert.equal(humanMsgCount, 1, 'replayed history must be deduplicated by id')
+
+  // Guest can send another message after recovery
+  await guestPage.getByLabel('Chat message').fill('Reconnected and ready!')
+  await guestPage.getByRole('button', { name: 'Send' }).click()
+  await hostPage.locator('.chat-message-human').getByText('Reconnected and ready!').waitFor()
 
   // Custom DJ deletion coverage, now with a live room hosted by Steel DJ.
   await hostPage.locator('nav').getByRole('button', { name: 'Profile & DJs', exact: true }).click()
@@ -1080,7 +1081,7 @@ try {
   )
 
   console.log(
-    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, host and guest transport controls with actor-attributed telemetry, verified guest preview clips, honest preview degradation, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, playlist browse-and-seed with deletion controls, evaluator demo mode, find another connection, multi-participant room consensus',
+    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, host and guest transport controls with actor-attributed telemetry, verified guest preview clips, honest preview degradation, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, playlist browse-and-seed with deletion controls, evaluator demo mode, find another connection, multi-participant room consensus, interactive room chat pane with mentions, typing indicator, action cards and socket-drop recovery',
   )
   await Promise.all([
     hostContext.close(),
