@@ -38,6 +38,8 @@ import {
   resolveTrackInputSchema,
   playSpotifyInputSchema,
   playerTokenResponseSchema,
+  partySharingInputSchema,
+  roomConsensusSchema,
   type Evidence,
   type MusicalDna,
   type TrackConnection,
@@ -57,6 +59,7 @@ import { extractFacts, verifyClaims } from './insights/verifier.ts'
 import { renderVerifiedReason } from './insights/renderer.ts'
 import { computeMusicalDna } from './insights/dna.ts'
 import { findTrackConnections } from './insights/connections.ts'
+import { rankConsensusCandidates, type ConsensusContributor } from './insights/room-consensus.ts'
 import { createMetaBrainz, type MetaBrainzOptions } from './musicbrainz.ts'
 import {
   isPlayableRoomTrack,
@@ -121,6 +124,9 @@ import { isTrustedOrigin } from './auth.ts'
 import { prunePendingStates } from './oauth.ts'
 
 type ListeningConnection = { username: string; shareForAi: boolean }
+// Per-room session sharing grants for multi-participant consensus (MU7).
+// Process-local: grants die with the room TTL and never cross room boundaries.
+type PartySharingGrant = { optedIn: boolean; itemKeys?: string[] }
 // Per-account minute bucket for the player-token exchange (MU0b); buckets from
 // elapsed minutes are pruned on use (#162).
 export type PlayerTokenBucket = { minute: number; count: number }
@@ -346,7 +352,9 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const chatMessageRepo =
     options.chatMessageRepo ?? new InMemoryChatMessageRepository(roomRepo, invitationRepo)
   const listening = new Map<string, ListeningConnection>()
+  const partySharing = new Map<string, PartySharingGrant>()
   const initializedDemoAccounts = new Set<string>()
+  const partySharingKey = (roomId: string, accountId: string) => `${roomId}:${accountId}`
   const playerTokenBuckets = options.playerTokenBuckets ?? new Map<string, PlayerTokenBucket>()
   const pendingRecommendations =
     options.pendingRecommendations ?? new Map<string, PendingRecommendation>()
@@ -1627,6 +1635,85 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         return respondRecommendation(room.id, staleFallback, now)
       }
       return respondRecommendation(room.id, recommendation, now)
+    }
+    // Phase 8 MU7: per-room session sharing grant. Joined members opt in to
+    // share selected listening items with the room DJ for consensus scoring.
+    if (path === '/api/party/sharing' && req.method === 'POST') {
+      const parsed = partySharingInputSchema.safeParse(await readJson(req))
+      if (!parsed.success) return error(400, 'Invalid party sharing input')
+      const grant: PartySharingGrant = {
+        optedIn: parsed.data.optedIn,
+        ...(parsed.data.itemKeys ? { itemKeys: parsed.data.itemKeys } : {}),
+      }
+      partySharing.set(partySharingKey(room.id, account.id), grant)
+      return Response.json({ roomId: room.id, accountId: account.id, ...grant })
+    }
+    // Phase 8 MU7: multi-participant consensus discovery. Does not mutate the
+    // queue; host confirmation via POST /api/party/current remains authoritative.
+    if (path === '/api/party/consensus' && req.method === 'POST') {
+      const members = await invitationRepo.findMembershipsByRoom(room.id)
+      const roomRecords = await roomTrackRepo.findByRoom(room.id)
+      const currentRecord = roomRecords.find((record) => record.id === room.currentTrack)
+      const currentTrack = currentRecord ? toRoomTrack(currentRecord) : undefined
+      const activeMuted = await mutedTrackRepo.findActiveMuted(room.ownerId, now)
+      const mutedTrackIds = new Set(activeMuted.map((m) => m.trackId))
+      const candidatePool = roomRecords.map(toRoomTrack)
+
+      const contributors: ConsensusContributor[] = []
+      for (const member of members) {
+        const grant = partySharing.get(partySharingKey(room.id, member.accountId))
+        if (!grant || !grant.optedIn) continue
+        const connection = listening.get(member.accountId)
+        if (!connection || !connection.shareForAi) continue
+
+        let evidence: Evidence[] = []
+        try {
+          if (connection.username === 'evaluator-demo') {
+            evidence = demoListenbrainzRecent.map((item) => ({
+              ...item,
+              source: 'listenbrainz' as const,
+            }))
+          } else {
+            evidence = (await listenbrainzRecent(connection.username, fetcher)).map((item) => ({
+              ...item,
+              source: 'listenbrainz' as const,
+            }))
+          }
+        } catch {
+          evidence = []
+        }
+        if (grant.itemKeys && grant.itemKeys.length > 0) {
+          const allowed = new Set(grant.itemKeys)
+          evidence = evidence.filter((item) => allowed.has(item.id))
+        }
+        if (evidence.length === 0) continue
+
+        let lastRepresentedMs = 0
+        try {
+          const plays = await trackPlayRepo.findByAccount(member.accountId, 1)
+          // track_plays does not expose play timestamps in the in-memory path;
+          // leave at 0 so least-recently-represented ties stay deterministic.
+          void plays
+        } catch {
+          lastRepresentedMs = 0
+        }
+
+        contributors.push({
+          accountId: member.accountId,
+          evidence,
+          optedIn: true,
+          lastRepresentedMs,
+        })
+      }
+
+      const consensus = rankConsensusCandidates(
+        room.id,
+        candidatePool,
+        contributors,
+        currentTrack,
+        { mutedTrackIds },
+      )
+      return Response.json(roomConsensusSchema.parse(consensus))
     }
     return missing()
   }

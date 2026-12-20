@@ -780,6 +780,8 @@ small {
   padding: 16px;
   border-radius: 12px;
   width: 100%;
+.room-share {
+  margin: 12px 0 18px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -797,6 +799,14 @@ small {
 }
 .connection-description {
   color: #4d494b;
+.consensus-card {
+  border-left: 4px solid var(--accent);
+}
+.consensus-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
 }
 .announcement-banner {
   background: #2a252c;

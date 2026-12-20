@@ -23,6 +23,7 @@ import {
   type MusicalDna,
   type TrackConnection,
   type PlaybackEventKind,
+  type RoomConsensus,
 } from '@encore/contracts'
 import {
   connectSpotifyPlayer,
@@ -152,6 +153,11 @@ export default function Home() {
   const [busy, wait] = useState(false)
   const [recommendation, setRecommendation] = useState<Recommendation>()
   const [recommendBusy, setRecommendBusy] = useState(false)
+  const [roomShareOptIn, setRoomShareOptIn] = useState(false)
+  const [roomShareBusy, setRoomShareBusy] = useState(false)
+  const [consensus, setConsensus] = useState<RoomConsensus | null>(null)
+  const [consensusBusy, setConsensusBusy] = useState(false)
+  const [consensusDismissed, setConsensusDismissed] = useState(false)
   const [connection, setConnection] = useState<ConnectionStatus>()
   const [spotifyRecent, setSpotifyRecent] = useState<ListeningResponse | null>(null)
   const [spotifyError, setSpotifyError] = useState('')
@@ -670,6 +676,9 @@ export default function Home() {
       setConnectionStatus('idle')
       setConnectionError('')
       seenConnectionKeysRef.current = []
+      setConsensus(null)
+      setRoomShareOptIn(false)
+      setConsensusDismissed(false)
       tell('Party closed. The link has expired.')
     } catch {
       tell('Could not close the party.')
@@ -776,7 +785,59 @@ export default function Home() {
       setConnectionBusy(false)
     }
   }
+  async function toggleRoomSharing() {
+    const room = keysRef.current
+    if (!room) return
+    const next = !roomShareOptIn
+    setRoomShareOptIn(next)
+    setRoomShareBusy(true)
+    try {
+      await call('party/sharing', room, { optedIn: next })
+      tell(
+        next
+          ? 'Sharing your taste with the room DJ for this session.'
+          : 'Stopped sharing your taste with the room DJ.',
+      )
+    } catch {
+      setRoomShareOptIn(!next)
+      tell('Could not update room sharing.')
+    } finally {
+      setRoomShareBusy(false)
+    }
+  }
 
+  async function readRoomConsensus() {
+    const room = keysRef.current
+    if (!room?.host) {
+      tell('Only the host can read the room consensus.')
+      return
+    }
+    setConsensusBusy(true)
+    setConsensusDismissed(false)
+    try {
+      const result = await call<RoomConsensus>('party/consensus', room, {})
+      setConsensus(result)
+      if (result.status === 'ready') {
+        tell('Group consensus pick is ready.')
+      } else if (result.status === 'insufficient_contributors') {
+        tell('Need at least two consenting contributors to read the room.')
+      } else {
+        tell('No common ground found among consenting contributors.')
+      }
+    } catch (err: unknown) {
+      tell((err as Error).message || 'Could not read the room.')
+    } finally {
+      setConsensusBusy(false)
+    }
+  }
+
+  async function queueConsensusTrack() {
+    const track = consensus?.consensusTrack
+    if (!track || !keysRef.current?.host) return
+    await change(track)
+    setConsensus(null)
+    tell(`Queued consensus pick: ${track.title}.`)
+  }
   async function refreshListenbrainz() {
     try {
       setListenbrainzError('')
@@ -1864,11 +1925,71 @@ export default function Home() {
                   ))}
                 </div>
               )}
+              {keys && (
+                <div className="room-share">
+                  <label className="listen-check">
+                    <input
+                      type="checkbox"
+                      checked={roomShareOptIn}
+                      disabled={roomShareBusy}
+                      aria-label="Share my taste with room DJ"
+                      onChange={() => void toggleRoomSharing()}
+                    />
+                    <span>Share my taste with room DJ</span>
+                  </label>
+                  <small>Opt-in for this room only. You can withdraw at any time.</small>
+                </div>
+              )}
               {!guest && keys && (
                 <div className="dj-ai">
                   <button className="next" disabled={recommendBusy} onClick={() => askDj()}>
                     {recommendBusy ? 'Asking DJ…' : 'Ask DJ for next'}
                   </button>
+                  <button
+                    className="pill"
+                    disabled={consensusBusy}
+                    onClick={() => void readRoomConsensus()}
+                  >
+                    {consensusBusy ? 'Reading the room…' : 'Read the room'}
+                  </button>
+                  {consensus && consensus.status === 'ready' && !consensusDismissed && (
+                    <div
+                      className="recommendation consensus-card"
+                      role="region"
+                      aria-label="Group consensus pick"
+                    >
+                      <span className="eyebrow">Group consensus pick</span>
+                      <p>
+                        <strong>{consensus.consensusTrack?.title}</strong>
+                        {' · '}
+                        {consensus.consensusTrack?.artist}
+                      </p>
+                      <p>{consensus.rankedCandidates[0]?.reason}</p>
+                      <small>
+                        {consensus.rankedCandidates[0]?.votes ?? 0} consenting contributor
+                        {(consensus.rankedCandidates[0]?.votes ?? 0) === 1 ? '' : 's'}
+                      </small>
+                      <div className="consensus-actions">
+                        <button
+                          className="play"
+                          disabled={isQueuing || isAnnouncing}
+                          onClick={() => void queueConsensusTrack()}
+                        >
+                          Queue consensus track
+                        </button>
+                        <button
+                          type="button"
+                          className="pill"
+                          onClick={() => {
+                            setConsensusDismissed(true)
+                            setConsensus(null)
+                          }}
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   {recommendation && (
                     <div className="recommendation">
                       <span className="eyebrow">

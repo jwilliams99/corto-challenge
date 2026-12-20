@@ -902,20 +902,17 @@ test('Phase 8 MU3 track connection schemas validate connection payloads and insi
 // Phase 8 MU7: multi-participant room consensus contracts.
 test('Phase 8 MU7 party sharing and room consensus schemas validate shapes', () => {
   assert.deepEqual(partySharingInputSchema.parse({ optedIn: true }), { optedIn: true })
-  assert.deepEqual(
-    partySharingInputSchema.parse({ optedIn: false, itemKeys: ['lb-1', 'lb-2'] }),
-    { optedIn: false, itemKeys: ['lb-1', 'lb-2'] },
-  )
+  assert.deepEqual(partySharingInputSchema.parse({ optedIn: false, itemKeys: ['lb-1', 'lb-2'] }), {
+    optedIn: false,
+    itemKeys: ['lb-1', 'lb-2'],
+  })
   assert.equal(partySharingInputSchema.safeParse({ optedIn: 'yes' }).success, false)
   assert.equal(partySharingInputSchema.safeParse({}).success, false)
   assert.equal(
     partySharingInputSchema.safeParse({ optedIn: true, itemKeys: ['x'.repeat(129)] }).success,
     false,
   )
-  assert.equal(
-    partySharingInputSchema.safeParse({ optedIn: true, extra: true }).success,
-    false,
-  )
+  assert.equal(partySharingInputSchema.safeParse({ optedIn: true, extra: true }).success, false)
 
   const candidate = {
     track: resolvedTrack,
@@ -961,7 +958,13 @@ test('Phase 8 MU7 party sharing and room consensus schemas validate shapes', () 
     true,
   )
   assert.equal(roomConsensusSchema.safeParse({ ...consensus, status: 'unknown' }).success, false)
-  assert.equal(roomConsensusSchema.safeParse({ ...consensus, activeContributorsCount: -1 }).success, false)
-  assert.equal(roomConsensusSchema.safeParse({ ...consensus, roomId: 'x'.repeat(65) }).success, false)
+  assert.equal(
+    roomConsensusSchema.safeParse({ ...consensus, activeContributorsCount: -1 }).success,
+    false,
+  )
+  assert.equal(
+    roomConsensusSchema.safeParse({ ...consensus, roomId: 'x'.repeat(65) }).success,
+    false,
+  )
   assert.equal(roomConsensusSchema.safeParse({ ...consensus, extra: true }).success, false)
 })
