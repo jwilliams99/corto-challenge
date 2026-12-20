@@ -102,6 +102,11 @@ export function nextTrack(requestTracks: readonly RoomTrack[]): RoomTrack | unde
   return requestTracks[0]
 }
 
+// MU0c: canonical Spotify attribution link for a room track URI.
+export function spotifyTrackUrl(uri: string): string {
+  return `https://open.spotify.com/track/${uri.replace(/^spotify:track:/, '')}`
+}
+
 // MU0d: a browsed playlist track seeds a room through the same MU0a real-track
 // contract as a resolved track; provider stays Spotify and optional metadata
 // is omitted rather than fabricated.

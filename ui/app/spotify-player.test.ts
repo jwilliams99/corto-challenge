@@ -2,12 +2,32 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   connectSpotifyPlayer,
+  initiatePreviewPlayback,
   initiateTrackPlayback,
   DEFAULT_PLAYER_VOLUME,
   PLAYER_READY_TIMEOUT_MS,
   SPOTIFY_PLAYER_TOKEN_PATH,
   SPOTIFY_RECONSENT_PATH,
+  type PreviewAudioElement,
 } from './spotify-player.ts'
+
+// Issue #163: the preview tier must verify the media element actually plays
+// before reporting success, so tests inject a controllable fake element.
+function fakeAudio(outcome: 'plays' | 'fails') {
+  const calls: string[] = []
+  const element: PreviewAudioElement = {
+    currentTime: 0,
+    volume: 1,
+    play: async () => {
+      calls.push('play')
+      if (outcome === 'fails') throw new Error('media load blocked')
+    },
+    pause: () => {
+      calls.push('pause')
+    },
+  }
+  return { element, calls }
+}
 
 test('initiateTrackPlayback plays via Spotify SDK for Premium users when URI resolves', async () => {
   let requested = ''
@@ -31,28 +51,107 @@ test('initiateTrackPlayback plays via Spotify SDK for Premium users when URI res
   assert.deepEqual(JSON.parse(payload), { uri: 'spotify:track:123' })
 })
 
-test('initiateTrackPlayback falls back to audio preview clip when Spotify Web Playback fails or non-Premium', async () => {
+test('initiateTrackPlayback falls back to a verified audio preview clip when Web Playback fails', async () => {
   const failingFetcher = (async () => {
     return Response.json({ played: false, error: 'Premium required' }, { status: 403 })
   }) as typeof fetch
+  const audio = fakeAudio('plays')
 
   const result = await initiateTrackPlayback({
     uri: 'spotify:track:456',
     previewUrl: 'https://p.scdn.co/preview/456',
     fetcher: failingFetcher,
+    audioFactory: () => audio.element,
   })
 
   assert.equal(result.mode, 'audio-preview')
   assert.equal(result.playing, true)
   assert.match(result.label, /Audio Preview Clip/)
+  assert.deepEqual(
+    audio.calls,
+    ['play'],
+    'the element must actually start before reporting success',
+  )
+  // MU0c transport controls ride on the verified preview element.
+  assert.equal(typeof result.pause, 'function')
+  assert.equal(typeof result.resume, 'function')
+  assert.equal(typeof result.setVolume, 'function')
+  assert.equal(typeof result.stop, 'function')
+  await result.pause?.()
+  assert.deepEqual(audio.calls, ['play', 'pause'])
+  await result.resume?.()
+  assert.deepEqual(audio.calls, ['play', 'pause', 'play'])
+  await result.setVolume?.(0.3)
+  assert.equal(audio.element.volume, 0.3)
+  result.stop?.()
+  assert.deepEqual(audio.calls, ['play', 'pause', 'play', 'pause'])
+  assert.equal(audio.element.currentTime, 0)
 })
 
-test('initiateTrackPlayback falls back to synth loop when no preview or URI is available', async () => {
+test('initiateTrackPlayback degrades honestly when the preview element fails to load (issue #163)', async () => {
+  const failingFetcher = (async () => {
+    return Response.json(
+      { played: false, reason: 'premium_required', error: 'Spotify playback requires Premium' },
+      { status: 403 },
+    )
+  }) as typeof fetch
+  const audio = fakeAudio('fails')
+
+  const result = await initiateTrackPlayback({
+    uri: 'spotify:track:456',
+    previewUrl: 'https://p.scdn.co/preview/456',
+    fetcher: failingFetcher,
+    audioFactory: () => audio.element,
+  })
+
+  assert.equal(result.mode, 'unavailable')
+  assert.equal(result.playing, false)
+  assert.match(result.label, /preview could not load/i)
+  assert.match(result.label, /playback unavailable/i)
+  assert.equal(result.failure, 'premium_required', 'the discriminated upstream failure survives')
+})
+
+test('initiateTrackPlayback reports honest unavailability when nothing is resolved to play', async () => {
+  // MU0c: the synth loop is gone; an unresolved room never fabricates audio.
   const result = await initiateTrackPlayback({})
 
-  assert.equal(result.mode, 'synth-loop')
+  assert.equal(result.mode, 'unavailable')
+  assert.equal(result.playing, false)
+  assert.match(result.label, /[Pp]layback unavailable/)
+})
+
+// --- Guest playback tiers (P5.0c): Audio Preview Clip → honest unavailable ---
+
+test('initiatePreviewPlayback plays a verified preview clip for guests', async () => {
+  const audio = fakeAudio('plays')
+  const result = await initiatePreviewPlayback('https://p.scdn.co/preview/guest', {
+    audioFactory: () => audio.element,
+  })
+  assert.equal(result.mode, 'audio-preview')
   assert.equal(result.playing, true)
-  assert.match(result.label, /Synth Loop Fallback/)
+  assert.match(result.label, /Audio Preview Clip/)
+  assert.deepEqual(audio.calls, ['play'])
+})
+
+test('initiatePreviewPlayback degrades to the honest unavailable tier when the element fails', async () => {
+  const audio = fakeAudio('fails')
+  const result = await initiatePreviewPlayback('https://p.scdn.co/preview/guest', {
+    audioFactory: () => audio.element,
+  })
+  assert.equal(result.mode, 'unavailable')
+  assert.equal(result.playing, false)
+  assert.match(result.label, /preview could not load/i)
+})
+
+test('initiatePreviewPlayback reports playback unavailable for a preview-less track', async () => {
+  const nullResult = await initiatePreviewPlayback(null)
+  assert.equal(nullResult.mode, 'unavailable')
+  assert.equal(nullResult.playing, false)
+  assert.match(nullResult.label, /[Pp]layback unavailable/)
+
+  const missingResult = await initiatePreviewPlayback(undefined)
+  assert.equal(missingResult.mode, 'unavailable')
+  assert.equal(missingResult.playing, false)
 })
 
 // --- Web Playback SDK device lifecycle (P5.0b) ---
@@ -71,6 +170,8 @@ class MockSpotifyPlayer {
   disconnected = false
   volume: number | null = null
   tokenReceived: string | null = null
+  paused = 0
+  resumed = 0
 
   constructor(options: MockPlayerOptions) {
     this.options = options
@@ -101,6 +202,14 @@ class MockSpotifyPlayer {
 
   disconnect() {
     this.disconnected = true
+  }
+
+  async pause() {
+    this.paused++
+  }
+
+  async resume() {
+    this.resumed++
   }
 
   async setVolume(volume: number) {
@@ -305,6 +414,7 @@ test('initiateTrackPlayback surfaces discriminated playback failures', async () 
     uri: 'spotify:track:456',
     previewUrl: 'https://p.scdn.co/preview/456',
     fetcher: insufficientScope,
+    audioFactory: () => fakeAudio('plays').element,
   })
   assert.equal(scopeResult.mode, 'audio-preview')
   assert.equal(scopeResult.failure, 'insufficient_scope')
@@ -320,6 +430,7 @@ test('initiateTrackPlayback surfaces discriminated playback failures', async () 
     uri: 'spotify:track:456',
     previewUrl: 'https://p.scdn.co/preview/456',
     fetcher: premium,
+    audioFactory: () => fakeAudio('plays').element,
   })
   assert.equal(premiumResult.failure, 'premium_required')
   assert.equal(premiumResult.needsReconsent, undefined)
@@ -345,4 +456,56 @@ test('initiateTrackPlayback surfaces discriminated playback failures', async () 
 
 test('the re-consent affordance points at the dedicated OAuth path', () => {
   assert.equal(SPOTIFY_RECONSENT_PATH, '/api/auth/spotify/reconsent')
+})
+
+// --- Transport controls over the connected SDK device (P5.0c) ---
+
+test('initiateTrackPlayback wires SDK transport controls from the connected device', async () => {
+  installMockSdk()
+  try {
+    const pending = connectSpotifyPlayer({ fetcher: tokenOk })
+    const player = await waitForPlayerAt(0)
+    player.emit('ready', { device_id: 'sdk-device-1' })
+    const handle = await pending
+    assert.ok(handle)
+    assert.equal(typeof handle.pause, 'function')
+    assert.equal(typeof handle.resume, 'function')
+
+    const playOk = (async () => Response.json({ played: true })) as typeof fetch
+    const result = await initiateTrackPlayback({
+      uri: 'spotify:track:123',
+      deviceId: 'sdk-device-1',
+      fetcher: playOk,
+    })
+    assert.equal(result.mode, 'spotify-sdk')
+    assert.equal(result.playing, true)
+    await result.pause?.()
+    assert.equal(player.paused, 1)
+    await result.resume?.()
+    assert.equal(player.resumed, 1)
+    await result.setVolume?.(0.5)
+    assert.equal(player.volume, 0.5)
+    result.stop?.()
+    assert.equal(player.paused, 2, 'stopping SDK playback pauses the device')
+    handle.disconnect()
+  } finally {
+    uninstallMockSdk()
+  }
+})
+
+test('SDK-mode playback without a connected device carries no transport controls (demo honesty)', async () => {
+  installMockSdk()
+  try {
+    // Demo sessions never connect a device, so simulated playback must not
+    // pretend to be controllable.
+    const playOk = (async () => Response.json({ played: true, demo: true })) as typeof fetch
+    const result = await initiateTrackPlayback({ uri: 'spotify:track:demo-1', fetcher: playOk })
+    assert.equal(result.mode, 'spotify-sdk')
+    assert.equal(result.pause, undefined)
+    assert.equal(result.resume, undefined)
+    assert.equal(result.setVolume, undefined)
+    assert.equal(result.stop, undefined)
+  } finally {
+    uninstallMockSdk()
+  }
 })

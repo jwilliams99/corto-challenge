@@ -368,19 +368,22 @@ takes the next free number, recording the actual name in its evidence.
 
 - PR merged to `main`: PR #158, merge commit `3cb859d` (20 December 2026).
 
-### ⚪ 🎛️ MU0c · Real-track room UI, player controls and synth excision
+### 🔎 🎛️ MU0c · Real-track room UI, player controls and synth excision
 
 ### Status
 
-⚪ Not Started
+🔎 Under Review
+
+MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-real-track-ui`
+(base `c98fbcd`, the merge of PR #164), following the merged completion of MU0a, MU0b and MU0e.
 
 ### Implementation steps
 
 - Step: P5.0c
-  Status: ⚪ Not Started
+  Status: 🔎 Under Review
   Implementation action: Rebuild the room view around real tracks: Queue action for resolved real-song recommendations (today the button renders only on catalogue matches in `ui/app/page.tsx`); room and queue rendering of real-track metadata with Spotify attribution; artwork independent of catalogue colour/root fields; remove the `playLoop` synth engine and the static demo disclaimer copy; add player transport controls (play/pause/resume/skip/volume) on the shared room player for the host and joined guests, emitting actor-attributed events through the MU0e contract; queue acceptance remains host-authoritative; guest playback tiers (Audio Preview Clip → honest labelled "playback unavailable"); announcement sequencing intact against SDK playback; guest-context e2e journeys covering custom-DJ-hosted rooms, closing issue #139.
   Verification action: Component tests for real-track rendering, fallback tiers and transport controls; telemetry emission tests (host and guest actor classes); Playwright journeys for the host real-track queue transition, the guest view of a real-track room including custom-DJ hosting, and the demo-mode journey; `npm run check` and `npm run test:e2e`.
-  Evidence: pending
+  Evidence: Red-first commit `f984567` (transport telemetry payloads, verified preview tier, CSP media-src expectation; red recorded by the implementer: transport module not found, missing `initiatePreviewPlayback`/`spotifyTrackUrl` exports, CSP mismatch). Green implementation commit `d709435` on branch `plan/encore/p5-mu0c-real-track-ui` (base `c98fbcd`). Test fix `30ebee6` (the new hero attribution badge duplicated the recommendation card's `Resolved on Spotify` text, so the journey assertion was scoped to the `.recommendation` container) and `0df50c6` (Playwright `route.fulfill` spelling in the preview-clip mock). CSS fix `4baf584`: the `max-width: 680px` media rule hid every `.controls small` including the honest playback-tier label the guest journey asserts — the label is meaningful content and stays visible on mobile (issue #163). Observed at `4baf584` on 20 December 2026: `npm run check` exit 0 (Prettier, ESLint, typecheck, duplication scan below threshold, 192/192 unit and integration tests, production build) and `npm run test:e2e` exit 0 (host/guest journeys including host and guest transport controls with actor-attributed telemetry read-back via `GET /api/playback/events`, verified guest preview clips served from a mocked `p.scdn.co`, honest degradation with preview media blocked, demo controllability asserts, and a Steel DJ custom-DJ-hosted room for the guest context). No migration in this unit; the shared compose catalogue matches the tree (0001–0008), so suites ran against the shared compose database. Issue #163 fixed in-unit: CSP `media-src` allow-lists exactly `https://p.scdn.co` and `initiatePreviewPlayback` verifies the media element actually starts before reporting playing. Issue #139 acceptance criteria covered: guest-context assertions while a custom DJ hosts (guest sees the room, the custom DJ name in the heading, and the correct current track). Implementation performed by the `mu0c-real-track-ui` child agent; after the child's runs exited prematurely three times before pushing, the orchestrator session completed the branch tail (green commit, gates, this evidence, push and PR opening) — recorded in the PR body. Branch refreshed onto `origin/main` `fec080f` (PR #166, MU0d merged) via merge commit `70467d5`: the conflicts in `docs/ai-planning/encore_phase_5_conversational_dj.md`, `tests/e2e/party.mjs` and `ui/app/logic.ts` were resolved keeping both feature sets — MU0c transport controls, preview tiers, telemetry emission and CSP `media-src` alongside MU0d playlist sync/browse/seed, `0009_spotify_playlists` and the playlist e2e journeys — and the same merge recorded the MU0d post-merge close-out flips in this plan. Review HIGH 2 (PR #172, issuecomment-7882679826) remediated red-first: the DJ-recommendation Queue path (`executeQueueTransition`) never emitted a client `skip` for the departed track while the Next button’s `change()` path did. Red commit `60d2892` added an e2e playback-events read-back after ‘Queue Sun Room’ asserting a host-class `skip` for the departed track and failed for exactly that reason (observed host events: `host:accept:sp-sun-1` plus two `host:play:sp-red-1`, no host-class skip for `sp-red-1`). Green commit `e0dfd82` emits the host `skip` for the departed track inside the transition’s `changeTrack` step — past the staleness and announcement guards, so it is recorded only when the transition actually proceeds; `accept` stays server-recorded, and the `change()` optimistic-ordering class remains tracked as issue #173, untouched. Observed at `e0dfd82` on 20 December 2026: `npm run check` exit 0 (Prettier, ESLint, typecheck, duplication scan below threshold, 208/208 unit and integration tests, production build) and `npm run test:e2e` exit 0 (host/guest journeys including the new Queue-path skip assertion and the MU0d playlist journeys). The refreshed tree carries `0009_spotify_playlists` while the shared compose migration catalogue sits at 0001–0008, so all DB-touching suites ran against scratch database `encore_mu0c_refresh` (created for this refresh and dropped on completion; divergence tracked on issue #50). This evidence head adds only this evidence line — its code is identical to `e0dfd82`. The merge boundary remains outstanding until PR #172 merges.
 
 ### Validation boundary
 
@@ -390,19 +393,19 @@ takes the next free number, recording the actual name in its evidence.
 
 - PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### 🔎 📚 MU0d · Spotify playlist sync, browse and room seeding
+### 🟢 📚 MU0d · Spotify playlist sync, browse and room seeding
 
 ### Status
 
-🔎 Under Review
+🟢 Complete
 
 ### Implementation steps
 
 - Step: P5.0d
-  Status: 🔎 Under Review
+  Status: ✅ Complete
   Implementation action: Add `playlist-read-private` to the OAuth scope list (`api/src/auth.ts:199-200`) with the MU0b re-consent path; create reversible migration `0009_spotify_playlists` persisting synced playlists and their track metadata per account (bounded by new shared constants for maximum synced playlists and tracks per playlist); implement `PlaylistRepository` following the Knex and isolated-test-schema patterns; playlist browse UI (the user's playlists and tracks with Spotify attribution); user-driven room and queue seeding from playlist tracks entering the MU0a real-track contract; playlist retention and deletion controls; playlist sync stays display-and-seed only in this MU — model ingestion lands in MU2b behind the kill-switch. Re-present the Decision B terms risk to the owner at this merge-unit gate.
   Verification action: Migration reversibility tests; scope-leak tests (users read only their own playlists); seeding integration tests against the real-track contract; e2e browse-and-seed journey; demo-mode zero-external-call assertion; `npm run check`.
-  Evidence: red commit `9ed7d43` ([tdd-red], 8 test files, all failing for the right reasons) followed by green commit `2a81d61` (10 files) on branch `plan/encore/p5-mu0d-playlists`. Migration 0009 reversibility (rollback + re-run, account and playlist cascades) and the playlist-repository suites pass 11/11 against scratch PostgreSQL database `encore_mu0d_scratch` because this tree adds `0009_spotify_playlists` ahead of the shared catalogue (divergence recorded on issue #50). Scope-leak, negative-auth (401 on all four endpoints), insufficient-scope 403 re-consent mapping, demo-mode zero-external-call, real-track seeding attribution (`seed`/`request` sources) and model-isolation marker suites pass (54 targeted non-DB tests). `npm run check` exit 0 (191 tests) and `npm run test:e2e` exit 0 including the playlist browse-and-seed host and demo journeys, both observed at this tree. Decision B terms risk re-presented to the owner at this gate through the orchestrator report; no ingestion implemented — playlist sync stays display-and-seed only (MU2b scope behind the kill-switch).
+  Evidence: red commit `9ed7d43` ([tdd-red], 8 test files, all failing for the right reasons) followed by green commit `2a81d61` (10 files) on branch `plan/encore/p5-mu0d-playlists`. Migration 0009 reversibility (rollback + re-run, account and playlist cascades) and the playlist-repository suites pass 11/11 against scratch PostgreSQL database `encore_mu0d_scratch` because this tree adds `0009_spotify_playlists` ahead of the shared catalogue (divergence recorded on issue #50). Scope-leak, negative-auth (401 on all four endpoints), insufficient-scope 403 re-consent mapping, demo-mode zero-external-call, real-track seeding attribution (`seed`/`request` sources) and model-isolation marker suites pass (54 targeted non-DB tests). `npm run check` exit 0 (191 tests) and `npm run test:e2e` exit 0 including the playlist browse-and-seed host and demo journeys, both observed at this tree. Decision B terms risk re-presented to the owner at this gate through the orchestrator report; no ingestion implemented — playlist sync stays display-and-seed only (MU2b scope behind the kill-switch). PR #166 merged to `main` as commit `fec080f` on 20 December 2026; the MU0d post-merge close-out flips were recorded in the MU0c refresh merge on branch `plan/encore/p5-mu0c-real-track-ui`.
 
 ### Validation boundary
 
@@ -410,7 +413,7 @@ takes the next free number, recording the actual name in its evidence.
 
 ### Merge boundary
 
-- PR merged to `main`. Record PR number and merge commit hash at completion.
+- PR merged to `main`: PR #166, merge commit `fec080f` (20 December 2026).
 
 ### ⚪ 🌉 MU1 · WebSocket party chat transport and presence
 
@@ -573,8 +576,8 @@ takes the next free number, recording the actual name in its evidence.
 | Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🟢 Complete     |
 | Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | 🟢 Complete     |
 | Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🟢 Complete     |
-| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | ⚪ Not Started  |
-| Playlist sync, browse and room seeding within bounds                              | MU0d       | 🔎 Under Review |
+| Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | 🔎 Under Review |
+| Playlist sync, browse and room seeding within bounds                              | MU0d       | 🟢 Complete     |
 | Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | ⚪ Not Started  |
 | Persisted party chat with retention and deletion controls                         | MU1b       | ⚪ Not Started  |
 | Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started  |
