@@ -184,7 +184,11 @@ test('queue actions emit actor-attributed telemetry against the acting account',
   // A guest track request records a 'request' event against the guest.
   stack.as(guest)
   const guestRequest = await stack.api(
-    request('/api/party/requests', { method: 'POST', token: keys.guest, body: { track: sunTrack() } }),
+    request('/api/party/requests', {
+      method: 'POST',
+      token: keys.guest,
+      body: { track: sunTrack() },
+    }),
   )
   assert.equal(guestRequest.status, 200)
   const guestEvents = await ownEvents(stack.api)
@@ -245,9 +249,7 @@ test('accepted DJ recommendations attribute as recommendation source with accept
   assert.equal(events[0].actorClass, 'host')
 
   // A queued request played by the host stays attributed as source 'request'.
-  await stack.api(
-    request('/api/party/requests', { method: 'POST', body: { track: nightTrack() } }),
-  )
+  await stack.api(request('/api/party/requests', { method: 'POST', body: { track: nightTrack() } }))
   const playedRequest = await stack.api(
     request('/api/party/current', { method: 'POST', body: { dj: 'Roxy', current: nightTrack() } }),
   )
@@ -297,11 +299,7 @@ test('scope leak: users read and delete only their own playback events', async (
   assert.equal(hostEmit.status, 201)
 
   stack.as(guest)
-  const guestEmit = await emitEvent(
-    stack.api,
-    { kind: 'pause', trackId: 'sp-red-1' },
-    keys.guest,
-  )
+  const guestEmit = await emitEvent(stack.api, { kind: 'pause', trackId: 'sp-red-1' }, keys.guest)
   assert.equal(guestEmit.status, 201)
   const guestEvents = await ownEvents(stack.api)
   assert.equal(guestEvents.length, 1)
@@ -344,20 +342,12 @@ test('retention: playback events past the retention window are pruned from reads
 test('party close purges room-scoped playback telemetry', async () => {
   const stack = setup()
   const roomA = await createRoom(stack.api)
-  const emitA = await emitEvent(
-    stack.api,
-    { kind: 'play', trackId: 'sp-red-1' },
-    roomA.guest,
-  )
+  const emitA = await emitEvent(stack.api, { kind: 'play', trackId: 'sp-red-1' }, roomA.guest)
   assert.equal(emitA.status, 201)
   const bodyA = (await emitA.json()) as PlaybackEventView
 
   const roomB = await createRoom(stack.api, { dj: 'Luna', current: sunTrack() })
-  const emitB = await emitEvent(
-    stack.api,
-    { kind: 'play', trackId: 'sp-sun-1' },
-    roomB.guest,
-  )
+  const emitB = await emitEvent(stack.api, { kind: 'play', trackId: 'sp-sun-1' }, roomB.guest)
   assert.equal(emitB.status, 201)
   const bodyB = (await emitB.json()) as PlaybackEventView
   assert.notEqual(bodyA.roomId, bodyB.roomId)

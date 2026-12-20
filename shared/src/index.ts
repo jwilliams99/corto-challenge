@@ -253,3 +253,41 @@ export const mutedTrackSchema = z.object({
   expiresAt: z.string().nullable().optional(),
 })
 export type MutedTrack = z.infer<typeof mutedTrackSchema>
+
+// Canonical actor-attributed playback telemetry (MU0e), extending the
+// dj_track_events pattern. The actor class is always derived server-side from
+// the session and the room role; clients never assert it, so the emission
+// input schema is strict and carries no actor, account or room fields.
+export const playbackEventKinds = [
+  'play',
+  'pause',
+  'resume',
+  'skip',
+  'volume',
+  'queue-add',
+  'request',
+  'accept',
+  'skip-suggestion',
+] as const
+export type PlaybackEventKind = (typeof playbackEventKinds)[number]
+export const playbackActorClasses = ['host', 'guest', 'dj'] as const
+export type PlaybackActorClass = (typeof playbackActorClasses)[number]
+export const PLAYBACK_EVENT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+export const MAX_PLAYBACK_EVENTS_PER_PAGE = 100
+export const playbackEventInputSchema = z
+  .object({
+    kind: z.enum(playbackEventKinds),
+    trackId: z.string().min(1).max(128),
+  })
+  .strict()
+export type PlaybackEventInput = z.infer<typeof playbackEventInputSchema>
+export const playbackEventSchema = z.object({
+  id: z.string().min(1).max(64),
+  roomId: z.string().min(1).max(64).nullable(),
+  accountId: z.string().min(1).max(64),
+  actorClass: z.enum(playbackActorClasses),
+  trackId: z.string().min(1).max(128),
+  kind: z.enum(playbackEventKinds),
+  createdAt: z.string(),
+})
+export type PlaybackEvent = z.infer<typeof playbackEventSchema>
