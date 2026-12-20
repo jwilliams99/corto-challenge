@@ -341,19 +341,19 @@ takes the next free number, recording the actual name in its evidence.
 
 - PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### 🟡 📈 MU0e · Actor-attributed playback telemetry
+### 🔎 📈 MU0e · Actor-attributed playback telemetry
 
 ### Status
 
-🟡 In Progress
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P5.0e
-  Status: ⏳ In Progress
+  Status: 🔎 Under Review
   Implementation action: Create reversible migration `0007_playback_events` and `PlaybackEventRepository` implementing one canonical playback-event schema extending the `dj_track_events` pattern: event kind (play, pause, resume, skip, volume, queue-add, request, accept, skip-suggestion), acting account, server-derived actor class (host, guest, DJ), room binding, track reference and timestamp; add the telemetry API surface; retention limits and deletion controls consistent with the privacy invariant (user-facing deletion plus room-scoped purge on party close); keep party telemetry separate from private listening history; DJ-actor emission points are wired in MU2, manipulation emission points in MU0c.
   Verification action: Migration reversibility tests (up, rollback, re-run in an isolated schema); actor-attribution tests asserting the actor class is server-derived (client-asserted classes rejected); scope-leak tests (users read/delete only their own events); retention/deletion unit tests; `npm run check`.
-  Evidence: pending
+  Evidence: Red-first commit `5b74d54`; green commit `86a59d3` on branch `plan/encore/p5-mu0e-playback-telemetry`. Observed on 20 December 2026: the red run failed for the specified reasons (`playback_events` table absent, `PLAYBACK_EVENT_RETENTION_MS` not exported from `@encore/contracts`, repository module not found); the green run of the three new suites passed 16/16; `npm run check` against a scratch database (shared catalogue diverged — see issue #50) exited 0 (Prettier, ESLint, typecheck, duplication scan, 150/150 tests, production build). The migration is actually named `0008_playback_events`: the pre-assigned `0007` was consumed on the shared migration catalogue by an in-flight feature migration, and the number was reassigned by owner decision (20 December 2026), superseding the pre-assignment in the parallel merge-unit deviation entry. `npm run test:e2e` not run — no browser behaviour changed. PR number and merge commit hash recorded after merge.
 
 ### Validation boundary
 
@@ -567,7 +567,7 @@ takes the next free number, recording the actual name in its evidence.
 | --------------------------------------------------------------------------------- | ---------- | --------------- |
 | Real-track room contract; synth/catalogue removed; DJ-genre fallback              | MU0a       | 🔎 Under Review |
 | Player token exchange, SDK device lifecycle, re-consent (#120)                    | MU0b       | ⚪ Not Started  |
-| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | ⚪ Not Started  |
+| Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🔎 Under Review |
 | Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | ⚪ Not Started  |
 | Playlist sync, browse and room seeding within bounds                              | MU0d       | ⚪ Not Started  |
 | Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | ⚪ Not Started  |
