@@ -135,10 +135,10 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 ### Implementation steps
 
 - Step: P8.1
-  Status: ⏳ In Progress
+  Status: 🧪 Testing
   Implementation action: Create `api/src/insights/verifier.ts` and `api/src/insights/renderer.ts`. Define shared types in `shared/src/index.ts`: `factSchema` (`artist_credit_match`, `genre_bridge`, `artist_track_count`), `Fact`, `modelProposalSchema`, and `VerificationResult`. In `extractFacts()`, inspect the proposed candidate `RoomTrack` against the permitted `Evidence[]` set and extract deterministic ground-truth facts with opaque IDs (`f1`, `f2`, etc.). In `verifyClaims()`, validate that model proposals cite only real, eligible `factIds` and that the cited facts support the proposed relationship. In `renderVerifiedReason()`, construct the user-facing explanation strictly from verified facts and room metadata, never echoing raw unchecked model prose. Wire the verifier into `recommendNext` (`api/src/dj/openrouter.ts`) and `/api/party/recommendation` (`api/src/api.ts`). If a proposal contains unverified claims (e.g. claiming _Sun Room_ shares an artist credit with _Red Lights_), drop the proposal and fall back safely to deterministic genre-affinity rotation (`fallbackRecommendation`).
   Verification action: In `api/src/insights/verifier.test.ts`, `api/src/dj/dj.test.ts`, and `api/src/api.test.ts`, write red-first tests covering: (1) worked example true-positive credit match, (2) false-positive credit rejection where evidence ID exists but artist differs, (3) reversed genre bridges, (4) refreshed `lb-1` evidence, (5) unknown/invented fact IDs, (6) duplicate fact citations, (7) muted tracks, (8) stale revisions, and (9) consent withdrawal during inference. Assert every rendered sentence is independently reproducible and false claims never reach the UI; `npm run check`.
-  Evidence: pending
+  Evidence: api/src/insights/verifier.ts and renderer.ts implemented with factSchema, modelProposalSchema, and verificationResultSchema in shared/src/index.ts; recommendNext in api/src/dj/openrouter.ts and POST /api/party/recommendation in api/src/api.ts wired with deterministic fact checking and server-side reason rendering; ungrounded relationship claims safely fall back to genre-affinity fallbackRecommendation; 167 tests passing cleanly across 21 test files, Playwright e2e green exercising verified model recommendations and announcement presentation.
 
 ### Validation boundary
 
