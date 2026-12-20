@@ -131,10 +131,36 @@ test('InMemoryChatMessageRepository: scope-leak, retention, deletion and secret 
   assert.equal(afterGuestDelete.length, 1)
   assert.equal(afterGuestDelete[0].id, 'msg-1')
   // Soft-delete invariant: message still exists, but is omitted from findForMember and findByRoom
-  const softDeletedMsg = await repo.findById('msg-2')
+  const softDeletedMsg = await repo.findById('msg-2', true)
   assert.ok(softDeletedMsg, 'soft-deleted message must still exist in store')
   assert.equal(softDeletedMsg.id, 'msg-2')
+  assert.equal(await repo.findById('msg-2'), null, 'findById without includeDeleted returns null')
   assert.ok(!(await repo.findByRoom('room-a')).some((m) => m.id === 'msg-2'))
+
+  // Guard against resurrection: creating with an existing soft-deleted ID does not un-delete or mutate
+  await repo.create(
+    makeMessage({
+      id: 'msg-2',
+      roomId: 'room-a',
+      senderId: 'acc-guest-a',
+      text: 'Trying to resurrect msg-2',
+    }),
+  )
+  assert.equal(
+    await repo.findById('msg-2'),
+    null,
+    'resurrected message must remain omitted from default findById',
+  )
+  assert.ok(
+    !(await repo.findByRoom('room-a')).some((m) => m.id === 'msg-2'),
+    'resurrected message must not appear in room messages',
+  )
+  const msg2Raw = await repo.findById('msg-2', true)
+  assert.notEqual(
+    msg2Raw?.text,
+    'Trying to resurrect msg-2',
+    'soft-deleted message text must not be mutated',
+  )
 
   // 5. Deletion: Deleting another user's message is rejected
   await assert.rejects(
@@ -329,7 +355,41 @@ test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in 
     const dbRow = await testDb('chat_messages').where({ id: 'msg-pga-2' }).first()
     assert.ok(dbRow, 'message row must still exist in database after soft delete')
     assert.ok(dbRow.deleted_at, 'deleted_at must be populated after soft delete')
+    assert.equal(
+      await repo.findById('msg-pga-2'),
+      null,
+      'findById without includeDeleted returns null in PG',
+    )
     assert.ok(!(await repo.findByRoom(roomA.id)).some((m) => m.id === 'msg-pga-2'))
+
+    // Guard against resurrection in PostgreSQL: inserting with soft-deleted ID does not un-delete or mutate
+    await repo.create(
+      makeMessage({
+        id: 'msg-pga-2',
+        roomId: roomA.id,
+        senderId: guestA.id,
+        text: 'Trying to resurrect msg-pga-2 in PG',
+      }),
+    )
+    assert.equal(
+      await repo.findById('msg-pga-2'),
+      null,
+      'resurrected message must remain omitted from findById in PG',
+    )
+    assert.ok(
+      !(await repo.findByRoom(roomA.id)).some((m) => m.id === 'msg-pga-2'),
+      'resurrected message must not appear in room messages in PG',
+    )
+    const dbRowAfterResurrect = await testDb('chat_messages').where({ id: 'msg-pga-2' }).first()
+    assert.ok(
+      dbRowAfterResurrect.deleted_at,
+      'deleted_at must remain set after resurrection attempt in PG',
+    )
+    assert.notEqual(
+      dbRowAfterResurrect.text,
+      'Trying to resurrect msg-pga-2 in PG',
+      'text must not be mutated on soft-deleted row',
+    )
 
     // Deleting another user's message is rejected
     await assert.rejects(

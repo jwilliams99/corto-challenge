@@ -128,8 +128,13 @@ test('party close purges room chat messages and users can read and delete their 
     !readAfterData.messages.some((m) => m.id === 'msg-g1'),
     'soft-deleted message must not be shown',
   )
-  assert.ok(
+  assert.equal(
     await chatMessageRepo.findById('msg-g1'),
+    null,
+    'soft-deleted message must not be returned by default findById',
+  )
+  assert.ok(
+    await chatMessageRepo.findById('msg-g1', true),
     'soft-deleted message must not be purged from database',
   )
 

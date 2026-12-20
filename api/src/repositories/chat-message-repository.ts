@@ -19,7 +19,7 @@ export interface ChatMessageRepository {
     accountId: string,
     options?: { sinceMs?: number; limit?: number },
   ): Promise<DjChatMessage[]>
-  findById(id: string): Promise<DjChatMessage | null>
+  findById(id: string, includeDeleted?: boolean): Promise<DjChatMessage | null>
   deleteMessage(messageId: string, accountId: string): Promise<boolean>
   deleteByRoom(roomId: string): Promise<number>
   deleteByAccountInRoom(roomId: string, accountId: string): Promise<number>
@@ -78,6 +78,11 @@ export class KnexChatMessageRepository implements ChatMessageRepository {
 
   async create(message: DjChatMessage): Promise<DjChatMessage> {
     const id = message.id || randomBytes(16).toString('base64url')
+    const existing = await this.db('chat_messages').where({ id }).first()
+    if (existing && existing.deleted_at) {
+      // Do not mutate or resurrect soft-deleted message
+      return mapChatMessageRow(existing)
+    }
     const sanitizedText = redactSecrets(message.text)
     const [row] = await this.db('chat_messages')
       .insert({
@@ -92,8 +97,9 @@ export class KnexChatMessageRepository implements ChatMessageRepository {
       })
       .onConflict('id')
       .merge(['text', 'mentions'])
+      .whereNull('chat_messages.deleted_at')
       .returning('*')
-    return mapChatMessageRow(row)
+    return mapChatMessageRow(row ?? existing)
   }
 
   async findByRoom(
@@ -139,8 +145,10 @@ export class KnexChatMessageRepository implements ChatMessageRepository {
     return this.findByRoom(roomId, options)
   }
 
-  async findById(id: string): Promise<DjChatMessage | null> {
-    const row = await this.db('chat_messages').where({ id }).first()
+  async findById(id: string, includeDeleted = false): Promise<DjChatMessage | null> {
+    let query = this.db('chat_messages').where({ id })
+    if (!includeDeleted) query = query.whereNull('deleted_at')
+    const row = await query.first()
     return row ? mapChatMessageRow(row) : null
   }
 
@@ -200,11 +208,23 @@ export class InMemoryChatMessageRepository implements ChatMessageRepository {
     }
     const idx = this.messages.findIndex((m) => m.id === record.id)
     if (idx >= 0) {
-      this.messages[idx] = record
+      if (this.messages[idx].deletedAt) {
+        // Do not mutate or resurrect soft-deleted messages
+        const { deletedAt: _, ...rest } = this.messages[idx]
+        return { ...rest, mentions: [...rest.mentions] }
+      }
+      this.messages[idx] = {
+        ...this.messages[idx],
+        text: record.text,
+        mentions: record.mentions,
+      }
+      const { deletedAt: _, ...rest } = this.messages[idx]
+      return { ...rest, mentions: [...rest.mentions] }
     } else {
       this.messages.push(record)
     }
-    return { ...record }
+    const { deletedAt: _, ...rest } = record
+    return { ...rest, mentions: [...rest.mentions] }
   }
 
   async findByRoom(
@@ -256,8 +276,8 @@ export class InMemoryChatMessageRepository implements ChatMessageRepository {
     return this.findByRoom(roomId, options)
   }
 
-  async findById(id: string): Promise<DjChatMessage | null> {
-    const msg = this.messages.find((m) => m.id === id)
+  async findById(id: string, includeDeleted = false): Promise<DjChatMessage | null> {
+    const msg = this.messages.find((m) => m.id === id && (includeDeleted || !m.deletedAt))
     if (!msg) return null
     const { deletedAt: _, ...rest } = msg
     return { ...rest, mentions: [...rest.mentions] }
