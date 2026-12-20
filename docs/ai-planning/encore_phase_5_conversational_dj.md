@@ -412,23 +412,23 @@ takes the next free number, recording the actual name in its evidence.
 
 - PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### 🟡 🌉 MU1 · WebSocket party chat transport and presence
+### 🔎 🌉 MU1 · WebSocket party chat transport and presence
 
 ### Status
 
-🟡 In Progress
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P5.1
-  Status: ⏳ In Progress
+  Status: 🔎 Under Review
   Implementation action: Add the WebSocket chat surface to `api` (the app's first): session-authenticated connections using hashed session keys; room-scoped channels bound to the persisted rooms and memberships from Phase 3; relay of human-to-human and DJ messages; human presence counting per room with a settled-presence grace window; per-connection rate limits and frame-size caps aligned with `MAX_HTTP_BODY_BYTES`; shared message and frame-envelope schemas in `shared/src/index.ts` (`DjChatMessage` with human and DJ senders, room binding and parsed mentions; `DjChatResponse`).
   Verification action: Transport integration tests covering positive authorisation, negative authorisation and room scope-leak; rate-limit and abuse tests; presence-flap tests against the grace window; `npm run check`.
-  Evidence: pending
+  Evidence: red commit `853667e` ([tdd-red], 5 files — `api/src/chat.test.ts`, MU1 additions to `shared/src/contracts.test.ts`, package manifests and lockfile) followed by green commit `2192902` on branch `plan/encore/p5-mu1-chat-transport` (base `fec080f`). Red observed for the right reasons: the chat suite could not resolve `api/src/chat.ts` (`ERR_MODULE_NOT_FOUND`) and the 4 new MU1 contract tests failed on undefined exports (`djChatMessageSchema`, `djChatRequestSchema`/`djChatResponseSchema`, `parseChatMentions`, chat constants) with the 14 existing contract tests passing; combined red run exit 1 (5 fail of 19). Green observed at `2192902`: targeted suites exit 0 (26/26 — 8 transport tests covering positive authorisation, upgrade rejections (401 no session, 400 missing room, 404 unknown/expired room, 403 non-member), cross-room scope-leak, rate-limit and abuse (error frame plus 1008 close, minute-bucket rollover, invalid and binary frames counted), frame cap (1009 close at `MAX_HTTP_BODY_BYTES`), presence grace-window flap protection, clean disconnect and reconnect with relay intact, and a Postgres-backed suite in an isolated schema asserting hashed session-key storage; plus 18 contract tests); `npm run check` exit 0 (Prettier, ESLint, typecheck, duplication scan, 203/203 unit and integration tests, production build), observed again at the branch head (which adds only this evidence update to `2192902`). DB-touching suites ran against scratch database `encore_mu1_scratch` (`POSTGRES_DB` override) because the shared compose migration catalogue (0001–0008) diverges from this tree's `0009_spotify_playlists` (divergence recorded on issue #50). `npm run test:e2e` not run — no browser behaviour changed (the chat pane UI is MU4). No migration added (persistence is MU1b); the transport is relay-only — human messages reach the DJ pipeline through an injectable sink and DJ messages enter via `sendDjMessage` (MU2 wires the conversational engine). One test-side fix landed during green: presence waits were scoped to frames recorded after the triggering event so historical frames cannot satisfy a wait early.
 
 ### Validation boundary
 
-- Only room members can connect, read and send; non-members are rejected; presence reflects the humans currently joined with flap protection; messages reach every room participant including the DJ pipeline entry point; disconnect and reconnect behave cleanly; rate limits reject abuse.
+- Only room members can connect, read and send; non-members are rejected; presence reflects the humans currently joined with flap protection; messages reach every room participant including the DJ pipeline entry point; disconnect and reconnect behave cleanly; rate limits reject abuse. — Satisfied at commit `2192902`: all six conditions are asserted by the transport suite (`api/src/chat.test.ts`) and the contract suite (observed passing; see step evidence).
 
 ### Merge boundary
 
@@ -575,7 +575,7 @@ takes the next free number, recording the actual name in its evidence.
 | Actor-attributed playback telemetry with server-derived actor class               | MU0e       | 🟢 Complete     |
 | Real-track room UI, transport controls, guest tiers, guest e2e (#139)             | MU0c       | ⚪ Not Started  |
 | Playlist sync, browse and room seeding within bounds                              | MU0d       | 🔎 Under Review |
-| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | 🟡 In Progress  |
+| Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | 🔎 Under Review |
 | Persisted party chat with retention and deletion controls                         | MU1b       | ⚪ Not Started  |
 | Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | ⚪ Not Started  |
 | Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started  |
