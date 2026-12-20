@@ -353,6 +353,33 @@ async function readPlaybackEvents(page) {
   return data.events ?? []
 }
 
+// Issue #173 failure injection: reject exactly one authoritative room
+// transition (party/current) with a server error so the track change is never
+// accepted; every later request passes through to the real API. The flag is
+// disarmed synchronously so concurrent requests can never double-inject.
+async function failNextPartyCurrentOnce(page) {
+  let armed = true
+  await page.route('**/api/party/current', (route) => {
+    if (armed) {
+      armed = false
+      return route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'injected transition failure' }),
+      })
+    }
+    return route.continue()
+  })
+}
+
+// Host-class skip telemetry count for one track; actor classes are
+// server-derived, so the UI never influences what is counted here.
+function countHostSkips(events, trackId) {
+  return events.filter(
+    (event) => event.kind === 'skip' && event.actorClass === 'host' && event.trackId === trackId,
+  ).length
+}
+
 try {
   const hostContext = await browser.newContext({ viewport: { width: 1200, height: 900 } })
   await mockSpotify(hostContext, 'host')
@@ -447,6 +474,32 @@ try {
     true,
     'ListenBrainz evidence should be sent to the model',
   )
+  // Issue #173 (Queue path): a room transition the API rejects must record no
+  // host 'skip' telemetry. The DJ voice is switched off for this attempt so
+  // the announcement resolves deterministically in every environment: on
+  // voiceless headless runners a spoken announcement cancels the transition
+  // before it reaches the room update (issue #177's failure class), which
+  // would strand this injection. The voice is switched back on afterwards so
+  // the real (successful) Queue transition below proceeds exactly as before.
+  await hostPage.getByRole('button', { name: 'DJ voice: On' }).click()
+  await hostPage.getByRole('button', { name: 'DJ voice: Off' }).waitFor()
+  await failNextPartyCurrentOnce(hostPage)
+  await hostPage.getByRole('button', { name: 'Queue Two Past Midnight' }).click()
+  await hostPage.getByText('Could not update this party.').waitFor()
+  await hostPage.waitForTimeout(1000) // let a wrongly fired skip POST land
+  const eventsAfterFailedQueue = await readPlaybackEvents(hostPage)
+  assert.equal(
+    countHostSkips(eventsAfterFailedQueue, 'sp-red-1'),
+    0,
+    'a failed Queue-path transition must not record a host skip for the track it did not depart, got: ' +
+      JSON.stringify(
+        eventsAfterFailedQueue.map((event) => `${event.actorClass}:${event.kind}:${event.trackId}`),
+      ),
+  )
+  await hostPage.getByRole('button', { name: 'Ask DJ for next' }).click()
+  await hostPage.getByRole('button', { name: 'Queue Two Past Midnight' }).waitFor()
+  await hostPage.getByRole('button', { name: 'DJ voice: Off' }).click()
+  await hostPage.getByRole('button', { name: 'DJ voice: On' }).waitFor()
   await hostPage.getByRole('button', { name: 'Queue Two Past Midnight' }).click()
   await hostPage
     .getByText(
@@ -578,9 +631,42 @@ try {
   await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
   await hostPage.locator('.queue').getByText('Open Highway').waitFor()
 
-  // Host plays the first queued request
+  // Host plays the first queued request — with a one-shot party/current
+  // failure injected first (issue #173, change() path): the rejected
+  // transition must record no host 'skip' for the track it did not depart,
+  // and the successful retry must record exactly one for the departed track.
+  await failNextPartyCurrentOnce(hostPage)
+  await hostPage.getByRole('button', { name: 'Next ↠' }).click()
+  await hostPage.getByText('Could not update this party.').waitFor()
+  await hostPage.waitForTimeout(1000) // let a wrongly fired skip POST land
+  const eventsAfterFailedNext = await readPlaybackEvents(hostPage)
+  assert.equal(
+    countHostSkips(eventsAfterFailedNext, 'sp-night-1'),
+    0,
+    'a failed Next transition must not record a host skip for the track it did not depart, got: ' +
+      JSON.stringify(
+        eventsAfterFailedNext.map((event) => `${event.actorClass}:${event.kind}:${event.trackId}`),
+      ),
+  )
   await hostPage.getByRole('button', { name: 'Next ↠' }).click()
   await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
+  let eventsAfterNext = await readPlaybackEvents(hostPage)
+  for (
+    let attempt = 0;
+    attempt < 10 && countHostSkips(eventsAfterNext, 'sp-night-1') < 1;
+    attempt += 1
+  ) {
+    await hostPage.waitForTimeout(200)
+    eventsAfterNext = await readPlaybackEvents(hostPage)
+  }
+  assert.equal(
+    countHostSkips(eventsAfterNext, 'sp-night-1'),
+    1,
+    'a successful Next transition must record exactly one host skip for the departed track, got: ' +
+      JSON.stringify(
+        eventsAfterNext.map((event) => `${event.actorClass}:${event.kind}:${event.trackId}`),
+      ),
+  )
 
   // MU0e: manipulations are recorded against the acting account with
   // server-derived actor classes; the UI never asserts its own actor class.
