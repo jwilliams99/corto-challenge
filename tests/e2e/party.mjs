@@ -105,6 +105,22 @@ const apiFetcher = async (input, init) => {
         },
       })
     }
+    if (q.includes('Two Past Midnight')) {
+      return json({
+        tracks: {
+          items: [
+            {
+              id: 'sp-night-1',
+              uri: 'spotify:track:sp-night-1',
+              name: 'Two Past Midnight',
+              artists: [{ name: 'The Afterhours' }],
+              preview_url: 'https://p.scdn.co/mp3-preview/night',
+              duration_ms: 228000,
+            },
+          ],
+        },
+      })
+    }
     return json({
       tracks: {
         items: [
@@ -136,10 +152,10 @@ const apiFetcher = async (input, init) => {
         {
           message: {
             content: JSON.stringify({
-              title: 'Sun Room',
-              artist: 'Mira Lane',
+              title: 'Two Past Midnight',
+              artist: 'The Afterhours',
               evidenceIds: ['lb-1'],
-              reason: 'Builds from your shared ListenBrainz evidence.',
+              reason: 'Shares artist credit "The Afterhours" with recent listen "Red Lights".',
             }),
           },
         },
@@ -441,7 +457,9 @@ try {
   await hostPage.getByText('Room DJ set to Steel DJ.').waitFor()
   await hostPage.getByRole('button', { name: 'Ask DJ for next' }).click()
   await hostPage.getByText('Model insight · grounded evidence').waitFor()
-  await hostPage.getByText('Builds from your shared ListenBrainz evidence.').waitFor()
+  await hostPage
+    .getByText('Shares artist credit "The Afterhours" with recent listen "Red Lights".')
+    .waitFor()
   await hostPage.getByText('Evidence: lb-1').waitFor()
   // MU0c added a hero attribution badge with the same text; scope this
   // assertion to the recommendation card it belongs to.
@@ -461,7 +479,7 @@ try {
   // departure stays unrecorded, then ask the DJ again so the real (successful)
   // Queue transition below proceeds as before.
   await failNextPartyCurrentOnce(hostPage)
-  await hostPage.getByRole('button', { name: 'Queue Sun Room' }).click()
+  await hostPage.getByRole('button', { name: 'Queue Two Past Midnight' }).click()
   await hostPage.getByText('Could not update this party.').waitFor()
   await hostPage.waitForTimeout(1000) // let a wrongly fired skip POST land
   const eventsAfterFailedQueue = await readPlaybackEvents(hostPage)
@@ -474,13 +492,15 @@ try {
       ),
   )
   await hostPage.getByRole('button', { name: 'Ask DJ for next' }).click()
-  await hostPage.getByRole('button', { name: 'Queue Sun Room' }).waitFor()
-  await hostPage.getByRole('button', { name: 'Queue Sun Room' }).click()
+  await hostPage.getByRole('button', { name: 'Queue Two Past Midnight' }).waitFor()
+  await hostPage.getByRole('button', { name: 'Queue Two Past Midnight' }).click()
   await hostPage
-    .getByText('Steel DJ announcing Sun Room: Builds from your shared ListenBrainz evidence.')
+    .getByText(
+      'Steel DJ announcing Two Past Midnight: Shares artist credit "The Afterhours" with recent listen "Red Lights".',
+    )
     .waitFor()
   await hostPage.getByText('Playing via Spotify Web Playback (Premium)').waitFor()
-  await hostPage.locator('.hero h1').getByText('Sun Room').waitFor()
+  await hostPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
   // MU0b: playback targets the in-browser SDK device, fed by the session-bound token endpoint.
   assert.ok(
     lastPlayUrl.includes('device_id=e2e-device'),
@@ -560,7 +580,7 @@ try {
   await guestPage.getByText('Make a request').waitFor()
   // Issue #139: the guest sees the room hosted by the custom DJ.
   await guestPage.getByText(/Host selection · Steel DJ/).waitFor()
-  await guestPage.locator('.hero h1').getByText('Sun Room').waitFor()
+  await guestPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
   await guestPage.getByText('Steel DJ’s mix').waitFor()
   assert.equal(await guestPage.getByRole('button', { name: 'Ask DJ for next' }).count(), 0)
   assert.equal(await guestPage.getByRole('button', { name: 'Next ↠' }).count(), 0)
@@ -614,7 +634,7 @@ try {
   await hostPage.waitForTimeout(1000) // let a wrongly fired skip POST land
   const eventsAfterFailedNext = await readPlaybackEvents(hostPage)
   assert.equal(
-    countHostSkips(eventsAfterFailedNext, 'sp-sun-1'),
+    countHostSkips(eventsAfterFailedNext, 'sp-night-1'),
     0,
     'a failed Next transition must not record a host skip for the track it did not depart, got: ' +
       JSON.stringify(
@@ -626,14 +646,14 @@ try {
   let eventsAfterNext = await readPlaybackEvents(hostPage)
   for (
     let attempt = 0;
-    attempt < 10 && countHostSkips(eventsAfterNext, 'sp-sun-1') < 1;
+    attempt < 10 && countHostSkips(eventsAfterNext, 'sp-night-1') < 1;
     attempt += 1
   ) {
     await hostPage.waitForTimeout(200)
     eventsAfterNext = await readPlaybackEvents(hostPage)
   }
   assert.equal(
-    countHostSkips(eventsAfterNext, 'sp-sun-1'),
+    countHostSkips(eventsAfterNext, 'sp-night-1'),
     1,
     'a successful Next transition must record exactly one host skip for the departed track, got: ' +
       JSON.stringify(

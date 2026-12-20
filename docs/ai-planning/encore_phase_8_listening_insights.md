@@ -3,9 +3,9 @@
 | Planning record | Value                                   |
 | --------------- | --------------------------------------- |
 | Created         | 19 December 2026 (Australia/Sydney)     |
-| Phase status    | 🔵 Not Started                          |
-| Approved by     | Pending                                 |
-| Approved date   | Pending                                 |
+| Phase status    | 🟡 In Progress                          |
+| Approved by     | Jason Williams                          |
+| Approved date   | 20 December 2026 (Australia/Sydney)     |
 | Completed       | Pending                                 |
 | Parent          | [Encore implementation plan](encore.md) |
 
@@ -28,40 +28,40 @@ checklist for a real connected demonstration, end-to-end timing, screenshots and
 
 ## Example that defines success
 
-Use these catalogue records as a deterministic example, never as proof of a live model run.
+Use these real-track room records (`RoomTrack`) and permitted listens as a deterministic example, never as proof of a live model run.
 
-| Input                           | Value                                                  |
-| ------------------------------- | ------------------------------------------------------ |
-| Shared ListenBrainz item `lb-1` | Red Lights by The Afterhours                           |
-| Current sample track            | Red Lights, 122 BPM, indie dance                       |
-| Frankie preset with no requests | Fair rotation selects Sun Room by Mira Lane at 115 BPM |
-| Another eligible track          | Two Past Midnight by The Afterhours, 128 BPM, house    |
+| Input                           | Value                                                              |
+| ------------------------------- | ------------------------------------------------------------------ |
+| Shared ListenBrainz item `lb-1` | Red Lights by The Afterhours                                       |
+| Current room track              | Red Lights by The Afterhours (`sp-red-1`, genre: `indie dance`)    |
+| Frankie preset with no requests | Genre-affinity fallback selects Sun Room by Mira Lane (`sp-sun-1`) |
+| Another eligible room track     | Two Past Midnight by The Afterhours (`sp-night-1`, genre: `house`) |
 
 A useful discovery is that the same credited artist connects indie dance and house. The DJ can
-suggest Two Past Midnight and explain the six BPM increase. The listener can inspect both track
-credits. The catalogue supplies the styles and tempos. ListenBrainz supplies the shared artist and
+suggest Two Past Midnight and explain the style bridge. The listener can inspect both track
+credits. In-app room tracks supply the verified titles, artists, and genre tags. ListenBrainz supplies the shared artist and
 title. Neither source establishes that the listener prefers house.
 
-A test in [api.test.ts](../../api/src/api.test.ts) currently accepts a mocked answer claiming that
+A test in `api/src/api.test.ts` currently accepts a mocked answer claiming that
 Sun Room shares an artist with `lb-1`. The evidence ID exists, but the artists differ. Turn that case
 into a failing test before changing the implementation. Keep a separate valid positive example.
 The goal is to reject the false relationship even when every ID is valid.
 
 ## Repository baseline and ownership
 
-Reviewed `main` at `986a030` on 19 December 2026. Recheck the actual merge base, current PRs, issue
+Reviewed `main` after the merged completion of Phase 4 (`complete/encore_phase_4_profile_and_djs.md`, PR #134, commit `9248633`) and Phase 5 real-track room contract and telemetry (`0006_room_tracks`, `0007_expand_custom_dj_prompt_length`, `0008_playback_events`). Recheck the actual merge base, current PRs, issue
 register and coordination discussions before picking up work. Phase summaries can lag the code.
 
-| Area                                                                                    | Observed behaviour and consequence                                                                                                                                                                                  |
-| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Provider adapters](../../api/src/providers/index.ts)                                   | `listenbrainzRecent` requests up to 20 items, deduplicates artist/title and assigns positional IDs such as `lb-1`. These IDs can change meaning on refresh. They cannot identify events across requests.            |
-| [Listening storage](../../api/src/repositories/listening-item-repository.ts)            | `listening_items` upserts by account, provider and item key. Import time is not play time. Counting these rows cannot recover repeat plays.                                                                         |
-| [Profile](../../api/src/repositories/profile-repository.ts)                             | `GET /api/profile` synthesises top genres from `track_plays`. The default discovery posture and nullable tempo/energy fields are not observations. Extend the existing view, keeping its contract intact.           |
-| [API](../../api/src/api.ts)                                                             | ListenBrainz connection and sharing state live in a process-local map. History deletion and disconnect are different actions. See #41. A recorded catalogue selection belongs to the host account, not every guest. |
-| [DJ selector](../../api/src/dj/openrouter.ts) and [rotation](../../api/src/dj/index.ts) | `recommendNext` accepts candidate IDs or real-song proposals and checks citation membership. Free text can still be wrong. Preserve `fairRotation`, mutes, host authority and revision checks.                      |
-| [Phase 4](complete/encore_phase_4_profile_and_djs.md)                                   | PR #112 merged real-song proposals. PR #118 covers resolution/playback, reviewed here as in-flight work. Check #121 before relying on a search match. Phase 4 owns playback, announcements and profile management.  |
-| [Phase 5](encore_phase_5_conversational_dj.md)                                          | Already plans WebSocket transport, addressing, cover discovery and action cards. Reuse its protocols. Agree a single owner for the connection verifier before either phase changes it.                              |
-| [Phase 6](encore_phase_6_aws_terraform.md)                                              | PR #119 concerns infrastructure. Keep this work independent of deployment. See #70 before enlarging `api.ts`, `page.tsx` or `api.test.ts`.                                                                          |
+| Area                                                                                    | Observed behaviour and consequence                                                                                                                                                                                      |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Provider adapters](../../api/src/providers/index.ts)                                   | `listenbrainzRecent` requests up to 20 items, deduplicates artist/title and assigns positional IDs such as `lb-1`. These IDs can change meaning on refresh. They cannot identify events across requests.                |
+| [Listening storage](../../api/src/repositories/listening-item-repository.ts)            | `listening_items` upserts by account, provider and item key. Import time is not play time. Counting these rows cannot recover repeat plays.                                                                             |
+| [Profile](../../api/src/repositories/profile-repository.ts)                             | `GET /api/profile` synthesises top genres from `track_plays`. The default discovery posture and nullable tempo/energy fields are not observations. Extend the existing view, keeping its contract intact.               |
+| [API](../../api/src/api.ts)                                                             | ListenBrainz connection and sharing state live in a process-local map. History deletion and disconnect are different actions. See #41. Recorded track plays belong to the acting account, not every guest.              |
+| [DJ selector](../../api/src/dj/openrouter.ts) and [rotation](../../api/src/dj/index.ts) | `recommendNext` accepts `RoomTrack` candidate pools and checks citation membership. Free text can still be wrong. Preserve `fallbackRotation`, mutes, host authority and revision checks.                               |
+| [Phase 4](complete/encore_phase_4_profile_and_djs.md)                                   | Complete. Spotify Search resolution, user-confirmed playback triggering, announcements with voice toggle, and 3-DJ profile management UI merged.                                                                        |
+| [Phase 5](encore_phase_5_conversational_dj.md)                                          | Excised fictional catalogue; rooms carry resolved `RoomTrack` pools (`0006_room_tracks`) and playback events (`0008_playback_events`). Agree a single owner for the connection verifier before either phase changes it. |
+| [Phase 6](encore_phase_6_aws_terraform.md)                                              | PR #119 merged infrastructure. Keep this work independent of deployment. See #70 before enlarging `api.ts`, `page.tsx` or `api.test.ts`.                                                                                |
 
 ## Contracts and data boundaries
 
@@ -124,182 +124,205 @@ provider access in `api/src/providers/`, and rendering in small `ui/app/` compon
 
 ## Agent work queue
 
-All units start at 📝 Pending Approval. Each unit below is a step with an implementation action,
-verification action, acceptance criteria and an evidence field. Start from the merged predecessor per
-[repository conventions](../../AGENTS.md). Reconcile any earlier start with the parent plan and record
-the decision. One phase PR by default. Coordinate ownership of shared files before parallel work.
+Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioritised to Roadmap Register). One branch and one PR per active merge unit (`plan/encore/p8-<mu>-<short-name>`). All active units start at 📝 Pending Approval. Each unit below satisfies the mandatory `Status`, `Implementation steps`, `Validation boundary`, and `Merge boundary` structure. Start from the merged predecessor per repository conventions.
 
-### MU1 · Verify claims against the selected track
+### 🟡 🔍 MU1 · Verify claims against the selected track
 
-**Step:** P8.1 · **Status:** 📝 Pending Approval. **Depends on:** approval and current Phase 4 contract review.
+### Status
 
-**Implementation action.** Add strict fact and proposal types, a pure verifier and a server-side reason renderer.
-Wire them into `recommendNext` and the existing recommendation route. Separate catalogue selections
-from title/artist proposals. If both an ID and title are supplied, require a consistent eligible match.
-Do not use a generated slug or the first Spotify search hit as identity proof. Unknown real-song
-metadata cannot support a factual claim. Drop unsupported proposals and fall back safely.
+🟡 In Progress
 
-**Verification action and acceptance criteria.** In `api/src/dj/dj.test.ts` and API tests, cover the worked example in both
-directions, duplicate and foreign IDs, reversed BPM deltas, refreshed `lb-1`, invented tracks,
-inconsistent ID/title pairs, muted tracks, stale revisions and consent withdrawal during inference.
-Every displayed fact must be independently reproducible. A false claim must never reach the UI.
+### Implementation steps
 
-**Evidence:** pending red/green commits, focused test output and a redacted before/after example.
+- Step: P8.1
+  Status: 🧪 Testing
+  Implementation action: Create `api/src/insights/verifier.ts` and `api/src/insights/renderer.ts`. Define shared types in `shared/src/index.ts`: `factSchema` (`artist_credit_match`, `genre_bridge`, `artist_track_count`), `Fact`, `modelProposalSchema`, and `VerificationResult`. In `extractFacts()`, inspect the proposed candidate `RoomTrack` against the permitted `Evidence[]` set and extract deterministic ground-truth facts with opaque IDs (`f1`, `f2`, etc.). In `verifyClaims()`, validate that model proposals cite only real, eligible `factIds` and that the cited facts support the proposed relationship. In `renderVerifiedReason()`, construct the user-facing explanation strictly from verified facts and room metadata, never echoing raw unchecked model prose. Wire the verifier into `recommendNext` (`api/src/dj/openrouter.ts`) and `/api/party/recommendation` (`api/src/api.ts`). If a proposal contains unverified claims (e.g. claiming _Sun Room_ shares an artist credit with _Red Lights_), drop the proposal and fall back safely to deterministic genre-affinity rotation (`fallbackRecommendation`).
+  Verification action: In `api/src/insights/verifier.test.ts`, `api/src/dj/dj.test.ts`, and `api/src/api.test.ts`, write red-first tests covering: (1) worked example true-positive credit match, (2) false-positive credit rejection where evidence ID exists but artist differs, (3) reversed genre bridges, (4) refreshed `lb-1` evidence, (5) unknown/invented fact IDs, (6) duplicate fact citations, (7) muted tracks, (8) stale revisions, and (9) consent withdrawal during inference. Assert every rendered sentence is independently reproducible and false claims never reach the UI; `npm run check`.
+  Evidence: api/src/insights/verifier.ts and renderer.ts implemented with factSchema, modelProposalSchema, and verificationResultSchema in shared/src/index.ts; extractFacts scopes fact IDs to candidate tracks (f-${candidate.id}-${seq}) to eliminate namespace collisions (#169); extracts genre_bridge facts connecting candidate and current track genres (#170); recommendNext in api/src/dj/openrouter.ts and POST /api/party/recommendation in api/src/api.ts wired with deterministic fact checking, preserving model-cited factIds (#167), and server-side reason rendering; ungrounded relationship claims safely fall back to genre-affinity fallbackRecommendation; red-first commit 9b9c013; 211 tests passing cleanly across 25 test files, Playwright e2e green exercising verified model recommendations and announcement presentation.
 
-### MU2 · Musical DNA for one listener
+### Validation boundary
 
-**Step:** P8.2 · **Status:** 📝 Pending Approval. **Depends on:** MU1.
+- The recommendation verifier deterministically rejects false relationship claims (e.g. non-matching artist credits or ungrounded genre bridges) even when cited evidence IDs exist.
+- User-facing reason strings are rendered server-side from verified facts; raw model hallucination cannot reach the UI.
+- Fallback to genre-affinity rotation operates cleanly without unhandled exceptions.
 
-**Implementation action.** Add the private insight route and a Musical DNA section in the Listening view.
-Combine the current permitted ListenBrainz snapshot with labelled, account-scoped Encore observations.
-Show distinct tracks, artists, genre distribution where supported, source and sample size. Let the LLM
-choose one interesting pattern from verified facts. Expand “Why?” to show the contributing tracks.
-Update on demand. Keep the first release ephemeral, with no new migration.
+### Merge boundary
 
-For the fixture where **both** Red Lights and Two Past Midnight appear in the listener’s permitted
-sample, show “The Afterhours turn up in two styles in your sample, indie dance and house.”
-If only Red Lights appears, describe Two Past Midnight as a discovery, never as a past listen.
-For live items without catalogue matches, a repeated artist across distinct titles can still support
-a pattern. For example, “Three of the eight tracks in this sample credit the same artist, each
-with a different title.” Compute both counts in code and cite each matching track. Never attach demo metadata to a real recording based on a similar title.
+- PR merged to `main`. Record PR number and merge commit hash at completion.
 
-**Verification action and acceptance criteria.** Test empty, single-track, repeated and mixed-provider samples. One distinct
-track supports a descriptive fact only. Require at least two linked tracks for a pattern. Do not infer
-personality, long-term taste, frequency or time trends from deduplicated data. Test loading, failure,
-revocation, demo labelling and isolation with two accounts in Playwright.
+### 📝 🧬 MU2 · Musical DNA for one listener
 
-**Evidence:** pending API tests, browser journey and a sanitised example with coverage.
+### Status
 
-### MU3 · Find another connection
+📝 Pending Approval
 
-**Step:** P8.3 · **Status:** 📝 Pending Approval. **Depends on:** MU1 and MU2. Coordinate with Phase 5 MU3.
+### Implementation steps
 
-**Implementation action.** Generate candidate links from verified credits and catalogue genres. Let the model
-rank the supported links for novelty and relevance. Return one connection with both endpoints and
-its evidence. “Find another” excludes prior links, including reversed pairs. Offer an explicit
-“no more verified connections” state. For cover versions require a permitted, verified work/recording
-relationship. Reuse or contribute the Phase 5 fixture for _Since U Been Gone_. Identical titles alone prove nothing.
+- Step: P8.2
+  Status: 📝 Pending Approval
+  Implementation action: Create `api/src/insights/dna.ts`. Export `musicalDnaSchema`, `MusicalDna`, and `insightRequestSchema` in `shared/src/index.ts`. In `computeMusicalDna()`, combine the listener's current permitted ListenBrainz snapshot with account-scoped Encore in-app `track_plays` history. Compute deterministic summary metrics: distinct tracks, distinct artists, top genre distribution, and verified patterns (e.g. repeated artist across different styles, repeated artist frequency). In `api/src/api.ts`, add endpoint `POST /api/insights` handling `{ kind: 'dna' }`, returning the verified Musical DNA payload with `status` (`ready` | `insufficient_data` | `consent_required`), `origin` (`demo` | `connected`), and verified pattern claims. In `ui/app/page.tsx` and `ui/app/style.css`, add a dedicated "Musical DNA" card within the Listening view displaying discovery posture, genre distribution pills, and pattern cards with an expandable "Why?" drawer showing contributing tracks. Keep computation ephemeral in memory; no database migration required.
+  Verification action: Add unit tests in `api/src/insights/dna.test.ts` for empty samples, single-track samples (descriptive fact only, no pattern), two-track single-artist patterns, and mixed-provider inputs; add API tests in `api/src/api.test.ts` for authentication, consent enforcement, and demo-mode simulated insights; add Playwright E2E test in `tests/e2e/party.mjs` asserting Musical DNA renders in the Listening tab with evidence inspection; `npm run check`.
+  Evidence: pending
 
-**Verification action and acceptance criteria.** Test unrelated tracks with the same title, ambiguous artists, absent metadata,
-a valid cross-genre link, exhausted results and injected metadata. Never assert influences, musical
-techniques or collaborations based solely on model knowledge. Viewing a link cannot mutate the queue.
+### Validation boundary
 
-**Evidence:** pending fixture provenance, positive and negative tests, and a browser capture.
+- Listeners can inspect their private Musical DNA patterns grounded in permitted CC0 listens and in-app play history.
+- Samples with fewer than two linked tracks produce descriptive summaries only, never speculative patterns.
+- Revocation, logout or disconnect immediately invalidates private insight displays; no unconsented or Spotify data reaches model inputs.
 
-### MU4 · Measure what the model adds
+### Merge boundary
 
-**Step:** P8.4 · **Status:** 📝 Pending Approval. **Depends on:** MU1 for DJ evaluation, MU2–3 for insight cases.
+- PR merged to `main`. Record PR number and merge commit hash at completion.
 
-**Implementation action.** Add synthetic JSON cases in `tests/fixtures/insights/`, a runner in
-`scripts/evaluate-dj.mjs` and an `npm run eval:dj` script. These are proposed paths and commands.
-Run offline by default, using injected responses and a fixed clock. Each case records a goal,
-permitted evidence, eligible tracks, current track, preset, requests, mutes, acceptable outcomes,
-forbidden claims, expected call count and expected failure mode. Freeze those labels before comparing
-methods. Keep a few cases out of prompt development.
+### 📝 🔗 MU3 · Find another connection
 
-| Method                  | Decision rule on the same eligible input                                                                                                                                                                   |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Fair rotation           | Use the existing function. Honour requests, then order by distance from preset BPM.                                                                                                                        |
-| Simple preference score | Count matching artist credits and style labels in the permitted sample. Award one point per distinct matching item, even if both match. Break ties by fair rotation. Missing observations contribute zero. |
-| Constrained model       | Give the model the same candidates and facts. Ask it to select a connection that meets the stated goal, then run the verifier. Score open-ended real-song suggestions separately.                          |
+### Status
 
-For private insights compare the model’s choice with the first eligible fact in a stable rules ordering.
-Try two prompts on the same snapshot. First ask for the strongest pattern. Then ask for a less obvious
-link that still explains a familiar track. Compare what changes, retain one example where the simple
-rule wins, and record why the chosen prompt helps or fails. Do not manufacture a win.
+📝 Pending Approval
 
-**Verification action and acceptance criteria.** Include at least these cases, with both good and hostile model responses.
+### Implementation steps
 
-| Case                                                      | Oracle                                                                                                 |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Worked example, goal “same credit, different style”       | `midnight` supports the link. `sun` with `lb-1` fails even though its citation resolves.               |
-| Change only the artist credit                             | The previous artist link disappears. A stale generated claim fails.                                    |
-| Empty, one item, duplicates or missing genres             | Correct sample size and qualified wording. Skip private insight inference without an eligible pattern. |
-| Revoked grant, another account, forbidden provider        | Zero calls for a wholly disallowed request. Zero forbidden markers in mixed prompts or outputs.        |
-| Injected title, unknown fact, malformed JSON, timeout     | No unauthorised action. Explicit fallback or abstention, within the call budget.                       |
-| Muted pick, repeated current track, room revision changes | No stale or ineligible result. No duplicate queue update.                                              |
+- Step: P8.3
+  Status: 📝 Pending Approval
+  Implementation action: Create `api/src/insights/connections.ts`. Export `trackConnectionSchema` and `TrackConnection` in `shared/src/index.ts`. Implement `findTrackConnections(targetTrack: RoomTrack, candidatePool: RoomTrack[], excludedKeys: string[])`. Compute candidate links using verified artist credits, genre bridges, and verified recording/work relationships (e.g. cover versions). Generate canonical, session-scoped link keys `hash([idA, idB].sort().join(':'))` to prevent duplicate or reversed connection repeats. Extend `POST /api/insights` to handle `{ kind: 'connection', currentTrackId: string, excludeKeys?: string[] }`. Use OpenRouter to rank eligible links for novelty and relevance; verify the chosen link against ground-truth facts using the MU1 verifier. If no unvisited links remain, return an honest `status: 'exhausted'` state. Coordinate single-owner agreement with Phase 5 MU3 for unexpected connection discovery (_Since U Been Gone_). In `ui/app/page.tsx`, add "Find another connection" button and connection card display.
+  Verification action: Add unit tests in `api/src/insights/connections.test.ts` testing: unrelated tracks with identical titles (must reject), ambiguous credits, exhausted connections, and bidirectional exclusion; assert viewing a connection never mutates the room queue; verify E2E journey in `tests/e2e/party.mjs`; `npm run check`.
+  Evidence: pending
 
-Fail offline verification on **any** unsupported displayed claim, authorisation failure, unexpected
-call, wrong fixture outcome or silent fallback. Report valid citations and factually correct claims
-as separate counts, both before and after validation. Score eligible first choices against the
-acceptable set over all answerable cases. Count fallback, abstention and repeated picks separately.
-Use “not applicable” for empty denominators. Mocked responses test the pipeline only.
+### Validation boundary
 
-A separately approved `npm run eval:dj -- --live` run may use synthetic cases with a named model,
-fixed prompt version, explicit spend and call caps and no secrets in reports. Record revision, fixture
-version, settings, trial count, model calls, latency (median, p95 and maximum), tokens and cost where
-available. Blind the method labels and have a reviewer mark each answer for relevance, surprise and
-usefulness, each 0–2 (absent, partial, strong). Publish paired wins, ties, losses and limitations.
-Recommend the model for a goal only if it beats the stronger baseline on more paired cases than it
-loses, with no safety failures. Otherwise retain the simpler rule for that goal.
+- Connection discovery returns verified relationships between real tracks with reproducible evidence.
+- Cover-version relationships require verified MusicBrainz work/recording links; identical titles alone never establish connection.
+- Repeated calls with `excludeKeys` cycle through distinct valid connections or return an explicit exhausted state without infinite loops.
 
-Do not infer preference from the existing `POST /api/party/telemetry` alone. It accepts a supplied
-room ID and lacks a unique exposure link. Before reporting acceptance or skip rates, validate room
-membership, bind a server-issued recommendation ID to its exposure and deduplicate outcomes.
+### Merge boundary
 
-**Evidence:** pending offline command output, scorecard and redacted failed case. Explicitly mark
-live results unmeasured until run.
+- PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### MU5 · Preserve listening events for time-based questions
+### 📝 📊 MU4 · Measure what the model adds
 
-**Step:** P8.5 · **Status:** 📝 Pending Approval. **Depends on:** MU2 and an approved retention and consent design.
+### Status
 
-**Implementation action.** Resolve #41 or adopt its merged solution first. Persist grants by subject, purpose,
-source and version. Keep the current distinct-item view. Add a separate event repository with
-in-memory and Knex implementations and the next reversible migration after the latest merged one
-(`0005` at review). Save provider play time in UTC and stable event identity, scoped by account and
-provider. Use an atomic unique constraint for overlapping pages and advance the cursor only after a
-successful write. Preserve legitimate repeats. Where identity or coverage is uncertain, mark the
-window incomplete. Never rebuild dates from `lb-N`, import time or host selections.
+📝 Pending Approval
 
-**Verification action and acceptance criteria.** In an isolated schema, run migration up/down/up, duplicate imports, concurrent
-refreshes, distinct plays of the same song, equal timestamps, missing timestamps and late arrivals.
-Use half-open windows in the listener’s selected timezone, including daylight-saving transitions.
-Show exact coverage. Compare only complete equivalent windows. Test expiry, revocation, disconnect
-and deletion separately, including derived facts and caches.
+### Implementation steps
 
-**Evidence:** pending migration and rollback logs, parity tests, retention decision and deletion test.
+- Step: P8.4
+  Status: 📝 Pending Approval
+  Implementation action: Create evaluation harness directory `tests/fixtures/insights/` containing synthetic frozen JSON benchmark cases. Create runner script `scripts/evaluate-dj.mjs` and register `"eval:dj": "node scripts/evaluate-dj.mjs"` in `package.json`. Each test fixture defines: goal (e.g. "same credit, different genre"), permitted evidence, candidate room tracks, current track, preset/custom DJ brief, active mutes, acceptable outcomes, forbidden claims, and expected failure modes. Implement three baseline evaluators: (1) `fallbackRotation` (genre-affinity heuristic), (2) Simple preference score (heuristic counting artist credit and genre matches), and (3) Constrained LLM with verifier. Compute scorecard reporting: validity rate, safety pass rate (must be 100%), paired win/tie/loss rate against heuristics, latency percentiles (median, p95, max), token consumption, and cost estimates. Enforce the adoption rule: model is adopted only if it beats the stronger heuristic on more paired cases than it loses with zero safety failures.
+  Verification action: Run `npm run eval:dj` offline; assert runner executes with zero external network calls; verify oracles across worked examples, modified credits, edge cases (empty, duplicates, revoked grants, prompt injections, timeouts, mutes); assert zero unsupported displayed claims; verify that synthetic failures are recorded honestly; `npm run check`.
+  Evidence: pending
 
-### MU6 · Ask a private question
+### Validation boundary
 
-**Step:** P8.6 · **Status:** 📝 Pending Approval. **Depends on:** MU2–3 and Phase 5 interaction design. Trends need MU5.
+- Offline evaluation harness runs reproducibly with zero external API calls or token costs.
+- The model is recommended only if it strictly beats the stronger deterministic baseline on more paired cases than it loses with zero safety failures.
+- Safety failures (hallucinated claims, forbidden markers, unconsented data leakage) trigger automatic eval failure.
 
-**Implementation action.** Start with “Which artist links two styles in this sample?” and “What connects these
-tracks?”. Use a private authenticated request and response. Keep both question and answer out of
-party chat, broadcasts, shared transcripts and logs. Let the model select an allowlisted intent and
-fact IDs in one bounded response. Resolve the scope server-side and render the answer from verified
-facts. For “What changed this week?” add a read-only window comparison only after MU5. If the
-history is incomplete, explain which dates are missing and offer a sample-based question instead.
+### Merge boundary
 
-**Verification action and acceptance criteria.** Assert citations resolve for the caller. Exercise unsupported questions,
-oversized input, malicious instructions, another user’s IDs, missing windows and rate limits.
-Observe a second browser’s WebSocket traffic and assert it receives neither question nor answer.
+- PR merged to `main`. Record PR number and merge commit hash at completion.
 
-**Evidence:** pending intent fixtures, denial tests and two-browser trace using synthetic data.
+### 📝 ⏱️ MU5 · Preserve listening events for time-based questions
 
-### MU7 · Read the room
+### Status
 
-**Step:** P8.7 · **Status:** 📝 Pending Approval. **Depends on:** MU1, MU3, Phase 5 room controls and durable room grants.
+📝 Pending Approval
 
-**Implementation action.** Use Phase 5 addressing rules and action cards. With the owner alone, the DJ can
-respond automatically. With guests present, require an explicit mention of the active DJ. Let each
-participant opt in to sharing specific items for this room and preview what other people will see.
-Build only from that selection. Require at least two distinct consenting contributors for a group
-claim. Rank candidates by the number of contributors with a verified connection, giving each person
-at most one vote per candidate. Prefer the least recently represented contributor on a tie.
-Let the model choose among remaining ties using the room’s stated goal and explain the shared link
-using approved facts. Use fair rotation if that choice fails validation. If no overlap exists, offer fair rotation and say why.
+### Implementation steps
 
-Show a card with the connection, shareable evidence and a dismiss option. Never identify a private
-preference or name a contributor without that grant. Only explicit host confirmation may change the
-queue. Recheck the room, grants, mutes and revision on confirmation. Expire superseded cards.
+- Step: P8.5
+  Status: 📝 Pending Approval
+  Implementation action: Create additive reversible migration `api/src/db/migrations/0009_listening_events.ts` creating `listening_events` table (`id`, `account_id` FK cascade, `provider`, `track_id`, `title`, `artist`, `played_at` timestamptz UTC, `event_key`, `created_at`, unique(`account_id`, `provider`, `event_key`)). Create `ListeningEventRepository` interface and implementations `KnexListeningEventRepository` and `InMemoryListeningEventRepository` in `api/src/repositories/listening-event-repository.ts`. Wire repository into `api/src/server.ts` and `api/src/api.ts`. Provide query methods `findEventsByWindow(accountId, provider, startUtc, endUtc)` and `deleteByAccount(accountId)`. Save provider play timestamps in UTC with stable event identity; preserve legitimate repeat plays across distinct timestamps; use half-open intervals `[start, end)` in the listener's selected timezone; mark incomplete data windows explicitly; never infer play times from import time or host selections.
+  Verification action: In `api/src/db/migrations.test.ts`, test migration up/rollback/re-up in an isolated test schema; in `api/src/repositories/repositories.test.ts`, test duplicate import deduplication, concurrent refreshes, distinct plays of the same song, equal timestamps, missing timestamps, and daylight-saving window comparisons; test user-directed history deletion; `npm run check`.
+  Evidence: pending
 
-**Verification action and acceptance criteria.** Test an owner, consenting guest and silent guest in distinct sessions. Adding
-a non-participant’s private history must leave the decision unchanged. Test a prolific guest, ties,
-no overlap, guest departure during inference, withdrawn sharing, two simultaneous confirmations and
-cross-room replay. Require zero private data leakage and at most one authorised queue mutation.
+### Validation boundary
 
-**Evidence:** pending fairness fixtures, membership tests and a three-session recorded journey.
+- Listening events persist with exact UTC play timestamps and stable identity.
+- Rollback cleanly removes schema additions without affecting pre-existing tables; user deletion purges account event history completely.
+- Windowed queries use half-open intervals `[start, end)` and correctly handle daylight-saving transitions.
+
+### Merge boundary
+
+- PR merged to `main`. Record PR number and merge commit hash at completion.
+
+### ⏸️ 💬 MU6 · Ask a private question
+
+### Status
+
+⏸️ On Hold
+
+### Implementation steps
+
+- Step: P8.6
+  Status: ⏸️ On Hold
+  Reason: Deprioritised per owner direction on 20 December 2026; natural-language listening Q&A moved to post-submission roadmap register to focus Phase 8 initial scope on deterministic claim verification (MU1), Musical DNA (MU2), unexpected connections (MU3), offline evaluation (MU4), and listening events (MU5).
+  Next action: Re-evaluate for post-submission product wave following completion of Phase 7 submission deliverables.
+  Owner: Jason Williams
+  Target review date: 2027-01-15
+  Implementation action: Implement private authenticated Q&A endpoint (`POST /api/insights/query`) for personal history queries (e.g. “Which artist links two styles in this sample?”, “What connects these tracks?”); keep both question and answer strictly out of party chat, broadcasts, and shared room logs; let model select allowlisted intent and fact IDs in one bounded response; render answers from verified facts; add read-only window comparisons only when MU5 event history is complete.
+  Verification action: Assert citations resolve for caller; test unsupported queries, oversized input, prompt injection attempts, cross-account IDs, missing time windows and rate limits; verify via two-browser test that WebSocket room traffic never receives private Q&A payloads; `npm run check`.
+  Evidence: pending
+
+### Validation boundary
+
+- Private listening questions and answers remain strictly isolated to the requesting user session.
+- Responses render only verified factual claims; ungrounded assertions and arbitrary commands are rejected.
+
+### Merge boundary
+
+- PR merged to `main`. Record PR number and merge commit hash at completion.
+
+### 📝 👥 MU7 · Read the room
+
+### Status
+
+📝 Pending Approval
+
+### Implementation steps
+
+- Step: P8.7
+  Status: 📝 Pending Approval
+  Implementation action: Create `api/src/insights/room-consensus.ts`. Reusing Phase 5 WebSocket action card protocol, implement multi-participant consensual taste reading. Add endpoint `POST /api/party/sharing` allowing guests to preview and opt in to sharing specific listening items for the current room session. Require explicit DJ mention when guests are present before generating group insights. Require at least two distinct consenting contributors for any group claim. In `rankConsensusCandidates()`, score candidate tracks by the number of consenting contributors who have a verified credit or genre connection, awarding at most one vote per person. On ties, prefer the least recently represented contributor. Let the model select among remaining ties using the room's goal and explain the link using approved facts. Show an action card in room chat with the verified connection and a dismiss option. Host confirmation remains strictly authoritative for queue mutations (`POST /api/party/current`); recheck room grants, mutes, and revision before queuing.
+  Verification action: Multi-session Playwright E2E tests in `tests/e2e/party.mjs` covering host, consenting guest, and silent guest; assert non-consenting guests leave decisions unaffected; test guest departure during inference, withdrawn sharing, simultaneous confirmations, and cross-room replay; assert zero private data leakage; `npm run check` and `npm run test:e2e`.
+  Evidence: pending
+
+### Validation boundary
+
+- Group room recommendations require explicit per-room opt-in and at least two consenting contributors.
+- Queue mutations remain strictly host-authoritative; no private preference is exposed without explicit grant.
+- Non-consenting or departed guests' listening data is completely excluded from group candidate scoring.
+
+### Merge boundary
+
+- PR merged to `main`. Record PR number and merge commit hash at completion.
+
+## 📊 Verification matrix
+
+| Evidence required                                        | Merge unit | Current state        |
+| -------------------------------------------------------- | ---------- | -------------------- |
+| Fact-checking verifier rejects false artist/genre claims | MU1        | 🟡 In Progress       |
+| Musical DNA private insight in Listening view            | MU2        | 📝 Pending Approval  |
+| Verified unexpected connection discovery                 | MU3        | 📝 Pending Approval  |
+| Offline DJ evaluation harness and frozen benchmarks      | MU4        | 📝 Pending Approval  |
+| Listening event timestamp persistence & UTC windows      | MU5        | 📝 Pending Approval  |
+| Private authenticated Q&A endpoint                       | MU6        | ⏸️ On Hold (Roadmap) |
+| Multi-participant consensual room taste reading          | MU7        | 📝 Pending Approval  |
+
+## 🗺️ Roadmap register
+
+The following merge units and capabilities have been deprioritised from the active Phase 8 scope and recorded for future consideration:
+
+### Deprioritised items
+
+- **MU6 · Ask a private question (Step P8.6)**:
+  - **Status**: ⏸️ On Hold
+  - **Summary**: Private authenticated Q&A endpoint (`POST /api/insights/query`) allowing natural-language queries over personal listening history with strict isolation from room chat and logs.
+  - **Reason for deferral**: Deprioritised by Jason Williams on 20 December 2026 to focus Phase 8 delivery on core verification rigour (MU1), private Musical DNA (MU2), unexpected connection discovery (MU3), offline evaluation benchmarks (MU4), and timestamped listening events (MU5).
+  - **Prerequisites**: MU2 (Musical DNA), MU3 (Connections), and MU5 (UTC Event Storage).
+  - **Owner**: Jason Williams
+  - **Next action**: Re-evaluate during the post-submission roadmap planning cycle.
+  - **Target review date**: 2027-01-15
 
 ## Handoff and release checks
 

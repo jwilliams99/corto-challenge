@@ -1278,7 +1278,7 @@ test('recommendation validates and returns grounded model output', async () => {
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              { track_metadata: { track_name: 'Sun Room', artist_name: 'Mira Lane' } },
               { track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' } },
             ],
           },
@@ -1325,15 +1325,15 @@ test('recommendation validates and returns grounded model output', async () => {
     }),
   )
   assert.equal(response.status, 200)
-  assert.deepEqual(await response.json(), {
-    trackId: 'sp-sun-1',
-    track: sunTrack(),
-    dj: 'Roxy',
-    reason: 'Shares an artist with your recent listen.',
-    evidenceIds: ['lb-1'],
-    source: 'model',
-    revision: 2,
-  })
+  const data = await response.json()
+  assert.equal(data.trackId, 'sp-sun-1')
+  assert.deepEqual(data.track, sunTrack())
+  assert.equal(data.dj, 'Roxy')
+  assert.match(data.reason, /Mira Lane/)
+  assert.match(data.reason, /Sun Room/)
+  assert.deepEqual(data.evidenceIds, ['lb-1'])
+  assert.equal(data.source, 'model')
+  assert.equal(data.revision, 2)
   assert.ok(modelRequest)
   assert.equal(new Headers(modelRequest.init?.headers).get('authorization'), 'Bearer test-key')
   const body = JSON.parse(String(modelRequest.init?.body))
@@ -1362,7 +1362,9 @@ test('recommendation integrates custom DJ prompt, genre continuity, and real-son
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              {
+                track_metadata: { track_name: 'Since U Been Gone', artist_name: 'Kelly Clarkson' },
+              },
             ],
           },
         })
@@ -1444,7 +1446,9 @@ test('recommendation resolves real-song proposal to Spotify URI or falls back on
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              {
+                track_metadata: { track_name: 'Since U Been Gone', artist_name: 'Kelly Clarkson' },
+              },
             ],
           },
         })
@@ -1911,10 +1915,10 @@ test('evaluator demo mode model recommendation retains model source without call
             {
               message: {
                 content: JSON.stringify({
-                  title: 'Midnight City',
-                  artist: 'M83',
+                  title: 'Two Past Midnight',
+                  artist: 'The Afterhours',
                   evidenceIds: ['lb-1'],
-                  reason: 'Demo listen Red Lights shares synthpop energy with Midnight City.',
+                  reason: 'Demo listen Red Lights shares artist credit with Two Past Midnight.',
                 }),
               },
             },
@@ -1940,13 +1944,13 @@ test('evaluator demo mode model recommendation retains model source without call
   assert.equal(res.status, 200)
   const data = await res.json()
   assert.equal(data.source, 'model')
-  assert.equal(data.title, 'Midnight City')
-  assert.equal(data.artist, 'M83')
-  assert.equal(data.spotifyUri, 'spotify:track:demo-midnight-city')
+  assert.equal(data.title, 'Two Past Midnight')
+  assert.equal(data.artist, 'The Afterhours')
+  assert.equal(data.spotifyUri, 'spotify:track:demo-two-past-midnight')
   assert.equal(data.track.uri, data.spotifyUri)
   assert.equal(data.track.provider, 'spotify')
-  assert.equal(data.track.title, 'Midnight City')
-  assert.equal(data.track.artist, 'M83')
+  assert.equal(data.track.title, 'Two Past Midnight')
+  assert.equal(data.track.artist, 'The Afterhours')
   assert.equal(spotifySearchCalled, false)
 })
 
@@ -2613,4 +2617,198 @@ test('GET /api/profile returns synthesised musical taste profile derived from pl
   }
   assert.ok(Array.isArray(profile.profile.topGenres))
   assert.equal(profile.profile.discoveryPosture, 'balanced')
+})
+
+test('recommendation: true positive credit match returns model recommendation with verified reason', async () => {
+  const stack = setup({
+    openRouter: { apiKey: 'test-key', model: 'test/model' },
+    handler: async (url) => {
+      if (url.startsWith('https://api.listenbrainz.org/')) {
+        return json({
+          payload: {
+            listens: [
+              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+            ],
+          },
+        })
+      }
+      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
+        return json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  trackId: 'sp-afterhours-1',
+                  factIds: ['f-sp-afterhours-1-1'],
+                  kind: 'artist_credit_match',
+                  reason: 'Fabricated model prose that must not be displayed.',
+                }),
+              },
+            },
+          ],
+        })
+      }
+      throw new Error('unexpected api fetch ' + url)
+    },
+  })
+  const owner = await signIn(stack, 'owner-tp')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  await connectListenBrainz(stack, owner.sessionCookie, true)
+
+  // Seed a candidate track that legitimately matches 'The Afterhours'
+  const afterhoursCandidate = realTrack({
+    id: 'sp-afterhours-1',
+    uri: 'spotify:track:spafterhours1',
+    title: 'Two Past Midnight',
+    artist: 'The Afterhours',
+    genre: 'indie dance',
+  })
+  await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      body: { track: afterhoursCandidate },
+    }),
+  )
+
+  const res = await stack.api(
+    makeRequest('/api/party/recommendation', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+      body: {},
+    }),
+  )
+  assert.equal(res.status, 200)
+  const data = await res.json()
+  assert.equal(data.source, 'model')
+  assert.equal(data.trackId, 'sp-afterhours-1')
+  assert.equal(data.track.artist, 'The Afterhours')
+  assert.match(data.reason, /The Afterhours/)
+  assert.match(data.reason, /Red Lights/)
+  assert.equal(data.reason.includes('Fabricated model prose'), false)
+})
+
+test('recommendation: false positive credit claim (Sun Room claiming artist match with lb-1) fails verification and falls back cleanly', async () => {
+  const stack = setup({
+    openRouter: { apiKey: 'test-key', model: 'test/model' },
+    handler: async (url) => {
+      if (url.startsWith('https://api.listenbrainz.org/')) {
+        return json({
+          payload: {
+            listens: [
+              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+            ],
+          },
+        })
+      }
+      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
+        return json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  trackId: 'sp-sun-1',
+                  factIds: ['f1'],
+                  kind: 'artist_credit_match',
+                  reason: 'Sun Room shares an artist credit with Red Lights.',
+                }),
+              },
+            },
+          ],
+        })
+      }
+      throw new Error('unexpected api fetch ' + url)
+    },
+  })
+  const owner = await signIn(stack, 'owner-fp')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  await connectListenBrainz(stack, owner.sessionCookie, true)
+
+  // Seed queue with Sun Room ('Mira Lane'), which does NOT match 'The Afterhours'
+  await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      body: { track: sunTrack() },
+    }),
+  )
+
+  const res = await stack.api(
+    makeRequest('/api/party/recommendation', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+      body: {},
+    }),
+  )
+  assert.equal(res.status, 200)
+  const data = await res.json()
+  assert.equal(data.source, 'fallback')
+  assert.equal(data.trackId, 'sp-sun-1')
+  assert.equal(data.reason.includes('Sun Room shares an artist credit'), false)
+})
+
+test('recommendation: no unverified claims reach the API response when real-song proposal fails verification', async () => {
+  const stack = setup({
+    openRouter: { apiKey: 'test-key', model: 'test/model' },
+    handler: async (url) => {
+      if (url.startsWith('https://api.listenbrainz.org/')) {
+        return json({
+          payload: {
+            listens: [
+              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+            ],
+          },
+        })
+      }
+      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
+        return json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  title: 'Hallucinated Song',
+                  artist: 'Nonexistent Artist',
+                  factIds: ['f999'],
+                  reason: 'Hallucinated claim that must be blocked.',
+                }),
+              },
+            },
+          ],
+        })
+      }
+      throw new Error('unexpected api fetch ' + url)
+    },
+  })
+  const owner = await signIn(stack, 'owner-no-unverified')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  await connectListenBrainz(stack, owner.sessionCookie, true)
+
+  await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      body: { track: sunTrack() },
+    }),
+  )
+
+  const res = await stack.api(
+    makeRequest('/api/party/recommendation', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+      body: {},
+    }),
+  )
+  assert.equal(res.status, 200)
+  const data = await res.json()
+  assert.equal(data.source, 'fallback')
+  assert.equal(data.reason.includes('Hallucinated claim'), false)
 })

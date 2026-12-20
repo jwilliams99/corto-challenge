@@ -46,6 +46,8 @@ import {
   type OpenRouterConfig,
   type RecommendationInput,
 } from './dj/openrouter.ts'
+import { extractFacts, verifyClaims } from './insights/verifier.ts'
+import { renderVerifiedReason } from './insights/renderer.ts'
 import { createMetaBrainz, type MetaBrainzOptions } from './musicbrainz.ts'
 import {
   isPlayableRoomTrack,
@@ -1135,19 +1137,56 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         if (isDemoAccount(account)) {
           // Evaluator demo mode: provide simulated Spotify resolution without doomed real Spotify API calls
           const demoUri = `spotify:track:demo-${recommendation.trackId}`
-          recommendation = {
-            ...recommendation,
-            spotifyUri: demoUri,
+          const demoTrack: RoomTrack = {
+            id: `demo-${recommendation.trackId}`,
+            provider: 'spotify',
+            uri: demoUri,
+            title: recommendation.title,
+            artist: recommendation.artist,
             previewUrl: 'https://p.scdn.co/mp3-preview/demo',
-            track: {
-              id: `demo-${recommendation.trackId}`,
-              provider: 'spotify',
-              uri: demoUri,
-              title: recommendation.title,
-              artist: recommendation.artist,
-              previewUrl: 'https://p.scdn.co/mp3-preview/demo',
-              durationMs: 180000,
+            durationMs: 180000,
+          }
+          const extractOpts = {
+            currentTrack: input.currentTrack,
+            genreHistory: input.genreHistory,
+          }
+          const demoFacts = extractFacts(demoTrack, evidence, extractOpts)
+          const demoFactIds =
+            recommendation.factIds && recommendation.factIds.length > 0
+              ? demoFacts
+                  .filter(
+                    (f) =>
+                      recommendation.factIds?.includes(f.id) ||
+                      (f.evidenceId && recommendation.evidenceIds.includes(f.evidenceId)),
+                  )
+                  .map((f) => f.id)
+              : []
+          const demoVerification = verifyClaims(
+            {
+              candidateId: demoTrack.id,
+              trackId: demoTrack.id,
+              title: demoTrack.title,
+              artist: demoTrack.artist,
+              factIds: demoFactIds,
+              evidenceIds: recommendation.evidenceIds,
             },
+            demoFacts,
+          )
+          if (demoVerification.verified && demoFacts.length > 0) {
+            recommendation = {
+              ...recommendation,
+              spotifyUri: demoUri,
+              previewUrl: 'https://p.scdn.co/mp3-preview/demo',
+              track: demoTrack,
+              reason: demoVerification.reason ?? renderVerifiedReason(demoFacts),
+            }
+          } else {
+            const unverified = safeFallback(
+              input,
+              'Demo real song proposal failed claim verification against permitted evidence; fair rotation chose the next track.',
+            )
+            if (!unverified) return noCandidates()
+            recommendation = unverified
           }
         } else {
           const accessToken = await auth.accessToken(req)
@@ -1159,19 +1198,56 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
               fetcher,
             )
             if (resolved) {
-              recommendation = {
-                ...recommendation,
-                spotifyUri: resolved.uri,
+              const resolvedTrack: RoomTrack = {
+                id: resolved.id,
+                provider: 'spotify',
+                uri: resolved.uri,
+                title: resolved.title,
+                artist: resolved.artist,
                 previewUrl: resolved.previewUrl,
-                track: {
-                  id: resolved.id,
-                  provider: 'spotify',
-                  uri: resolved.uri,
-                  title: resolved.title,
-                  artist: resolved.artist,
-                  previewUrl: resolved.previewUrl,
-                  durationMs: resolved.durationMs,
+                durationMs: resolved.durationMs,
+              }
+              const extractOpts = {
+                currentTrack: input.currentTrack,
+                genreHistory: input.genreHistory,
+              }
+              const resolvedFacts = extractFacts(resolvedTrack, evidence, extractOpts)
+              const resolvedFactIds =
+                recommendation.factIds && recommendation.factIds.length > 0
+                  ? resolvedFacts
+                      .filter(
+                        (f) =>
+                          recommendation.factIds?.includes(f.id) ||
+                          (f.evidenceId && recommendation.evidenceIds.includes(f.evidenceId)),
+                      )
+                      .map((f) => f.id)
+                  : []
+              const resolvedVerification = verifyClaims(
+                {
+                  candidateId: resolvedTrack.id,
+                  trackId: resolvedTrack.id,
+                  title: resolvedTrack.title,
+                  artist: resolvedTrack.artist,
+                  factIds: resolvedFactIds,
+                  evidenceIds: recommendation.evidenceIds,
                 },
+                resolvedFacts,
+              )
+              if (resolvedVerification.verified && resolvedFacts.length > 0) {
+                recommendation = {
+                  ...recommendation,
+                  spotifyUri: resolved.uri,
+                  previewUrl: resolved.previewUrl,
+                  track: resolvedTrack,
+                  reason: resolvedVerification.reason ?? renderVerifiedReason(resolvedFacts),
+                }
+              } else {
+                const unverified = safeFallback(
+                  input,
+                  'Resolved real song failed claim verification against permitted evidence; fair rotation chose the next track.',
+                )
+                if (!unverified) return noCandidates()
+                recommendation = unverified
               }
             } else {
               const unresolved = safeFallback(
@@ -1188,6 +1264,38 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             )
             if (!noAccess) return noCandidates()
             recommendation = noAccess
+          }
+        }
+      } else if (recommendation.source === 'model' && recommendation.track) {
+        const extractOpts = {
+          currentTrack: input.currentTrack,
+          genreHistory: input.genreHistory,
+        }
+        const poolFacts = extractFacts(recommendation.track, evidence, extractOpts)
+        const poolFactIds =
+          recommendation.factIds && recommendation.factIds.length > 0
+            ? poolFacts.filter((f) => recommendation.factIds?.includes(f.id)).map((f) => f.id)
+            : []
+        const poolVerification = verifyClaims(
+          {
+            candidateId: recommendation.track.id,
+            trackId: recommendation.track.id,
+            factIds: poolFactIds,
+            evidenceIds: recommendation.evidenceIds,
+          },
+          poolFacts,
+        )
+        if (!poolVerification.verified || poolFacts.length === 0) {
+          const ungrounded = safeFallback(
+            input,
+            'Candidate failed claim verification against permitted evidence; fair rotation chose the next track.',
+          )
+          if (!ungrounded) return noCandidates()
+          recommendation = ungrounded
+        } else {
+          recommendation = {
+            ...recommendation,
+            reason: poolVerification.reason ?? renderVerifiedReason(poolFacts),
           }
         }
       }
