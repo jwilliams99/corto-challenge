@@ -9,6 +9,32 @@ import {
 
 export type DjRecord = CustomDj
 
+/** Default editable custom DJ seeded on first-time account login. */
+export const INITIAL_CUSTOM_DJ: CreateDjInput = {
+  name: 'Roxy',
+  style: 'Electronic / Pop',
+  prompt: 'Announce each song with style and personality.',
+}
+
+/**
+ * Seed exactly one initial custom DJ when the account has none.
+ * Safe under concurrent calls: duplicate-name races resolve to a no-op.
+ */
+export async function ensureInitialCustomDj(
+  djRepo: DjRepository,
+  accountId: string,
+): Promise<void> {
+  if ((await djRepo.countByAccount(accountId)) > 0) return
+  try {
+    await djRepo.create(accountId, INITIAL_CUSTOM_DJ)
+  } catch (err: unknown) {
+    const status = (err as Error & { statusCode?: number }).statusCode
+    // Another request won the race, or the account already filled its slots.
+    if (status === 409 || status === 400) return
+    throw err
+  }
+}
+
 export interface DjRepository {
   listByAccount(accountId: string): Promise<DjRecord[]>
   findById(id: string, accountId: string): Promise<DjRecord | null>

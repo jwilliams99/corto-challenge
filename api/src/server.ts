@@ -15,7 +15,7 @@ import { KnexRoomRepository } from './repositories/room-repository.ts'
 import { KnexInvitationRepository } from './repositories/invitation-repository.ts'
 import { KnexQueueRepository } from './repositories/queue-repository.ts'
 import { KnexRoomTrackRepository } from './repositories/room-track-repository.ts'
-import { KnexDjRepository } from './repositories/dj-repository.ts'
+import { KnexDjRepository, ensureInitialCustomDj } from './repositories/dj-repository.ts'
 import { KnexProfileRepository } from './repositories/profile-repository.ts'
 import {
   KnexLikedSongRepository,
@@ -72,6 +72,9 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     redirectUri: process.env.SPOTIFY_REDIRECT_URI ?? '',
     accountRepo,
     sessionRepo,
+    onAccountReady: async (account) => {
+      await ensureInitialCustomDj(djRepo, account.id)
+    },
   })
   const api = createApi(auth, {
     listeningItemRepo,
