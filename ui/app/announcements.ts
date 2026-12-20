@@ -93,7 +93,8 @@ export async function playAnnouncement(
           synth.cancel()
           utterance.onend = null
           utterance.onerror = null
-          resolve({ spoken: false, cancelled: true, text: options.text })
+          // TTS timeout is degraded speech, not a cancellation of track playback.
+          resolve({ spoken: false, cancelled: false, text: options.text })
         }
       }, timeoutMs)
 
@@ -107,21 +108,29 @@ export async function playAnnouncement(
         }
       }
 
-      utterance.onerror = () => {
+      utterance.onerror = (ev?: unknown) => {
         if (!resolved) {
           resolved = true
           clearTimeout(timer)
           synth.cancel()
           utterance.onend = null
           utterance.onerror = null
-          resolve({ spoken: false, cancelled: true, text: options.text })
+          // Web Speech API: cancel() surfaces as interrupted/canceled.
+          // Other error codes are degraded speech and must not abort queue playback.
+          const err =
+            ev && typeof ev === 'object' && 'error' in ev
+              ? String((ev as { error?: unknown }).error)
+              : ''
+          const isExplicitCancel = err === 'interrupted' || err === 'canceled'
+          resolve({ spoken: false, cancelled: isExplicitCancel, text: options.text })
         }
       }
 
       synth.speak(utterance)
     } catch {
       synth?.cancel()
-      resolve({ spoken: false, cancelled: true, text: options.text })
+      // Synthesis setup failure is degraded speech, not a cancellation.
+      resolve({ spoken: false, cancelled: false, text: options.text })
     }
   })
 }

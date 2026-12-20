@@ -403,6 +403,15 @@ export default function Home() {
     setNeedsReconsent(false)
   }
 
+  // User transport during an in-flight announcement must stale the queue
+  // transition so it cannot race past cancel and start the queued track.
+  function invalidateInFlightQueueTransition() {
+    if (!isAnnouncing) return
+    queueGeneration.current += 1
+    cancelAnnouncement()
+    setIsAnnouncing(false)
+  }
+
   // Wires the transport state for an active playback session. Only sessions
   // exposing pause/resume/setVolume are controllable — demo playback is not.
   function applyPlaybackResult(result: PlaybackResult, trackId: string) {
@@ -452,6 +461,7 @@ export default function Home() {
   }
 
   async function togglePlayPause(track: RoomTrack) {
+    invalidateInFlightQueueTransition()
     if (!playing) {
       if (guest) await playGuestPreview(track)
       else await playTrack(track)
@@ -467,6 +477,12 @@ export default function Home() {
     setPaused(nextPaused)
   }
 
+  function stopTransport() {
+    invalidateInFlightQueueTransition()
+    stopPlayback()
+    setPlaybackStatus('')
+  }
+
   function onVolumeChange(percent: number) {
     setVolume(percent)
     void applyTransportVolume(playbackRef.current, percent).then((applied) => {
@@ -476,6 +492,7 @@ export default function Home() {
 
   // Guest skip is honest and local-only: only the host can move the room on.
   function skipLocalPlayback() {
+    invalidateInFlightQueueTransition()
     emitManipulation('skip')
     stopPlayback()
     setPlaybackStatus('')
@@ -1448,7 +1465,7 @@ export default function Home() {
                     {!playing ? '▶  Play' : paused ? '▶  Resume' : 'Ⅱ  Pause'}
                   </button>
                   {playing && (
-                    <button className="pill" onClick={stopPlayback}>
+                    <button className="pill" onClick={stopTransport}>
                       ■ Stop
                     </button>
                   )}
