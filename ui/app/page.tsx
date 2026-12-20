@@ -488,9 +488,10 @@ export default function Home() {
     setIsAnnouncing(false)
     setIsQueuing(false)
     // Moving off the current track is a host 'skip' manipulation; the
-    // transition itself ('play'/'accept') is recorded server-side.
+    // transition itself ('play'/'accept') is recorded server-side. Issue #173:
+    // the skip is recorded only once party/current accepts the transition — a
+    // manipulation that did not happen is never reported.
     const previous = partyRef.current?.currentTrack
-    if (keysRef.current?.host && previous) emitManipulation('skip', previous.id)
     stopPlayback()
     setPlaybackStatus('')
     setRecommendation(undefined)
@@ -505,6 +506,7 @@ export default function Home() {
         })
         update(updated)
         partyRef.current = updated
+        if (previous) emitManipulation('skip', previous.id)
       } catch {
         tell('Could not update this party.')
       }
@@ -1640,14 +1642,14 @@ export default function Home() {
                                 changeTrack: async () => {
                                   // Moving off the current track is a host
                                   // 'skip' manipulation, matching the change()
-                                  // path; 'accept' stays server-recorded. Emitted
-                                  // here so it only fires when the transition
-                                  // actually proceeds past the staleness and
-                                  // announcement guards (review HIGH 2, #172).
+                                  // path; 'accept' stays server-recorded. It
+                                  // fires only when the transition proceeds
+                                  // past the staleness and announcement guards
+                                  // (review HIGH 2, #172), and only after
+                                  // party/current accepts the transition
+                                  // (issue #173), so a rejected room update
+                                  // records nothing.
                                   const previous = partyRef.current?.currentTrack
-                                  if (keysRef.current?.host && previous) {
-                                    emitManipulation('skip', previous.id)
-                                  }
                                   setRecommendation(undefined)
                                   const activeKeys = keysRef.current
                                   if (activeKeys?.host) {
@@ -1666,6 +1668,7 @@ export default function Home() {
                                       )
                                       update(updated)
                                       partyRef.current = updated
+                                      if (previous) emitManipulation('skip', previous.id)
                                     } catch {
                                       tell('Could not update this party.')
                                     }
