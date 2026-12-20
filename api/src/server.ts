@@ -25,8 +25,9 @@ import {
 import { KnexPlaybackEventRepository } from './repositories/playback-event-repository.ts'
 import { KnexPlaylistRepository } from './repositories/playlist-repository.ts'
 import { KnexChatMessageRepository } from './repositories/chat-message-repository.ts'
-import { presetDjs, type DjChatMessage } from '@encore/contracts'
+import { presetDjs, type DjChatMessage, type RoomTrack } from '@encore/contracts'
 import { createConversationalDjEngine } from './dj/conversational.ts'
+import { resolveSpotifyTrack } from './providers/index.ts'
 
 export type ServerOptions = {
   db?: Knex
@@ -102,13 +103,65 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   // MU1: the WebSocket party chat transport shares this HTTP server through
   // the upgrade hook; MU1b wires chat message persistence underneath it;
   // MU2 wires the conversational DJ engine onto its pipeline entry point.
+  let serverTokenCache: { token: string; expiresAt: number } | null = null
+  const getServerSpotifyToken = async (): Promise<string | null> => {
+    const clientId = process.env.SPOTIFY_CLIENT_ID
+    const clientSecret = process.env.SPOTIFY_CLIENT_SECRET
+    if (!clientId || !clientSecret) return null
+    const now = Date.now()
+    if (serverTokenCache && serverTokenCache.expiresAt > now + 60000) {
+      return serverTokenCache.token
+    }
+    try {
+      const response = await fetch('https://accounts.spotify.com/api/token', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`,
+        },
+        body: new URLSearchParams({ grant_type: 'client_credentials' }),
+        signal: AbortSignal.timeout(5000),
+      })
+      if (!response.ok) return null
+      const data = (await response.json()) as { access_token?: string; expires_in?: number }
+      if (!data.access_token) return null
+      serverTokenCache = {
+        token: data.access_token,
+        expiresAt: now + (data.expires_in ?? 3600) * 1000,
+      }
+      return data.access_token
+    } catch {
+      return null
+    }
+  }
+
+  const resolveTrack = async (title: string, artist: string): Promise<RoomTrack | null> => {
+    try {
+      const token = await getServerSpotifyToken()
+      if (!token) return null
+      const resolved = await resolveSpotifyTrack(token, title, artist)
+      if (!resolved) return null
+      return {
+        id: resolved.id,
+        provider: 'spotify',
+        uri: resolved.uri,
+        title: resolved.title,
+        artist: resolved.artist,
+        previewUrl: resolved.previewUrl,
+        durationMs: resolved.durationMs,
+      }
+    } catch {
+      return null
+    }
+  }
+
   const conversationalDj = createConversationalDjEngine({
     openRouter: {
       apiKey: process.env.OPENROUTER_API_KEY ?? '',
       model: process.env.OPENROUTER_MODEL ?? '',
     },
     operatorPrompt: process.env.ENCORE_OPERATOR_PROMPT,
-    playbackEventRepo,
+    resolveTrack,
   })
 
   let chatRef: PartyChat | null = null

@@ -433,6 +433,7 @@ test('recommendNext: refreshed lb-1 evidence with different artist causes prior 
 
 // MU2: Conversational DJ engine, prompt layering and addressing policy
 import {
+  DEFAULT_OPERATOR_PROMPT,
   isDjAddressed,
   normalizeDjMention,
   composeLayeredPrompt,
@@ -441,8 +442,8 @@ import {
   recordDjTelemetry,
 } from './conversational.ts'
 import {
-  DEFAULT_OPERATOR_PROMPT,
   GENRE_CONTINUITY_PROMPT,
+  MAX_OPERATOR_PROMPT_LENGTH,
   type DjChatMessage,
 } from '@encore/contracts'
 import { InMemoryPlaybackEventRepository } from '../repositories/playback-event-repository.ts'
@@ -990,4 +991,60 @@ test('DJ-originated queue actions emit actor-attributed telemetry with actor cla
   assert.equal(recorded.length, 1)
   assert.equal(recorded[0].actorClass, 'dj')
   assert.equal(recorded[0].trackId, 'sp-disco-1')
+})
+
+test('operator prompt length is clamped to MAX_OPERATOR_PROMPT_LENGTH (#211)', () => {
+  const oversizedPrompt = 'OP_START ' + 'x'.repeat(MAX_OPERATOR_PROMPT_LENGTH + 500) + ' OP_END'
+  const layered = composeLayeredPrompt({
+    operatorPrompt: oversizedPrompt,
+  })
+  assert.equal(oversizedPrompt.length > MAX_OPERATOR_PROMPT_LENGTH, true)
+  assert.equal(layered.systemPrompt.includes('OP_END'), false)
+  assert.equal(layered.systemPrompt.includes('OP_START'), true)
+})
+
+test('proposing action cards does not prematurely emit queue-add telemetry (#209)', async () => {
+  const playbackEventRepo = new InMemoryPlaybackEventRepository()
+  const fetcher = (async () =>
+    chat(
+      JSON.stringify({
+        reply: 'Here is Sun Room!',
+        adaptation: {
+          type: 'queue_suggestion',
+          title: 'Sun Room',
+          artist: 'Artist of Sun Room',
+        },
+      }),
+    )) as typeof fetch
+
+  const engine = createConversationalDjEngine({
+    openRouter: { apiKey: 'k', model: 'm' },
+    fetcher,
+    playbackEventRepo,
+  })
+
+  const humanMsg: DjChatMessage = {
+    id: 'msg-suggest',
+    roomId: 'room-1',
+    sender: 'human',
+    senderId: 'acc-host',
+    senderName: 'Host',
+    text: '@Roxy play Sun Room',
+    mentions: ['Roxy'],
+    createdAt: new Date().toISOString(),
+  }
+
+  const reply = await engine.handleMessage({
+    message: humanMsg,
+    djName: 'Roxy',
+    humansPresent: 1,
+    candidates: [disco],
+    currentTrack: disco,
+  })
+
+  assert.ok(reply)
+  assert.ok(reply.actionCard)
+  // Action card was proposed, but NO queue-add event is recorded because the user hasn't confirmed it yet
+  const events = await playbackEventRepo.findByAccount('acc-host')
+  assert.equal(events.length, 0)
 })
