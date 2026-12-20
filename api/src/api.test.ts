@@ -398,7 +398,10 @@ test('Spotify account named Evaluator Demo does not receive demo data without de
     if (url.startsWith('https://api.spotify.com/v1/me/player/recently-played')) {
       return json({
         items: [
-          { track: { id: 'real-1', name: 'Real Track', artists: [{ name: 'Real Artist' }] } },
+          {
+            played_at: '2026-03-15T10:00:00.000Z',
+            track: { id: 'real-1', name: 'Real Track', artists: [{ name: 'Real Artist' }] },
+          },
         ],
       })
     }
@@ -421,9 +424,11 @@ test('listening history persists imported items and in-app play history with del
       return json({
         items: [
           {
+            played_at: '2026-03-15T10:00:00.000Z',
             track: { id: 'sp-hist-1', name: 'Saved Song 1', artists: [{ name: 'Saved Artist 1' }] },
           },
           {
+            played_at: '2026-03-15T10:00:00.000Z',
             track: { id: 'sp-hist-2', name: 'Saved Song 2', artists: [{ name: 'Saved Artist 2' }] },
           },
         ],
@@ -555,6 +560,7 @@ test('provider listening sync writes durable listening_events', async () => {
       return json({
         items: [
           {
+            played_at: '2026-03-15T10:00:00.000Z',
             track: {
               id: 'sp-evt-1',
               name: 'Event Song',
@@ -569,6 +575,7 @@ test('provider listening sync writes durable listening_events', async () => {
         payload: {
           listens: [
             {
+              listened_at: 1710504000,
               track_metadata: {
                 track_name: 'LB Event Song',
                 artist_name: 'LB Event Artist',
@@ -594,7 +601,8 @@ test('provider listening sync writes durable listening_events', async () => {
   assert.equal(spotifyEvents.length, 1)
   assert.equal(spotifyEvents[0].trackId, 'sp-evt-1')
   assert.equal(spotifyEvents[0].title, 'Event Song')
-  assert.equal(spotifyEvents[0].eventKey, 'spotify:sp-evt-1')
+  assert.equal(spotifyEvents[0].eventKey, 'spotify:sp-evt-1:2026-03-15T10:00:00.000Z')
+  assert.equal(spotifyEvents[0].playedAt, '2026-03-15T10:00:00.000Z')
 
   await connectListenBrainz(stack, sessionCookie)
   const lbRes = await stack.api(
@@ -610,6 +618,59 @@ test('provider listening sync writes durable listening_events', async () => {
   assert.equal(lbEvents.length, 1)
   assert.equal(lbEvents[0].title, 'LB Event Song')
   assert.equal(lbEvents[0].provider, 'listenbrainz')
+  assert.equal(lbEvents[0].eventKey, 'listenbrainz:lb-1:2024-03-15T12:00:00.000Z')
+  assert.equal(lbEvents[0].playedAt, '2024-03-15T12:00:00.000Z')
+})
+
+test('repeat plays of the same track at distinct timestamps create distinct listening_events', async () => {
+  const listeningEventRepo = new InMemoryListeningEventRepository()
+  const stack = setup({ listeningEventRepo })
+  const { sessionCookie, account } = await signIn(stack, 'events-repeat')
+
+  stack.setHandler(async (url) => {
+    if (url.startsWith('https://api.spotify.com/v1/me/player/recently-played')) {
+      return json({
+        items: [
+          {
+            played_at: '2026-03-15T12:00:00.000Z',
+            track: {
+              id: 'sp-repeat-1',
+              name: 'Repeat Song',
+              artists: [{ name: 'Repeat Artist' }],
+            },
+          },
+          {
+            played_at: '2026-03-15T10:00:00.000Z',
+            track: {
+              id: 'sp-repeat-1',
+              name: 'Repeat Song',
+              artists: [{ name: 'Repeat Artist' }],
+            },
+          },
+        ],
+      })
+    }
+    throw new Error('unexpected URL ' + url)
+  })
+
+  const spotifyRes = await stack.api(
+    makeRequest('/api/listening/spotify', { cookie: sessionCookie }),
+  )
+  assert.equal(spotifyRes.status, 200)
+  const spotifyEvents = await listeningEventRepo.findEventsByWindow(
+    account.id,
+    'spotify',
+    new Date(0),
+    new Date('2099-01-01T00:00:00.000Z'),
+  )
+  assert.equal(spotifyEvents.length, 2)
+  assert.deepEqual(
+    spotifyEvents.map((event) => event.eventKey),
+    [
+      'spotify:sp-repeat-1:2026-03-15T10:00:00.000Z',
+      'spotify:sp-repeat-1:2026-03-15T12:00:00.000Z',
+    ],
+  )
 })
 
 test('party current track play writes durable listening_events', async () => {
@@ -1045,8 +1106,14 @@ function listeningHandler(
       return json({
         payload: {
           listens: [
-            { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
-            { track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' } },
+            {
+              listened_at: 1710500400,
+              track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+            },
+            {
+              listened_at: 1710500400,
+              track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' },
+            },
           ],
         },
       })
@@ -1058,6 +1125,7 @@ function listeningHandler(
         return json({
           items: [
             {
+              played_at: '2026-03-15T10:00:00.000Z',
               track: {
                 id: 'sp-track',
                 name: 'Spotify Song',
@@ -1117,8 +1185,18 @@ test('MetaBrainz OAuth connection, consent states, recent listens and disconnect
     provider: 'listenbrainz',
     usage: 'ai_eligible',
     items: [
-      { id: 'lb-1', title: 'Red Lights', artist: 'The Afterhours' },
-      { id: 'lb-2', title: 'Low Orbit', artist: 'Astral Club' },
+      {
+        id: 'lb-1',
+        title: 'Red Lights',
+        artist: 'The Afterhours',
+        playedAt: '2024-03-15T11:00:00.000Z',
+      },
+      {
+        id: 'lb-2',
+        title: 'Low Orbit',
+        artist: 'Astral Club',
+        playedAt: '2024-03-15T11:00:00.000Z',
+      },
     ],
   })
 
@@ -1335,7 +1413,14 @@ test('Spotify recent data is display-only and handles expiry and failure', async
   assert.deepEqual(await recent.json(), {
     provider: 'spotify',
     usage: 'display_only',
-    items: [{ id: 'sp-track', title: 'Spotify Song', artist: 'Spotify Artist' }],
+    items: [
+      {
+        id: 'sp-track',
+        title: 'Spotify Song',
+        artist: 'Spotify Artist',
+        playedAt: '2026-03-15T10:00:00.000Z',
+      },
+    ],
   })
 
   stack.setHandler(listeningHandler('spotify-fail'))
@@ -1469,8 +1554,14 @@ test('recommendation validates and returns grounded model output', async () => {
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Sun Room', artist_name: 'Mira Lane' } },
-              { track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' } },
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Sun Room', artist_name: 'Mira Lane' },
+              },
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' },
+              },
             ],
           },
         })
@@ -1554,6 +1645,7 @@ test('recommendation integrates custom DJ prompt, genre continuity, and real-son
           payload: {
             listens: [
               {
+                listened_at: 1710500400,
                 track_metadata: { track_name: 'Since U Been Gone', artist_name: 'Kelly Clarkson' },
               },
             ],
@@ -1638,6 +1730,7 @@ test('recommendation resolves real-song proposal to Spotify URI or falls back on
           payload: {
             listens: [
               {
+                listened_at: 1710500400,
                 track_metadata: { track_name: 'Since U Been Gone', artist_name: 'Kelly Clarkson' },
               },
             ],
@@ -1716,7 +1809,10 @@ test('recommendation falls back cleanly when Spotify Search fails to resolve rea
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+              },
             ],
           },
         })
@@ -2193,6 +2289,7 @@ test('scope leak: model inputs exclude imported Spotify listening_items', async 
         return json({
           items: [
             {
+              played_at: '2026-03-15T10:00:00.000Z',
               track: {
                 id: 'sp-confidential-1',
                 name: spotifyTrackTitle,
@@ -2206,7 +2303,10 @@ test('scope leak: model inputs exclude imported Spotify listening_items', async 
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+              },
             ],
           },
         })
@@ -2297,7 +2397,10 @@ test('invalid model output falls back and stale revisions discard model output',
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+              },
             ],
           },
         })
@@ -2342,7 +2445,10 @@ test('invalid model output falls back and stale revisions discard model output',
       return json({
         payload: {
           listens: [
-            { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+            {
+              listened_at: 1710500400,
+              track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+            },
           ],
         },
       })
@@ -2878,7 +2984,10 @@ test('recommendation: true positive credit match returns model recommendation wi
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+              },
             ],
           },
         })
@@ -2950,7 +3059,10 @@ test('recommendation: false positive credit claim (Sun Room claiming artist matc
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+              },
             ],
           },
         })
@@ -3012,7 +3124,10 @@ test('recommendation: no unverified claims reach the API response when real-song
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+              },
             ],
           },
         })

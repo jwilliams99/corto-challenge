@@ -302,7 +302,10 @@ test('5. Kill-switch off reverts to pre-ingestion evidence set (zero playlist da
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+              },
             ],
           },
         })

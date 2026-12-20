@@ -395,6 +395,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   })
 
   // MU5: durable UTC listening events from provider sync and in-app plays.
+  // eventKey always includes playedAt so repeat plays of the same track at
+  // distinct timestamps are never collapsed by onConflict ignore (#235).
   const recordListeningEventsFromItems = async (
     accountId: string,
     provider: string,
@@ -415,9 +417,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             : new Date(clock())
       const playedAt = Number.isNaN(rawPlayedAt.getTime()) ? new Date(clock()) : rawPlayedAt
       const trackId = item.id
-      const eventKey = item.playedAt
-        ? `${provider}:${trackId}:${playedAt.toISOString()}`
-        : `${provider}:${trackId}`
+      const eventKey = `${provider}:${trackId}:${playedAt.toISOString()}`
       return {
         accountId,
         provider,

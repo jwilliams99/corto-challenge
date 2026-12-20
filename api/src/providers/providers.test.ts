@@ -42,14 +42,25 @@ test('spotifyRecent maps, trims and deduplicates recent tracks', async () => {
     return json({
       items: [
         {
+          played_at: '2026-03-15T10:00:00.000Z',
           track: {
             id: 't1',
             name: '  Song One  ',
             artists: [{ name: 'Artist A' }, { name: 'Artist B' }],
           },
         },
-        { track: { id: 't1', name: 'Song One', artists: [{ name: 'Artist A' }] } },
-        { track: { id: 't2', name: 'Song Two', artists: [{ name: 'Artist C' }] } },
+        {
+          played_at: '2026-03-15T10:00:00.000Z',
+          track: { id: 't1', name: 'Song One', artists: [{ name: 'Artist A' }] },
+        },
+        {
+          played_at: '2026-03-15T09:00:00.000Z',
+          track: { id: 't1', name: 'Song One', artists: [{ name: 'Artist A' }] },
+        },
+        {
+          played_at: '2026-03-15T08:00:00.000Z',
+          track: { id: 't2', name: 'Song Two', artists: [{ name: 'Artist C' }] },
+        },
       ],
     })
   }) as typeof fetch
@@ -57,8 +68,9 @@ test('spotifyRecent maps, trims and deduplicates recent tracks', async () => {
   assert.equal(requested, 'https://api.spotify.com/v1/me/player/recently-played?limit=20')
   assert.equal(authorization, 'Bearer spotify-token')
   assert.deepEqual(items, [
-    { id: 't1', title: 'Song One', artist: 'Artist A' },
-    { id: 't2', title: 'Song Two', artist: 'Artist C' },
+    { id: 't1', title: 'Song One', artist: 'Artist A', playedAt: '2026-03-15T10:00:00.000Z' },
+    { id: 't1', title: 'Song One', artist: 'Artist A', playedAt: '2026-03-15T09:00:00.000Z' },
+    { id: 't2', title: 'Song Two', artist: 'Artist C', playedAt: '2026-03-15T08:00:00.000Z' },
   ])
 })
 
@@ -84,10 +96,19 @@ test('listenbrainzRecent maps listen metadata with bounded opaque evidence IDs',
     return json({
       payload: {
         listens: [
-          { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
-          { track_metadata: { track_name: 'red lights', artist_name: 'the afterhours' } },
-          { track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' } },
-          { track_metadata: { track_name: 'Missing Artist' } },
+          {
+            listened_at: 1710500400,
+            track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+          },
+          {
+            listened_at: 1710500400,
+            track_metadata: { track_name: 'red lights', artist_name: 'the afterhours' },
+          },
+          {
+            listened_at: '2026-03-15T11:00:00.000Z',
+            track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' },
+          },
+          { listened_at: 1710504000, track_metadata: { track_name: 'Missing Artist' } },
         ],
       },
     })
@@ -95,8 +116,18 @@ test('listenbrainzRecent maps listen metadata with bounded opaque evidence IDs',
   const items = await listenbrainzRecent('test user', fetcher)
   assert.equal(requested, 'https://api.listenbrainz.org/1/user/test%20user/listens?count=20')
   assert.deepEqual(items, [
-    { id: 'lb-1', title: 'Red Lights', artist: 'The Afterhours' },
-    { id: 'lb-2', title: 'Low Orbit', artist: 'Astral Club' },
+    {
+      id: 'lb-1',
+      title: 'Red Lights',
+      artist: 'The Afterhours',
+      playedAt: '2024-03-15T11:00:00.000Z',
+    },
+    {
+      id: 'lb-2',
+      title: 'Low Orbit',
+      artist: 'Astral Club',
+      playedAt: '2026-03-15T11:00:00.000Z',
+    },
   ])
 })
 
