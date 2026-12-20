@@ -3202,6 +3202,128 @@ test('POST /api/insights returns simulated connection in evaluator demo mode', a
   assert.equal(body.connection.kind, 'artist_credit_match')
 })
 
+test('POST /api/insights returns simulated cover connection for Kelly Clarkson Since U Been Gone in evaluator demo mode', async () => {
+  const stack = setup()
+  const demoResponse = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
+  assert.equal(demoResponse.status, 302)
+  const sessionCookie = readCookie(demoResponse, 'encore_session')!
+
+  const response = await stack.api(
+    makeRequest('/api/insights', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { kind: 'connection', currentTrackId: 'sp-kelly-1' },
+    }),
+  )
+  assert.equal(response.status, 200)
+  const body = await response.json()
+  assert.equal(body.status, 'ready')
+  assert.equal(body.origin, 'demo')
+  assert.equal(body.method, 'rules')
+  assert.ok(body.connection)
+  assert.equal(body.connection.connectedTrack.id, 'sp-adtr-1')
+  assert.equal(body.connection.kind, 'cover_version')
+  assert.match(body.connection.description, /cover/i)
+  assert.match(body.connection.description, /Since U Been Gone/i)
+})
+
+test('POST /api/party/connections discovers cross-participant unexpected connections over party-permitted evidence', async () => {
+  const listens = [
+    {
+      track_metadata: {
+        track_name: 'Since U Been Gone',
+        artist_name: 'Kelly Clarkson',
+      },
+    },
+    {
+      track_metadata: {
+        track_name: 'Since U Been Gone',
+        artist_name: 'A Day to Remember',
+      },
+    },
+  ]
+  const stack = setup({
+    handler: async (url) => {
+      if (url.startsWith('https://api.listenbrainz.org/')) {
+        return json({ payload: { listens } })
+      }
+      return json({ payload: { listens: [] } })
+    },
+  })
+
+  const host = await signIn(stack, 'share-host')
+  const guest = await signIn(stack, 'share-guest')
+  const silent = await signIn(stack, 'share-silent')
+  const room = await createRoom(stack, host.sessionCookie)
+
+  await stack.api(makeRequest('/api/party', { cookie: guest.sessionCookie, token: room.guest }))
+  await stack.api(makeRequest('/api/party', { cookie: silent.sessionCookie, token: room.guest }))
+
+  await connectListenBrainz(stack, host.sessionCookie, true)
+  await connectListenBrainz(stack, guest.sessionCookie, true)
+  await connectListenBrainz(stack, silent.sessionCookie, true)
+
+  // Host permits only item lb-1 (Kelly Clarkson)
+  await stack.api(
+    makeRequest('/api/party/sharing', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: room.guest,
+      body: { optedIn: true, itemKeys: ['lb-1'] },
+    }),
+  )
+  // Guest permits only item lb-2 (A Day to Remember)
+  await stack.api(
+    makeRequest('/api/party/sharing', {
+      method: 'POST',
+      cookie: guest.sessionCookie,
+      token: room.guest,
+      body: { optedIn: true, itemKeys: ['lb-2'] },
+    }),
+  )
+  // Silent guest refuses room sharing despite ListenBrainz connection
+  await stack.api(
+    makeRequest('/api/party/sharing', {
+      method: 'POST',
+      cookie: silent.sessionCookie,
+      token: room.guest,
+      body: { optedIn: false },
+    }),
+  )
+
+  const res = await stack.api(
+    makeRequest('/api/party/connections', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: room.guest,
+      body: {},
+    }),
+  )
+  assert.equal(res.status, 200)
+  const data = await res.json()
+  assert.equal(data.status, 'ready')
+  assert.ok(data.connectionCard)
+  assert.equal(data.connectionCard.kind, 'cover_version')
+  assert.equal(data.connectionCard.title, 'Since U Been Gone')
+  assert.deepEqual(data.connectionCard.evidenceCitations, ['lb-1', 'lb-2'])
+  assert.match(data.connectionCard.description, /Since U Been Gone/i)
+  assert.match(data.connectionCard.description, /cover/i)
+
+  // With excludeKeys set to the linkKey, returns no_common_ground
+  const excludedRes = await stack.api(
+    makeRequest('/api/party/connections', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: room.guest,
+      body: { excludeKeys: [data.connectionCard.linkKey] },
+    }),
+  )
+  assert.equal(excludedRes.status, 200)
+  const excludedData = await excludedRes.json()
+  assert.equal(excludedData.status, 'no_common_ground')
+  assert.equal(excludedData.connectionCard, null)
+})
+
 // Phase 8 MU7: room session sharing and multi-participant consensus.
 test('POST /api/party/sharing lets joined members opt in and rejects non-members', async () => {
   const stack = setup({ handler: listeningHandler('ok') })

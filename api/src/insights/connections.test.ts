@@ -6,7 +6,7 @@ import {
   findCrossParticipantConnections,
   type ParticipantConnectionProfile,
 } from './connections.ts'
-import { connectionCardSchema, type Evidence, type RoomTrack } from '@encore/contracts'
+import { connectionCardSchema, type RoomTrack } from '@encore/contracts'
 
 const track = (
   overrides: Partial<RoomTrack> & Pick<RoomTrack, 'id' | 'title' | 'artist'>,
@@ -202,10 +202,7 @@ test('verified MusicBrainz cover link fixture connects Kelly Clarkson and A Day 
   assert.equal(forward[0]?.targetTrackId, 'sp-kelly-1')
   assert.equal(forward[0]?.connectedTrack.id, 'sp-adtr-1')
   assert.match(forward[0]?.description ?? '', /cover/i)
-  assert.equal(
-    forward[0]?.linkKey,
-    generateLinkKey('sp-kelly-1', 'sp-adtr-1', 'cover_version'),
-  )
+  assert.equal(forward[0]?.linkKey, generateLinkKey('sp-kelly-1', 'sp-adtr-1', 'cover_version'))
 
   const reverse = findTrackConnections(adtr, [kelly])
   assert.equal(reverse.length, 1)

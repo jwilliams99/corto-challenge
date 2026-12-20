@@ -20,6 +20,7 @@ import {
   listeningResponseSchema,
   musicalDnaSchema,
   trackConnectionSchema,
+  connectionCardSchema,
   partySchema,
   playFailureResponseSchema,
   playbackEventInputSchema,
@@ -63,7 +64,11 @@ import {
 import { extractFacts, verifyClaims } from './insights/verifier.ts'
 import { renderVerifiedReason } from './insights/renderer.ts'
 import { computeMusicalDna } from './insights/dna.ts'
-import { findTrackConnections } from './insights/connections.ts'
+import {
+  findTrackConnections,
+  findCrossParticipantConnections,
+  type ParticipantConnectionProfile,
+} from './insights/connections.ts'
 import { rankConsensusCandidates, type ConsensusContributor } from './insights/room-consensus.ts'
 import { createMetaBrainz, type MetaBrainzOptions } from './musicbrainz.ts'
 import {
@@ -953,19 +958,56 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             durationMs: 228000,
             genre: 'house',
           }
-          // Prefer a credit match fixture when the requested id is the night track.
-          const demoCurrent =
-            connectionRequest.currentTrackId === demoLinked.id
-              ? demoLinked
-              : {
-                  ...demoTarget,
-                  id: connectionRequest.currentTrackId,
-                  uri: `spotify:track:${connectionRequest.currentTrackId.replace(/[^A-Za-z0-9_-]/g, '') || 'demosp1'}`,
-                  artist: 'The Afterhours',
-                  title: 'Red Lights',
-                  genre: 'indie dance',
-                }
-          const demoPool = [demoLinked, demoTarget].filter((track) => track.id !== demoCurrent.id)
+          const demoKelly: RoomTrack = {
+            id: 'sp-kelly-1',
+            provider: 'spotify',
+            uri: 'spotify:track:spkelly1',
+            title: 'Since U Been Gone',
+            artist: 'Kelly Clarkson',
+            previewUrl: null,
+            durationMs: 188960,
+            genre: 'pop rock',
+          }
+          const demoAdtr: RoomTrack = {
+            id: 'sp-adtr-1',
+            provider: 'spotify',
+            uri: 'spotify:track:spadtr1',
+            title: 'Since U Been Gone',
+            artist: 'A Day to Remember',
+            previewUrl: null,
+            durationMs: 198000,
+            genre: 'post-hardcore',
+          }
+
+          let demoCurrent: RoomTrack
+          let demoPool: RoomTrack[]
+          if (
+            connectionRequest.currentTrackId === demoKelly.id ||
+            connectionRequest.currentTrackId === 'demo-kelly-1'
+          ) {
+            demoCurrent = demoKelly
+            demoPool = [demoAdtr, demoLinked, demoTarget]
+          } else if (
+            connectionRequest.currentTrackId === demoAdtr.id ||
+            connectionRequest.currentTrackId === 'demo-adtr-1'
+          ) {
+            demoCurrent = demoAdtr
+            demoPool = [demoKelly, demoLinked, demoTarget]
+          } else if (connectionRequest.currentTrackId === demoLinked.id) {
+            demoCurrent = demoLinked
+            demoPool = [demoTarget]
+          } else {
+            demoCurrent = {
+              ...demoTarget,
+              id: connectionRequest.currentTrackId,
+              uri: `spotify:track:${connectionRequest.currentTrackId.replace(/[^A-Za-z0-9_-]/g, '') || 'demosp1'}`,
+              artist: 'The Afterhours',
+              title: 'Red Lights',
+              genre: 'indie dance',
+            }
+            demoPool = [demoLinked, demoTarget].filter((track) => track.id !== demoCurrent.id)
+          }
+
           const demoConnections = findTrackConnections(demoCurrent, demoPool, excludeKeys)
           if (demoConnections.length === 0) {
             return Response.json({
@@ -1751,6 +1793,78 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         { mutedTrackIds },
       )
       return Response.json(roomConsensusSchema.parse(consensus))
+    }
+    // Phase 5 MU3: cross-participant unexpected connection discovery.
+    // Finds common ground (shared covers, cross-genre roots, artist credit matches)
+    // between room participants using only party-permitted evidence.
+    if (path === '/api/party/connections' && req.method === 'POST') {
+      const members = await invitationRepo.findMembershipsByRoom(room.id)
+      const parsedBody = (await readJson(req)) as { excludeKeys?: string[] } | null
+      const excludeKeys = Array.isArray(parsedBody?.excludeKeys) ? parsedBody.excludeKeys : []
+
+      const participants: ParticipantConnectionProfile[] = []
+      for (const member of members) {
+        const grant = partySharing.get(partySharingKey(room.id, member.accountId))
+        if (!grant || !grant.optedIn) continue
+        const connection = listening.get(member.accountId)
+
+        let listenbrainzEvidence: Evidence[] = []
+        if (connection && connection.shareForAi) {
+          try {
+            if (connection.username === 'evaluator-demo') {
+              listenbrainzEvidence = demoListenbrainzRecent.map((item) => ({
+                ...item,
+                source: 'listenbrainz' as const,
+              }))
+            } else {
+              listenbrainzEvidence = (await listenbrainzRecent(connection.username, fetcher)).map(
+                (item) => ({
+                  ...item,
+                  source: 'listenbrainz' as const,
+                }),
+              )
+            }
+          } catch {
+            listenbrainzEvidence = []
+          }
+          if (grant.itemKeys && grant.itemKeys.length > 0) {
+            const allowed = new Set(grant.itemKeys)
+            listenbrainzEvidence = listenbrainzEvidence.filter((item) => allowed.has(item.id))
+          }
+        }
+
+        let trackPlayGenres: string[] = []
+        try {
+          const plays = await trackPlayRepo.findByAccount(member.accountId, 50)
+          trackPlayGenres = [
+            ...new Set(
+              plays.map((p) => p.genre).filter((g): g is string => !!g && g !== 'unknown'),
+            ),
+          ]
+        } catch {
+          trackPlayGenres = []
+        }
+
+        participants.push({
+          participantId: member.accountId,
+          label: member.role === 'host' ? 'Host' : 'Guest',
+          optedIn: true,
+          listenbrainzEvidence,
+          trackPlayGenres,
+        })
+      }
+
+      const connectionCards = findCrossParticipantConnections(participants, excludeKeys)
+      if (connectionCards.length === 0) {
+        return Response.json({
+          status: 'no_common_ground',
+          connectionCard: null,
+        })
+      }
+      return Response.json({
+        status: 'ready',
+        connectionCard: connectionCardSchema.parse(connectionCards[0]),
+      })
     }
     return missing()
   }
