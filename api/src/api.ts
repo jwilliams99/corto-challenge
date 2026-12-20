@@ -13,8 +13,10 @@ import {
   connectionStatusSchema,
   createDjInputSchema,
   features,
+  insightRequestSchema,
   listenbrainzConsentSchema,
   listeningResponseSchema,
+  musicalDnaSchema,
   partySchema,
   playFailureResponseSchema,
   playbackEventInputSchema,
@@ -34,6 +36,7 @@ import {
   playSpotifyInputSchema,
   playerTokenResponseSchema,
   type Evidence,
+  type MusicalDna,
   type PlaybackActorClass,
   type PlaybackFailureReason,
   type PlayFailureResponse,
@@ -48,6 +51,7 @@ import {
 } from './dj/openrouter.ts'
 import { extractFacts, verifyClaims } from './insights/verifier.ts'
 import { renderVerifiedReason } from './insights/renderer.ts'
+import { computeMusicalDna } from './insights/dna.ts'
 import { createMetaBrainz, type MetaBrainzOptions } from './musicbrainz.ts'
 import {
   isPlayableRoomTrack,
@@ -153,6 +157,34 @@ const demoListenbrainzRecent = [
   { id: 'lb-1', title: 'Red Lights', artist: 'The Afterhours' },
   { id: 'lb-2', title: 'Low Orbit', artist: 'Astral Club' },
   { id: 'lb-3', title: 'Sun Room', artist: 'Mira Lane' },
+]
+// Demo Musical DNA uses verified local fixtures with explicit genres so the
+// evaluator path never calls providers for private insight computation.
+const demoMusicalDnaPlays = [
+  {
+    trackId: 'lb-1',
+    title: 'Red Lights',
+    artist: 'The Afterhours',
+    genre: 'indie dance',
+  },
+  {
+    trackId: 'demo-night-1',
+    title: 'Two Past Midnight',
+    artist: 'The Afterhours',
+    genre: 'house',
+  },
+  {
+    trackId: 'lb-2',
+    title: 'Low Orbit',
+    artist: 'Astral Club',
+    genre: 'synth',
+  },
+  {
+    trackId: 'lb-3',
+    title: 'Sun Room',
+    artist: 'Mira Lane',
+    genre: 'disco',
+  },
 ]
 // MU0d: demo playlist snapshots are local fixtures, so evaluator demo mode
 // never calls Spotify for playlist sync, browse or seeding.
@@ -818,6 +850,78 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         return Response.json({ deleted: true })
       }
       return missing()
+    }
+    // Phase 8 MU2: private Musical DNA insight. Identity and permitted evidence
+    // are resolved server-side; the body carries only the insight kind.
+    if (path === '/api/insights' && req.method === 'POST') {
+      if (!isJson(req)) return error(415, 'Send JSON')
+      const parsed = insightRequestSchema.safeParse(await readJson(req))
+      if (!parsed.success) return error(400, 'Invalid insight request')
+      if (parsed.data.kind !== 'dna') return error(400, 'Unsupported insight kind')
+
+      const demoAccount = isDemoAccount(account)
+      const origin = demoAccount ? 'demo' : 'connected'
+      const connection = listening.get(account.id)
+      if (!connection || !connection.shareForAi) {
+        return Response.json({
+          status: 'consent_required',
+          origin,
+          method: 'none',
+          dna: null,
+        })
+      }
+
+      let evidence: Evidence[]
+      let trackPlays: {
+        trackId: string
+        title: string
+        artist: string
+        genre?: string
+      }[] = []
+
+      if (demoAccount || connection.username === 'evaluator-demo') {
+        evidence = demoListenbrainzRecent.map((item) => ({
+          ...item,
+          source: 'listenbrainz' as const,
+        }))
+        trackPlays = demoMusicalDnaPlays
+      } else {
+        try {
+          evidence = (await listenbrainzRecent(connection.username, fetcher)).map((item) => ({
+            ...item,
+            source: 'listenbrainz' as const,
+          }))
+        } catch {
+          return Response.json({
+            status: 'unavailable',
+            origin,
+            method: 'none',
+            dna: null,
+          })
+        }
+        try {
+          const plays = await trackPlayRepo.findByAccount(account.id, 50)
+          // track_plays stores track id + genre only; contribute genre-bearing
+          // rows without inventing artist credits (empty artist is ignored by
+          // unique-artist and pattern extraction).
+          trackPlays = plays.map((play) => ({
+            trackId: play.trackId,
+            title: play.trackId,
+            artist: '',
+            genre: play.genre,
+          }))
+        } catch {
+          trackPlays = []
+        }
+      }
+
+      const dna: MusicalDna = musicalDnaSchema.parse(computeMusicalDna(evidence, trackPlays))
+      return Response.json({
+        status: 'ready',
+        origin,
+        method: 'rules',
+        dna,
+      })
     }
     if (!path.startsWith('/api/party')) return missing()
     if (req.method === 'POST' && !isJson(req)) return error(415, 'Send JSON')

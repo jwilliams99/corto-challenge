@@ -2812,3 +2812,122 @@ test('recommendation: no unverified claims reach the API response when real-song
   assert.equal(data.source, 'fallback')
   assert.equal(data.reason.includes('Hallucinated claim'), false)
 })
+
+// Phase 8 MU2: private Musical DNA insight endpoint.
+test('POST /api/insights requires authentication', async () => {
+  const stack = setup()
+  const unauthenticated = await stack.api(
+    makeRequest('/api/insights', { method: 'POST', body: { kind: 'dna' } }),
+  )
+  assert.equal(unauthenticated.status, 401)
+  assert.deepEqual(await unauthenticated.json(), {
+    error: 'Sign in with Spotify to use Encore',
+  })
+})
+
+test('POST /api/insights requires ListenBrainz sharing consent for Musical DNA', async () => {
+  const stack = setup({ handler: listeningHandler('ok') })
+  const { sessionCookie } = await signIn(stack, 'dna-consent')
+
+  const notConnected = await stack.api(
+    makeRequest('/api/insights', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { kind: 'dna' },
+    }),
+  )
+  assert.equal(notConnected.status, 200)
+  assert.deepEqual(await notConnected.json(), {
+    status: 'consent_required',
+    origin: 'connected',
+    method: 'none',
+    dna: null,
+  })
+
+  await connectListenBrainz(stack, sessionCookie, true)
+  const sharingOff = await stack.api(
+    makeRequest('/api/listening/listenbrainz', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { shareForAi: false },
+    }),
+  )
+  assert.equal((await sharingOff.json()).shareForAi, false)
+
+  const consentRequired = await stack.api(
+    makeRequest('/api/insights', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { kind: 'dna' },
+    }),
+  )
+  assert.equal(consentRequired.status, 200)
+  assert.deepEqual(await consentRequired.json(), {
+    status: 'consent_required',
+    origin: 'connected',
+    method: 'none',
+    dna: null,
+  })
+})
+
+test('POST /api/insights returns verified Musical DNA when sharing is permitted', async () => {
+  const stack = setup({ handler: listeningHandler('ok') })
+  const { sessionCookie } = await signIn(stack, 'dna-ready')
+  await connectListenBrainz(stack, sessionCookie, true)
+
+  const invalid = await stack.api(
+    makeRequest('/api/insights', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { kind: 'connection' },
+    }),
+  )
+  assert.equal(invalid.status, 400)
+
+  const response = await stack.api(
+    makeRequest('/api/insights', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { kind: 'dna' },
+    }),
+  )
+  assert.equal(response.status, 200)
+  const body = await response.json()
+  assert.equal(body.status, 'ready')
+  assert.equal(body.origin, 'connected')
+  assert.equal(body.method, 'rules')
+  assert.ok(body.dna)
+  assert.equal(body.dna.totalTracks, 2)
+  assert.equal(body.dna.uniqueArtists, 2)
+  assert.ok(Array.isArray(body.dna.topGenres))
+  assert.ok(Array.isArray(body.dna.patterns))
+  // Two distinct artists with one track each: descriptive summary only.
+  assert.deepEqual(body.dna.patterns, [])
+})
+
+test('POST /api/insights returns simulated Musical DNA in evaluator demo mode', async () => {
+  const stack = setup()
+  const demoResponse = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
+  assert.equal(demoResponse.status, 302)
+  const sessionCookie = readCookie(demoResponse, 'encore_session')!
+  assert.ok(sessionCookie)
+
+  const response = await stack.api(
+    makeRequest('/api/insights', {
+      method: 'POST',
+      cookie: sessionCookie,
+      body: { kind: 'dna' },
+    }),
+  )
+  assert.equal(response.status, 200)
+  const body = await response.json()
+  assert.equal(body.status, 'ready')
+  assert.equal(body.origin, 'demo')
+  assert.equal(body.method, 'rules')
+  assert.ok(body.dna)
+  assert.ok(body.dna.totalTracks >= 2)
+  assert.ok(body.dna.uniqueArtists >= 2)
+  const kinds = body.dna.patterns.map((pattern: { kind: string }) => pattern.kind)
+  assert.ok(kinds.includes('repeated_artist'))
+  assert.ok(kinds.includes('genre_breadth'))
+})

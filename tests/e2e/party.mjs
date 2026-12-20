@@ -65,6 +65,8 @@ const apiFetcher = async (input, init) => {
       payload: {
         listens: [
           { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+          // Second Afterhours listen unlocks the repeated_artist Musical DNA pattern.
+          { track_metadata: { track_name: 'Two Past Midnight', artist_name: 'The Afterhours' } },
           { track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' } },
         ],
       },
@@ -416,6 +418,15 @@ try {
   await hostPage.getByText('AI sharing off').waitFor()
   await hostPage.getByRole('button', { name: 'Enable AI sharing' }).click()
   await hostPage.getByText('ListenBrainz connected with AI sharing on.').waitFor()
+  // Phase 8 MU2: Musical DNA card renders once sharing is permitted.
+  await hostPage.getByRole('heading', { name: 'Musical DNA' }).waitFor()
+  await hostPage.getByText(/Discovery posture:/).waitFor()
+  await hostPage.getByText(/Artist "The Afterhours" appears across/).waitFor()
+  await hostPage.getByRole('button', { name: 'Why?' }).first().click()
+  await hostPage
+    .locator('.dna-contributing-tracks')
+    .getByText(/Red Lights/)
+    .waitFor()
 
   await hostPage.locator('nav').getByRole('button', { name: 'Concerts', exact: true }).click()
   await hostPage.getByRole('heading', { name: 'Concerts' }).waitFor()
@@ -765,6 +776,22 @@ try {
   await demoPage.getByText('AI sharing on').waitFor()
   await demoPage.locator('.listen-list').getByText('Red Lights').waitFor()
   await demoPage.getByRole('button', { name: 'Disable AI sharing' }).waitFor()
+  // Phase 8 MU2: evaluator demo surfaces posture, genre pills and verified patterns.
+  await demoPage.getByRole('heading', { name: 'Musical DNA' }).waitFor()
+  await demoPage.getByText(/Discovery posture:/).waitFor()
+  await demoPage
+    .locator('.dna-genre-pill')
+    .getByText(/indie dance/)
+    .waitFor()
+  await demoPage.locator('.dna-genre-pill').getByText(/house/).waitFor()
+  await demoPage
+    .getByText('Artist "The Afterhours" appears across 2 tracks in this sample.')
+    .waitFor()
+  await demoPage.getByRole('button', { name: 'Why?' }).first().click()
+  await demoPage
+    .locator('.dna-contributing-tracks')
+    .getByText(/Red Lights/)
+    .waitFor()
 
   // MU0d: demo playlist browse-and-seed journey — sync, browse with
   // attribution, seed a room, queue a second track, then delete everything
