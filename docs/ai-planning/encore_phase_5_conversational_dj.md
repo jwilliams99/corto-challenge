@@ -341,16 +341,16 @@ takes the next free number, recording the actual name in its evidence.
 
 - PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### ⚪ 📈 MU0e · Actor-attributed playback telemetry
+### 🟡 📈 MU0e · Actor-attributed playback telemetry
 
 ### Status
 
-⚪ Not Started
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P5.0e
-  Status: ⚪ Not Started
+  Status: ⏳ In Progress
   Implementation action: Create reversible migration `0007_playback_events` and `PlaybackEventRepository` implementing one canonical playback-event schema extending the `dj_track_events` pattern: event kind (play, pause, resume, skip, volume, queue-add, request, accept, skip-suggestion), acting account, server-derived actor class (host, guest, DJ), room binding, track reference and timestamp; add the telemetry API surface; retention limits and deletion controls consistent with the privacy invariant (user-facing deletion plus room-scoped purge on party close); keep party telemetry separate from private listening history; DJ-actor emission points are wired in MU2, manipulation emission points in MU0c.
   Verification action: Migration reversibility tests (up, rollback, re-run in an isolated schema); actor-attribution tests asserting the actor class is server-derived (client-asserted classes rejected); scope-leak tests (users read/delete only their own events); retention/deletion unit tests; `npm run check`.
   Evidence: pending
