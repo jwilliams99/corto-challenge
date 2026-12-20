@@ -126,19 +126,19 @@ provider access in `api/src/providers/`, and rendering in small `ui/app/` compon
 
 Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioritised to Roadmap Register). One branch and one PR per active merge unit (`plan/encore/p8-<mu>-<short-name>`). All active units start at 📝 Pending Approval. Each unit below satisfies the mandatory `Status`, `Implementation steps`, `Validation boundary`, and `Merge boundary` structure. Start from the merged predecessor per repository conventions.
 
-### 🟡 🔍 MU1 · Verify claims against the selected track
+### 🟢 🔍 MU1 · Verify claims against the selected track
 
 ### Status
 
-🟡 In Progress
+🟢 Complete
 
 ### Implementation steps
 
 - Step: P8.1
-  Status: 🧪 Testing
+  Status: ✅ Complete
   Implementation action: Create `api/src/insights/verifier.ts` and `api/src/insights/renderer.ts`. Define shared types in `shared/src/index.ts`: `factSchema` (`artist_credit_match`, `genre_bridge`, `artist_track_count`), `Fact`, `modelProposalSchema`, and `VerificationResult`. In `extractFacts()`, inspect the proposed candidate `RoomTrack` against the permitted `Evidence[]` set and extract deterministic ground-truth facts with opaque IDs (`f1`, `f2`, etc.). In `verifyClaims()`, validate that model proposals cite only real, eligible `factIds` and that the cited facts support the proposed relationship. In `renderVerifiedReason()`, construct the user-facing explanation strictly from verified facts and room metadata, never echoing raw unchecked model prose. Wire the verifier into `recommendNext` (`api/src/dj/openrouter.ts`) and `/api/party/recommendation` (`api/src/api.ts`). If a proposal contains unverified claims (e.g. claiming _Sun Room_ shares an artist credit with _Red Lights_), drop the proposal and fall back safely to deterministic genre-affinity rotation (`fallbackRecommendation`).
   Verification action: In `api/src/insights/verifier.test.ts`, `api/src/dj/dj.test.ts`, and `api/src/api.test.ts`, write red-first tests covering: (1) worked example true-positive credit match, (2) false-positive credit rejection where evidence ID exists but artist differs, (3) reversed genre bridges, (4) refreshed `lb-1` evidence, (5) unknown/invented fact IDs, (6) duplicate fact citations, (7) muted tracks, (8) stale revisions, and (9) consent withdrawal during inference. Assert every rendered sentence is independently reproducible and false claims never reach the UI; `npm run check`.
-  Evidence: api/src/insights/verifier.ts and renderer.ts implemented with factSchema, modelProposalSchema, and verificationResultSchema in shared/src/index.ts; extractFacts scopes fact IDs to candidate tracks (f-${candidate.id}-${seq}) to eliminate namespace collisions (#169); extracts genre_bridge facts connecting candidate and current track genres (#170); recommendNext in api/src/dj/openrouter.ts and POST /api/party/recommendation in api/src/api.ts wired with deterministic fact checking, preserving model-cited factIds (#167), and server-side reason rendering; ungrounded relationship claims safely fall back to genre-affinity fallbackRecommendation; red-first commit 9b9c013; 211 tests passing cleanly across 25 test files, Playwright e2e green exercising verified model recommendations and announcement presentation.
+  Evidence: PR #165 merged to main (merge commit 2aa404e8d389a05b2a0fb11ba90ce4a33cb24e6c); 230/230 unit/integration tests passing; Playwright E2E green; red demonstration verified at 9b9c013.
 
 ### Validation boundary
 
@@ -148,18 +148,18 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 ### Merge boundary
 
-- PR merged to `main`. Record PR number and merge commit hash at completion.
+- PR #165 merged to main (merge commit 2aa404e8d389a05b2a0fb11ba90ce4a33cb24e6c).
 
-### 📝 🧬 MU2 · Musical DNA for one listener
+### 🟡 🧬 MU2 · Musical DNA for one listener
 
 ### Status
 
-📝 Pending Approval
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P8.2
-  Status: 📝 Pending Approval
+  Status: ⏳ In Progress
   Implementation action: Create `api/src/insights/dna.ts`. Export `musicalDnaSchema`, `MusicalDna`, and `insightRequestSchema` in `shared/src/index.ts`. In `computeMusicalDna()`, combine the listener's current permitted ListenBrainz snapshot with account-scoped Encore in-app `track_plays` history. Compute deterministic summary metrics: distinct tracks, distinct artists, top genre distribution, and verified patterns (e.g. repeated artist across different styles, repeated artist frequency). In `api/src/api.ts`, add endpoint `POST /api/insights` handling `{ kind: 'dna' }`, returning the verified Musical DNA payload with `status` (`ready` | `insufficient_data` | `consent_required`), `origin` (`demo` | `connected`), and verified pattern claims. In `ui/app/page.tsx` and `ui/app/style.css`, add a dedicated "Musical DNA" card within the Listening view displaying discovery posture, genre distribution pills, and pattern cards with an expandable "Why?" drawer showing contributing tracks. Keep computation ephemeral in memory; no database migration required.
   Verification action: Add unit tests in `api/src/insights/dna.test.ts` for empty samples, single-track samples (descriptive fact only, no pattern), two-track single-artist patterns, and mixed-provider inputs; add API tests in `api/src/api.test.ts` for authentication, consent enforcement, and demo-mode simulated insights; add Playwright E2E test in `tests/e2e/party.mjs` asserting Musical DNA renders in the Listening tab with evidence inspection; `npm run check`.
   Evidence: pending
@@ -198,16 +198,16 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 - PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### 📝 📊 MU4 · Measure what the model adds
+### 🟡 📊 MU4 · Measure what the model adds
 
 ### Status
 
-📝 Pending Approval
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P8.4
-  Status: 📝 Pending Approval
+  Status: ⏳ In Progress
   Implementation action: Create evaluation harness directory `tests/fixtures/insights/` containing synthetic frozen JSON benchmark cases. Create runner script `scripts/evaluate-dj.mjs` and register `"eval:dj": "node scripts/evaluate-dj.mjs"` in `package.json`. Each test fixture defines: goal (e.g. "same credit, different genre"), permitted evidence, candidate room tracks, current track, preset/custom DJ brief, active mutes, acceptable outcomes, forbidden claims, and expected failure modes. Implement three baseline evaluators: (1) `fallbackRotation` (genre-affinity heuristic), (2) Simple preference score (heuristic counting artist credit and genre matches), and (3) Constrained LLM with verifier. Compute scorecard reporting: validity rate, safety pass rate (must be 100%), paired win/tie/loss rate against heuristics, latency percentiles (median, p95, max), token consumption, and cost estimates. Enforce the adoption rule: model is adopted only if it beats the stronger heuristic on more paired cases than it loses with zero safety failures.
   Verification action: Run `npm run eval:dj` offline; assert runner executes with zero external network calls; verify oracles across worked examples, modified credits, edge cases (empty, duplicates, revoked grants, prompt injections, timeouts, mutes); assert zero unsupported displayed claims; verify that synthetic failures are recorded honestly; `npm run check`.
   Evidence: pending
