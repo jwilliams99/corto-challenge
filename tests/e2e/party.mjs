@@ -396,7 +396,9 @@ try {
   await hostPage.getByText('Model insight · grounded evidence').waitFor()
   await hostPage.getByText('Builds from your shared ListenBrainz evidence.').waitFor()
   await hostPage.getByText('Evidence: lb-1').waitFor()
-  await hostPage.getByText('Resolved on Spotify').waitFor()
+  // MU0c added a hero attribution badge with the same text; scope this
+  // assertion to the recommendation card it belongs to.
+  await hostPage.locator('.recommendation').getByText('Resolved on Spotify').waitFor()
   assert.equal(
     modelBody.includes('Spotify Song'),
     false,
