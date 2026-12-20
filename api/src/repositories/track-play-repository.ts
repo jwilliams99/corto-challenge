@@ -5,7 +5,7 @@ export type TrackPlayRecord = {
   id: string
   accountId: string
   trackId: string
-  source: 'catalogue' | 'request' | 'recommendation'
+  source: 'host' | 'request' | 'recommendation'
   genre: string
   playedAt: string
 }
@@ -19,7 +19,7 @@ export interface TrackPlayRepository {
   recordPlay(
     accountId: string,
     trackId: string,
-    source: 'catalogue' | 'request' | 'recommendation',
+    source: 'host' | 'request' | 'recommendation',
     genre: string,
   ): Promise<TrackPlayRecord>
   findByAccount(accountId: string, limit?: number): Promise<TrackPlayRecord[]>
@@ -36,7 +36,7 @@ export class KnexTrackPlayRepository implements TrackPlayRepository {
   async recordPlay(
     accountId: string,
     trackId: string,
-    source: 'catalogue' | 'request' | 'recommendation',
+    source: 'host' | 'request' | 'recommendation',
     genre: string,
   ): Promise<TrackPlayRecord> {
     const id = randomBytes(16).toString('base64url')
@@ -54,7 +54,7 @@ export class KnexTrackPlayRepository implements TrackPlayRepository {
       id: String(row.id),
       accountId: String(row.account_id),
       trackId: String(row.track_id),
-      source: row.source as 'catalogue' | 'request' | 'recommendation',
+      source: row.source as 'host' | 'request' | 'recommendation',
       genre: String(row.genre),
       playedAt: new Date(row.played_at).toISOString(),
     }
@@ -70,7 +70,7 @@ export class KnexTrackPlayRepository implements TrackPlayRepository {
       id: String(row.id),
       accountId: String(row.account_id),
       trackId: String(row.track_id),
-      source: row.source as 'catalogue' | 'request' | 'recommendation',
+      source: row.source as 'host' | 'request' | 'recommendation',
       genre: String(row.genre),
       playedAt: new Date(row.played_at).toISOString(),
     }))
@@ -98,7 +98,7 @@ export class InMemoryTrackPlayRepository implements TrackPlayRepository {
   async recordPlay(
     accountId: string,
     trackId: string,
-    source: 'catalogue' | 'request' | 'recommendation',
+    source: 'host' | 'request' | 'recommendation',
     genre: string,
   ): Promise<TrackPlayRecord> {
     const record: TrackPlayRecord = {
