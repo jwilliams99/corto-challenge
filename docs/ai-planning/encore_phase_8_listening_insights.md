@@ -3,9 +3,9 @@
 | Planning record | Value                                   |
 | --------------- | --------------------------------------- |
 | Created         | 19 December 2026 (Australia/Sydney)     |
-| Phase status    | 🔵 Not Started                          |
-| Approved by     | Pending                                 |
-| Approved date   | Pending                                 |
+| Phase status    | 🟡 In Progress                          |
+| Approved by     | Jason Williams                          |
+| Approved date   | 20 December 2026 (Australia/Sydney)     |
 | Completed       | Pending                                 |
 | Parent          | [Encore implementation plan](encore.md) |
 
@@ -126,16 +126,16 @@ provider access in `api/src/providers/`, and rendering in small `ui/app/` compon
 
 Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioritised to Roadmap Register). One branch and one PR per active merge unit (`plan/encore/p8-<mu>-<short-name>`). All active units start at 📝 Pending Approval. Each unit below satisfies the mandatory `Status`, `Implementation steps`, `Validation boundary`, and `Merge boundary` structure. Start from the merged predecessor per repository conventions.
 
-### 📝 🔍 MU1 · Verify claims against the selected track
+### 🟡 🔍 MU1 · Verify claims against the selected track
 
 ### Status
 
-📝 Pending Approval
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P8.1
-  Status: 📝 Pending Approval
+  Status: ⏳ In Progress
   Implementation action: Create `api/src/insights/verifier.ts` and `api/src/insights/renderer.ts`. Define shared types in `shared/src/index.ts`: `factSchema` (`artist_credit_match`, `genre_bridge`, `artist_track_count`), `Fact`, `modelProposalSchema`, and `VerificationResult`. In `extractFacts()`, inspect the proposed candidate `RoomTrack` against the permitted `Evidence[]` set and extract deterministic ground-truth facts with opaque IDs (`f1`, `f2`, etc.). In `verifyClaims()`, validate that model proposals cite only real, eligible `factIds` and that the cited facts support the proposed relationship. In `renderVerifiedReason()`, construct the user-facing explanation strictly from verified facts and room metadata, never echoing raw unchecked model prose. Wire the verifier into `recommendNext` (`api/src/dj/openrouter.ts`) and `/api/party/recommendation` (`api/src/api.ts`). If a proposal contains unverified claims (e.g. claiming _Sun Room_ shares an artist credit with _Red Lights_), drop the proposal and fall back safely to deterministic genre-affinity rotation (`fallbackRecommendation`).
   Verification action: In `api/src/insights/verifier.test.ts`, `api/src/dj/dj.test.ts`, and `api/src/api.test.ts`, write red-first tests covering: (1) worked example true-positive credit match, (2) false-positive credit rejection where evidence ID exists but artist differs, (3) reversed genre bridges, (4) refreshed `lb-1` evidence, (5) unknown/invented fact IDs, (6) duplicate fact citations, (7) muted tracks, (8) stale revisions, and (9) consent withdrawal during inference. Assert every rendered sentence is independently reproducible and false claims never reach the UI; `npm run check`.
   Evidence: pending
@@ -305,7 +305,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 | Evidence required                                        | Merge unit | Current state        |
 | -------------------------------------------------------- | ---------- | -------------------- |
-| Fact-checking verifier rejects false artist/genre claims | MU1        | 📝 Pending Approval  |
+| Fact-checking verifier rejects false artist/genre claims | MU1        | 🟡 In Progress       |
 | Musical DNA private insight in Listening view            | MU2        | 📝 Pending Approval  |
 | Verified unexpected connection discovery                 | MU3        | 📝 Pending Approval  |
 | Offline DJ evaluation harness and frozen benchmarks      | MU4        | 📝 Pending Approval  |
