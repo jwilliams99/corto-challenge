@@ -477,3 +477,51 @@ test('migration 0006 creates room_tracks table reversibly', async () => {
     await closeDb()
   }
 })
+
+test('migration 0008 creates playback_events table reversibly', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0008_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+
+  try {
+    await testDb.migrate.latest()
+
+    assert.equal(
+      await testDb.schema.hasTable('playback_events'),
+      true,
+      'playback_events table must exist',
+    )
+    for (const col of [
+      'id',
+      'room_id',
+      'account_id',
+      'actor_class',
+      'track_id',
+      'kind',
+      'created_at',
+    ]) {
+      assert.equal(
+        await testDb.schema.hasColumn('playback_events', col),
+        true,
+        `playback_events.${col} must exist`,
+      )
+    }
+
+    // Rollback drops the table cleanly
+    await testDb.migrate.rollback()
+    assert.equal(await testDb.schema.hasTable('playback_events'), false)
+
+    // Re-running migration recreates it
+    await testDb.migrate.latest()
+    assert.equal(await testDb.schema.hasTable('playback_events'), true)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
