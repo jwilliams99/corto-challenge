@@ -20,6 +20,12 @@ export interface ChatMessageRepository {
     options?: { sinceMs?: number; limit?: number },
   ): Promise<DjChatMessage[]>
   findById(id: string, includeDeleted?: boolean): Promise<DjChatMessage | null>
+  /**
+   * Stub for future message edit functionality.
+   * Invariant: Must reject or refuse mutation if the message has been soft-deleted (deleted_at IS NOT NULL).
+   * No HTTP route exists yet in MU1b.
+   */
+  updateMessage?(messageId: string, accountId: string, text: string): Promise<DjChatMessage | null>
   deleteMessage(messageId: string, accountId: string): Promise<boolean>
   deleteByRoom(roomId: string): Promise<number>
   deleteByAccountInRoom(roomId: string, accountId: string): Promise<number>
@@ -152,6 +158,15 @@ export class KnexChatMessageRepository implements ChatMessageRepository {
     return row ? mapChatMessageRow(row) : null
   }
 
+  async updateMessage(
+    _messageId: string,
+    _accountId: string,
+    _text: string,
+  ): Promise<DjChatMessage | null> {
+    // Future edit route implementation invariant: refuse mutation if soft-deleted
+    throw new Error('Message edit is not implemented in MU1b')
+  }
+
   async deleteMessage(messageId: string, accountId: string): Promise<boolean> {
     const row = await this.db('chat_messages').where({ id: messageId }).first()
     if (!row) return false
@@ -281,6 +296,15 @@ export class InMemoryChatMessageRepository implements ChatMessageRepository {
     if (!msg) return null
     const { deletedAt: _, ...rest } = msg
     return { ...rest, mentions: [...rest.mentions] }
+  }
+
+  async updateMessage(
+    _messageId: string,
+    _accountId: string,
+    _text: string,
+  ): Promise<DjChatMessage | null> {
+    // Future edit route implementation invariant: refuse mutation if soft-deleted
+    throw new Error('Message edit is not implemented in MU1b')
   }
 
   async deleteMessage(messageId: string, accountId: string): Promise<boolean> {
