@@ -129,6 +129,10 @@ import {
   type ChatMessageRepository,
   InMemoryChatMessageRepository,
 } from './repositories/chat-message-repository.ts'
+import {
+  type ListeningEventRepository,
+  InMemoryListeningEventRepository,
+} from './repositories/listening-event-repository.ts'
 import type { Auth } from './auth.ts'
 import { isTrustedOrigin } from './auth.ts'
 import { prunePendingStates } from './oauth.ts'
@@ -165,6 +169,7 @@ export type ApiOptions = {
   playbackEventRepo?: PlaybackEventRepository
   playlistRepo?: PlaylistRepository
   chatMessageRepo?: ChatMessageRepository
+  listeningEventRepo?: ListeningEventRepository
   // Process-local stores are injectable so their sweep behaviour is testable
   // (#159, #162); production callers use the defaults.
   playerTokenBuckets?: Map<string, PlayerTokenBucket>
@@ -364,6 +369,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const playlistRepo = options.playlistRepo ?? new InMemoryPlaylistRepository()
   const chatMessageRepo =
     options.chatMessageRepo ?? new InMemoryChatMessageRepository(roomRepo, invitationRepo)
+  const listeningEventRepo = options.listeningEventRepo ?? new InMemoryListeningEventRepository()
+  void listeningEventRepo
   const listening = new Map<string, ListeningConnection>()
   const partySharing = new Map<string, PartySharingGrant>()
   const initializedDemoAccounts = new Set<string>()

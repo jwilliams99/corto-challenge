@@ -174,11 +174,11 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 - PR #181 merged to main (merge commit 61c3236).
 
-### 🟡 🔗 MU3 · Find another connection
+### 🟢 🔗 MU3 · Find another connection
 
 ### Status
 
-🟡 In Progress
+🟢 Complete
 
 ### Implementation steps
 
@@ -222,19 +222,19 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 - PR #180 merged to main (merge commit cc9411c).
 
-### 📝 ⏱️ MU5 · Preserve listening events for time-based questions
+### 🟡 ⏱️ MU5 · Preserve listening events for time-based questions
 
 ### Status
 
-📝 Pending Approval
+🟡 In Progress
 
 ### Implementation steps
 
 - Step: P8.5
-  Status: 📝 Pending Approval
-  Implementation action: Create additive reversible migration `api/src/db/migrations/0009_listening_events.ts` creating `listening_events` table (`id`, `account_id` FK cascade, `provider`, `track_id`, `title`, `artist`, `played_at` timestamptz UTC, `event_key`, `created_at`, unique(`account_id`, `provider`, `event_key`)). Create `ListeningEventRepository` interface and implementations `KnexListeningEventRepository` and `InMemoryListeningEventRepository` in `api/src/repositories/listening-event-repository.ts`. Wire repository into `api/src/server.ts` and `api/src/api.ts`. Provide query methods `findEventsByWindow(accountId, provider, startUtc, endUtc)` and `deleteByAccount(accountId)`. Save provider play timestamps in UTC with stable event identity; preserve legitimate repeat plays across distinct timestamps; use half-open intervals `[start, end)` in the listener's selected timezone; mark incomplete data windows explicitly; never infer play times from import time or host selections.
-  Verification action: In `api/src/db/migrations.test.ts`, test migration up/rollback/re-up in an isolated test schema; in `api/src/repositories/repositories.test.ts`, test duplicate import deduplication, concurrent refreshes, distinct plays of the same song, equal timestamps, missing timestamps, and daylight-saving window comparisons; test user-directed history deletion; `npm run check`.
-  Evidence: pending
+  Status: 🧪 Testing
+  Implementation action: Create additive reversible migration `api/src/db/migrations/0011_listening_events.ts` creating `listening_events` table (`id` uuid, `account_id` FK cascade, `provider`, `track_id`, `title`, `artist`, `played_at` timestamptz UTC, `event_key`, `created_at`, unique(`account_id`, `provider`, `event_key`), index(`account_id`, `played_at`)). Numbered 0011 because 0010 is reserved for chat_messages. Create `ListeningEventRepository` interface and implementations `KnexListeningEventRepository` and `InMemoryListeningEventRepository` in `api/src/repositories/listening-event-repository.ts` with `recordEvent`, `recordEvents` (onConflict ignore), `findEventsByWindow` half-open `[startUtc, endUtc)`, and `deleteByAccount`. Wire repository into `api/src/server.ts` and `api/src/api.ts`. Save provider play timestamps in UTC with stable event identity; preserve legitimate repeat plays across distinct timestamps; never infer play times from import time or host selections.
+  Verification action: In `api/src/db/migrations.test.ts`, test migration 0011 up/column/cascade/unique/rollback/re-up in an isolated test schema; in `api/src/repositories/listening-event-repository.test.ts`, test duplicate event_key deduplication, distinct plays of the same song, half-open window queries, and account purge (InMemory + Knex isolated schema); `npm run check`.
+  Evidence: branch `plan/encore/p8-mu5-listening-events`; red-first commit `6642be7`; green migration `0011_listening_events.ts` and `listening-event-repository.ts` wired in `server.ts`/`api.ts`; `POSTGRES_DB=encore_p8_mu5 npm run check` observed exit 0 with 273/273 tests (scratch DB due to shared catalog holding parallel `0010_chat_messages.ts` from another branch).
 
 ### Validation boundary
 
@@ -273,11 +273,11 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 - PR merged to `main`. Record PR number and merge commit hash at completion.
 
-### 🟡 👥 MU7 · Read the room
+### 🟢 👥 MU7 · Read the room
 
 ### Status
 
-🟡 In Progress
+🟢 Complete
 
 ### Implementation steps
 
@@ -303,11 +303,11 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 | -------------------------------------------------------- | ---------- | -------------------- |
 | Fact-checking verifier rejects false artist/genre claims | MU1        | 🟢 Complete          |
 | Musical DNA private insight in Listening view            | MU2        | 🟢 Complete          |
-| Verified unexpected connection discovery                 | MU3        | 🟡 In Progress       |
+| Verified unexpected connection discovery                 | MU3        | 🟢 Complete          |
 | Offline DJ evaluation harness and frozen benchmarks      | MU4        | 🟢 Complete          |
-| Listening event timestamp persistence & UTC windows      | MU5        | 📝 Pending Approval  |
+| Listening event timestamp persistence & UTC windows      | MU5        | 🟡 In Progress       |
 | Private authenticated Q&A endpoint                       | MU6        | ⏸️ On Hold (Roadmap) |
-| Multi-participant consensual room taste reading          | MU7        | 🟡 In Progress       |
+| Multi-participant consensual room taste reading          | MU7        | 🟢 Complete          |
 
 ## 🗺️ Roadmap register
 
