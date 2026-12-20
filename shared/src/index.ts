@@ -386,6 +386,11 @@ export const CHAT_RATE_LIMIT_PER_MINUTE = 30
 // from it).
 export const PRESENCE_SETTLE_GRACE_MS = 5000
 
+// MU1b: chat persistence, retention limits and per-room message caps.
+export const CHAT_MESSAGE_RETENTION_MS = 24 * 60 * 60 * 1000
+export const MAX_CHAT_MESSAGES_PER_ROOM = 100
+export const MAX_CHAT_MESSAGES_PER_PAGE = 100
+
 export const djChatSenders = ['human', 'dj'] as const
 export type DjChatSender = (typeof djChatSenders)[number]
 

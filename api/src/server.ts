@@ -24,6 +24,7 @@ import {
 } from './repositories/library-telemetry-repository.ts'
 import { KnexPlaybackEventRepository } from './repositories/playback-event-repository.ts'
 import { KnexPlaylistRepository } from './repositories/playlist-repository.ts'
+import { KnexChatMessageRepository } from './repositories/chat-message-repository.ts'
 
 export type ServerOptions = {
   db?: Knex
@@ -61,6 +62,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   const mutedTrackRepo = new KnexMutedTrackRepository(db)
   const playbackEventRepo = new KnexPlaybackEventRepository(db)
   const playlistRepo = new KnexPlaylistRepository(db)
+  const chatMessageRepo = new KnexChatMessageRepository(db)
 
   const auth = createAuth({
     clientId: process.env.SPOTIFY_CLIENT_ID ?? '',
@@ -82,6 +84,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     mutedTrackRepo,
     playbackEventRepo,
     playlistRepo,
+    chatMessageRepo,
     openRouter: {
       apiKey: process.env.OPENROUTER_API_KEY ?? '',
       model: process.env.OPENROUTER_MODEL ?? '',
@@ -95,8 +98,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     },
   })
   // MU1: the WebSocket party chat transport shares this HTTP server through
-  // the upgrade hook; relay-only in this unit (no persistence, no DJ engine).
-  const partyChat = createPartyChat({ auth, roomRepo, invitationRepo })
+  // the upgrade hook; MU1b wires chat message persistence underneath it.
+  const partyChat = createPartyChat({ auth, roomRepo, invitationRepo, chatMessageRepo })
   const server = createEncoreServer(api, { onUpgrade: partyChat.handleUpgrade }) as RunningServer
   server.chat = partyChat
   const port = options.port ?? Number(process.env.PORT || 3000)

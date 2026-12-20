@@ -3,7 +3,9 @@ import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer } from 'ws'
 import {
+  CHAT_MESSAGE_RETENTION_MS,
   CHAT_RATE_LIMIT_PER_MINUTE,
+  MAX_CHAT_MESSAGES_PER_ROOM,
   MAX_HTTP_BODY_BYTES,
   PRESENCE_SETTLE_GRACE_MS,
   djChatMessageSchema,
@@ -16,6 +18,7 @@ import {
 import type { Auth } from './auth.ts'
 import type { RoomRepository } from './repositories/room-repository.ts'
 import type { InvitationRepository } from './repositories/invitation-repository.ts'
+import type { ChatMessageRepository } from './repositories/chat-message-repository.ts'
 
 // MU1: the app's first WebSocket surface — a room-scoped party chat transport.
 // Connections authenticate with the canonical session cookie (hashed-key
@@ -36,9 +39,12 @@ export type PartyChatOptions = {
   auth: Pick<Auth, 'current'>
   roomRepo: RoomRepository
   invitationRepo: InvitationRepository
+  chatMessageRepo?: ChatMessageRepository
   clock?: () => number
   presenceGraceMs?: number
   rateLimitPerMinute?: number
+  retentionMs?: number
+  maxMessagesPerRoom?: number
   djPipeline?: DjPipelineSink
 }
 
@@ -66,10 +72,12 @@ const upgradeReasons: Record<number, string> = {
 }
 
 export function createPartyChat(options: PartyChatOptions): PartyChat {
-  const { auth, roomRepo, invitationRepo, djPipeline } = options
+  const { auth, roomRepo, invitationRepo, chatMessageRepo, djPipeline } = options
   const clock = options.clock ?? Date.now
   const presenceGraceMs = options.presenceGraceMs ?? PRESENCE_SETTLE_GRACE_MS
   const rateLimitPerMinute = options.rateLimitPerMinute ?? CHAT_RATE_LIMIT_PER_MINUTE
+  const retentionMs = options.retentionMs ?? CHAT_MESSAGE_RETENTION_MS
+  const maxMessagesPerRoom = options.maxMessagesPerRoom ?? MAX_CHAT_MESSAGES_PER_ROOM
 
   // Frame payloads are capped at the canonical HTTP body limit; oversized
   // frames are closed with 1009 at the protocol layer (threat model 6).
@@ -181,6 +189,13 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
       mentions: parseChatMentions(frame.data.text),
       createdAt: new Date(clock()).toISOString(),
     })
+    if (chatMessageRepo) {
+      try {
+        await chatMessageRepo.create(message)
+      } catch (err) {
+        console.error('Encore: failed to persist chat message:', err)
+      }
+    }
     broadcast(connection.roomId, { type: 'message', message })
     if (djPipeline) {
       // DJ pipeline entry point: delivery failures are isolated from the
@@ -261,6 +276,25 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
         // Socket already gone
       }
     })
+
+    // MU1b: Reconnection continuity: replay persisted history within the
+    // retention window to the connecting member in chronological order.
+    if (chatMessageRepo) {
+      void (async () => {
+        try {
+          const sinceMs = clock() - retentionMs
+          const history = await chatMessageRepo.findByRoom(roomId, {
+            sinceMs,
+            limit: maxMessagesPerRoom,
+          })
+          for (const msg of history) {
+            send(socket, { type: 'message', message: msg })
+          }
+        } catch (err) {
+          console.error('Encore: failed to replay chat history:', err)
+        }
+      })()
+    }
   }
 
   const handleUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
@@ -313,6 +347,13 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
       createdAt: new Date(clock()).toISOString(),
     })
     if (!parsed.success) return false
+    if (chatMessageRepo) {
+      try {
+        await chatMessageRepo.create(parsed.data)
+      } catch (err) {
+        console.error('Encore: failed to persist DJ chat message:', err)
+      }
+    }
     broadcast(roomId, { type: 'message', message: parsed.data })
     return true
   }

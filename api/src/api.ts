@@ -1,6 +1,8 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import {
+  CHAT_MESSAGE_RETENTION_MS,
   MAX_ACTIVE_ROOMS_PER_OWNER,
+  MAX_CHAT_MESSAGES_PER_ROOM,
   MAX_CUSTOM_DJS_PER_ACCOUNT,
   MAX_PLAYBACK_EVENTS_PER_PAGE,
   MAX_TOTAL_ACTIVE_ROOMS,
@@ -107,6 +109,10 @@ import {
   type PlaylistRepository,
   InMemoryPlaylistRepository,
 } from './repositories/playlist-repository.ts'
+import {
+  type ChatMessageRepository,
+  InMemoryChatMessageRepository,
+} from './repositories/chat-message-repository.ts'
 import type { Auth } from './auth.ts'
 import { isTrustedOrigin } from './auth.ts'
 import { prunePendingStates } from './oauth.ts'
@@ -137,6 +143,7 @@ export type ApiOptions = {
   mutedTrackRepo?: MutedTrackRepository
   playbackEventRepo?: PlaybackEventRepository
   playlistRepo?: PlaylistRepository
+  chatMessageRepo?: ChatMessageRepository
   // Process-local stores are injectable so their sweep behaviour is testable
   // (#159, #162); production callers use the defaults.
   playerTokenBuckets?: Map<string, PlayerTokenBucket>
@@ -333,6 +340,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const mutedTrackRepo = options.mutedTrackRepo ?? new InMemoryMutedTrackRepository()
   const playbackEventRepo = options.playbackEventRepo ?? new InMemoryPlaybackEventRepository()
   const playlistRepo = options.playlistRepo ?? new InMemoryPlaylistRepository()
+  const chatMessageRepo =
+    options.chatMessageRepo ?? new InMemoryChatMessageRepository(roomRepo, invitationRepo)
   const listening = new Map<string, ListeningConnection>()
   const initializedDemoAccounts = new Set<string>()
   const playerTokenBuckets = options.playerTokenBuckets ?? new Map<string, PlayerTokenBucket>()
@@ -995,6 +1004,22 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         room = ownerRooms[ownerRooms.length - 1]
       }
     }
+    if (!room) {
+      const queryRoomId = url.searchParams.get('room')
+      if (queryRoomId) {
+        const candidate = await roomRepo.findById(queryRoomId, now)
+        if (candidate) {
+          const isMember =
+            candidate.ownerId === account.id ||
+            (await invitationRepo.findMembershipsByRoom(candidate.id)).some(
+              (m) => m.accountId === account.id,
+            )
+          if (isMember) {
+            room = candidate
+          }
+        }
+      }
+    }
     if (!room) return missing()
     if (capability) {
       await invitationRepo.recordMembership(
@@ -1056,9 +1081,45 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       await roomTrackRepo.deleteByRoom(room.id)
       // Room-scoped telemetry purge on party close (privacy invariant).
       await playbackEventRepo.deleteByRoom(room.id)
+      // Room-scoped chat purge on party close (privacy invariant).
+      await chatMessageRepo.deleteByRoom(room.id)
       pendingRecommendations.delete(room.id)
       await roomRepo.delete(room.id)
       return Response.json({ closed: true })
+    }
+    // Room-scoped chat message endpoints (MU1b): member-scoped reads within the
+    // retention window and user-facing deletion of own messages.
+    if (
+      (path === '/api/party/messages' || path === '/api/party/chat/messages') &&
+      req.method === 'GET'
+    ) {
+      await chatMessageRepo.deleteOlderThan(now - CHAT_MESSAGE_RETENTION_MS)
+      const messages = await chatMessageRepo.findForMember(room.id, account.id, {
+        sinceMs: now - CHAT_MESSAGE_RETENTION_MS,
+        limit: MAX_CHAT_MESSAGES_PER_ROOM,
+      })
+      return Response.json({ messages })
+    }
+    const singleMsgMatch = path.match(/^\/api\/party\/(?:chat\/)?messages\/([\w-]+)$/)
+    if (singleMsgMatch && req.method === 'DELETE') {
+      const messageId = singleMsgMatch[1]
+      try {
+        const deleted = await chatMessageRepo.deleteMessage(messageId, account.id)
+        if (!deleted) return missing()
+        return Response.json({ deleted: true })
+      } catch (err: unknown) {
+        if ((err as Error & { statusCode?: number }).statusCode === 403) {
+          return error(403, 'Cannot delete another user message')
+        }
+        throw err
+      }
+    }
+    if (
+      (path === '/api/party/messages' || path === '/api/party/chat/messages') &&
+      req.method === 'DELETE'
+    ) {
+      const deleted = await chatMessageRepo.deleteByAccountInRoom(room.id, account.id)
+      return Response.json({ deleted })
     }
     if (req.method === 'POST' && path === '/api/party/current') {
       if (!isHost) return error(403, 'Host access required')

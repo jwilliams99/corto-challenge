@@ -512,7 +512,8 @@ test('migration 0007 expands custom_djs.prompt to accommodate 4000 characters re
     assert.equal(inserted.prompt.length, 4000)
 
     // Rollback of 0007 truncates and alters back to varchar(1000);
-    // 0008 and 0009 applied after it, so roll those back first
+    // 0008, 0009 and 0010 applied after it, so roll those back first
+    await testDb.migrate.down()
     await testDb.migrate.down()
     await testDb.migrate.down()
     await testDb.migrate.down()
@@ -703,6 +704,87 @@ test('migration 0009 creates spotify_playlists and spotify_playlist_tracks table
     await testDb.migrate.latest()
     assert.equal(await testDb.schema.hasTable('spotify_playlists'), true)
     assert.equal(await testDb.schema.hasTable('spotify_playlist_tracks'), true)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
+
+test('migration 0010 creates chat_messages table reversibly', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0010_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+
+  try {
+    await testDb.migrate.latest()
+
+    assert.equal(
+      await testDb.schema.hasTable('chat_messages'),
+      true,
+      'chat_messages table must exist',
+    )
+    for (const col of [
+      'id',
+      'room_id',
+      'sender',
+      'sender_id',
+      'sender_name',
+      'text',
+      'mentions',
+      'created_at',
+      'deleted_at',
+    ]) {
+      assert.equal(
+        await testDb.schema.hasColumn('chat_messages', col),
+        true,
+        `chat_messages.${col} must exist`,
+      )
+    }
+
+    // Room deletion cascades to chat_messages
+    await testDb('accounts').insert({ id: 'acc_mig_0010', name: 'Chat Mig' })
+    await testDb('rooms').insert({
+      id: 'room_mig_0010',
+      owner_id: 'acc_mig_0010',
+      host_key: 'hk-10',
+      guest_key: 'gk-10',
+      dj: 'Roxy',
+      current_track: 'sp-1',
+      revision: 1,
+      expires_at: Date.now() + 3600000,
+    })
+    await testDb('chat_messages').insert({
+      id: 'msg_mig_0010',
+      room_id: 'room_mig_0010',
+      sender: 'human',
+      sender_id: 'acc_mig_0010',
+      sender_name: 'Chat Mig',
+      text: 'Hello world',
+      mentions: JSON.stringify([]),
+    })
+
+    await testDb('rooms').where({ id: 'room_mig_0010' }).delete()
+    assert.equal(
+      await testDb('chat_messages')
+        .count('* as count')
+        .first()
+        .then((r) => Number(r?.count)),
+      0,
+    )
+
+    // Rollback drops the table cleanly
+    await testDb.migrate.rollback()
+    assert.equal(await testDb.schema.hasTable('chat_messages'), false)
+
+    // Re-running migration recreates it
+    await testDb.migrate.latest()
+    assert.equal(await testDb.schema.hasTable('chat_messages'), true)
   } finally {
     await testDb.destroy()
     await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)

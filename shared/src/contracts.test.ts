@@ -640,6 +640,16 @@ test('chat transport constants are canonical and aligned with the frame cap', as
   assert.ok(shared.MAX_CHAT_MESSAGE_LENGTH * 4 < shared.MAX_HTTP_BODY_BYTES)
 })
 
+test('chat persistence and retention constants are canonical (MU1b)', async () => {
+  const shared = await import('./index.ts')
+  assert.equal(typeof shared.CHAT_MESSAGE_RETENTION_MS, 'number')
+  assert.ok(shared.CHAT_MESSAGE_RETENTION_MS > 0)
+  assert.equal(typeof shared.MAX_CHAT_MESSAGES_PER_ROOM, 'number')
+  assert.ok(shared.MAX_CHAT_MESSAGES_PER_ROOM > 0)
+  assert.equal(typeof shared.MAX_CHAT_MESSAGES_PER_PAGE, 'number')
+  assert.ok(shared.MAX_CHAT_MESSAGES_PER_PAGE > 0)
+})
+
 test('Phase 8 MU1 fact, proposal, and verification schemas validate correctly', () => {
   // factKindSchema
   assert.equal(factKindSchema.parse('artist_credit_match'), 'artist_credit_match')

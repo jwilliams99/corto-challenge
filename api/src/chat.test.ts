@@ -27,6 +27,10 @@ import {
   InMemoryInvitationRepository,
   KnexInvitationRepository,
 } from './repositories/invitation-repository.ts'
+import {
+  InMemoryChatMessageRepository,
+  type ChatMessageRepository,
+} from './repositories/chat-message-repository.ts'
 import { createDb, createDbConfig, getDb, closeDb } from './db/connection.ts'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -165,6 +169,7 @@ type HubOptions = {
   presenceGraceMs?: number
   rateLimitPerMinute?: number
   djPipeline?: DjPipelineSink
+  chatMessageRepo?: ChatMessageRepository
 }
 
 function setupChatHub(options: HubOptions = {}) {
@@ -191,6 +196,7 @@ function setupChatHub(options: HubOptions = {}) {
       ? {}
       : { rateLimitPerMinute: options.rateLimitPerMinute }),
     ...(options.djPipeline === undefined ? {} : { djPipeline: options.djPipeline }),
+    ...(options.chatMessageRepo === undefined ? {} : { chatMessageRepo: options.chatMessageRepo }),
   })
   return {
     chat,
@@ -698,4 +704,70 @@ test('party chat binds to persisted Postgres rooms, memberships and hashed sessi
     await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
     await closeDb()
   }
+})
+
+test('party chat persists messages and replays history within retention on reconnect', async () => {
+  const chatMessageRepo = new InMemoryChatMessageRepository()
+  await withChatServer({ chatMessageRepo }, async ({ port, hub, signIn, createRoom }) => {
+    const host = await signIn('Host')
+    const guest = await signIn('Guest')
+    const roomId = await createRoom(host.account.id, [guest.account.id], 'room-persist-replay')
+
+    // Seed an expired message older than retention
+    const expiredCutoff = hub.now() - 25 * 60 * 60 * 1000
+    await chatMessageRepo.create({
+      id: 'msg-ancient',
+      roomId,
+      sender: 'human',
+      senderId: host.account.id,
+      senderName: host.account.name,
+      text: 'Ancient message older than retention',
+      mentions: [],
+      createdAt: new Date(expiredCutoff).toISOString(),
+    })
+
+    const hostClient = await openChat(port, roomId, host.cookie)
+    const guestClient = await openChat(port, roomId, guest.cookie)
+    try {
+      await guestClient.waitForPresence(2)
+
+      // Host sends a message within retention
+      hostClient.send('First live message @Roxy')
+      const msg1 = await guestClient.waitForMessage((m) => m.text === 'First live message @Roxy')
+      assert.equal(msg1.senderId, host.account.id)
+
+      // DJ sends a message
+      await hub.chat.sendDjMessage(roomId, { text: 'DJ replying live' })
+      const msg2 = await guestClient.waitForMessage((m) => m.text === 'DJ replying live')
+      assert.equal(msg2.sender, 'dj')
+
+      // Verify messages are persisted in repo
+      const stored = await chatMessageRepo.findByRoom(roomId)
+      assert.ok(stored.some((m) => m.id === msg1.id))
+      assert.ok(stored.some((m) => m.id === msg2.id))
+
+      // Guest disconnects
+      guestClient.ws.close()
+      await guestClient.closed
+
+      // Guest reconnects
+      const guestReconnected = await openChat(port, roomId, guest.cookie)
+      try {
+        await guestReconnected.waitForPresence(2)
+
+        // The reconnected guest receives replayed history of messages within retention
+        const replayed1 = await guestReconnected.waitForMessage((m) => m.id === msg1.id)
+        assert.equal(replayed1.text, 'First live message @Roxy')
+        const replayed2 = await guestReconnected.waitForMessage((m) => m.id === msg2.id)
+        assert.equal(replayed2.text, 'DJ replying live')
+
+        // Ancient message older than retention is NOT replayed
+        assert.ok(!guestReconnected.messages.some((m) => m.id === 'msg-ancient'))
+      } finally {
+        guestReconnected.ws.terminate()
+      }
+    } finally {
+      hostClient.ws.terminate()
+    }
+  })
 })
