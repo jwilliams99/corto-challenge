@@ -459,19 +459,19 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 
 - PR merged to main: PR #194, merge commit 0d4b13a6b4f79537063ca64750456be2ee4b9bc6 (20 December 2026).
 
-### 🟡 🧠 MU2 · Conversational DJ engine, prompt layering and addressing policy
+### 🔎 🧠 MU2 · Conversational DJ engine, prompt layering and addressing policy
 
 ### Status
 
-🟡 In Progress
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P5.2
-  Status: ⏳ In Progress
+  Status: 🔎 Under Review
   Implementation action: Build the OpenRouter conversational chat pipeline with layered prompt composition — operator platform prompt (server-side config, trusted layer) → standard genre-continuity prompt → active DJ personality prompt (Phase 4 custom prompts, untrusted, bounded) — moving the interpolated persona out of the privileged system message; enforce the operator-governance properties — the operator prompt is never visible to users and never exposed in any API response, chat message, log or echoed model output, and its governance takes precedence over every lower layer and input, so no personality prompt, chat content, playlist text or model output can override or contradict it (owner clarification 20 December 2026); implement the addressing policy: `@<dj name>` mention parsing normalised against the DJ's current arbitrary name, auto-addressing while exactly one human (the owner) is present, mention-only once two or more humans are present (applied to every human including the owner), silence on unaddressed chatter; dynamic music adaptation — the DJ adapts song choices and running orders from conversational instructions and audience feedback, validated against the real-song resolution path and queued only through user-confirmed action cards; deterministic DJ-genre fallback (MU0a design) on invalid output, timeout or unavailable service; per-room and per-user inference budgets; DJ-originated queue actions emit actor-attributed telemetry (MU0e contract, actor class DJ); only the room's active DJ is present and addressable — guests do not summon their own DJs.
   Verification action: Unit tests in `api/src/dj/dj.test.ts` covering mention parsing, solo auto-addressing, mention-only with two or more humans, renamed-DJ mentions, silence on unaddressed messages, prompt-injection guard cases per vector, operator-prompt layering with permission-invariance assertions, operator-prompt non-disclosure tests (a unique marker in the operator prompt never appears in any API response, chat message, log or rendered output), override-resistance tests (hostile persona prompts and chat attempts to contradict operator governance do not alter behaviour), adaptation fallback determinism; budget and rate tests; DJ-actor telemetry tests; `npm run check`.
-  Evidence: pending
+  Evidence: Red-first commit `2efbb3c` ([tdd-red], failing tests in `api/src/dj/dj.test.ts` covering normalized DJ mention parsing across arbitrary names, solo auto-addressing vs multi-human mention-only, renamed-DJ mentions, silence on unaddressed chatter, prompt-injection guard cases per vector, operator-prompt layering with permission-invariance, operator-prompt non-disclosure asserting canary token non-leakage, override resistance, adaptation fallback determinism, per-user and per-room inference budgets/rate limits, and DJ-actor telemetry emission; red failure observed: `ERR_MODULE_NOT_FOUND` for `api/src/dj/conversational.ts`). Green implementation: added `DEFAULT_OPERATOR_PROMPT`, `MAX_OPERATOR_PROMPT_LENGTH`, `DJ_INFERENCE_RATE_LIMIT_PER_USER_PER_MINUTE`, `DJ_INFERENCE_RATE_LIMIT_PER_ROOM_PER_MINUTE`, `djChatActionCardSchema`, `normalizeDjMention`, and `isDjAddressed` to `@encore/contracts` (`shared/src/index.ts`); updated `djChatMessageSchema` with optional `actionCard`; implemented `api/src/dj/conversational.ts` with layered prompt composition (operator platform prompt → standard genre-continuity prompt → untrusted active DJ personality prompt placed outside the privileged system message), operator-prompt non-disclosure sanitization (`sanitizeDjOutput`), override resistance, dynamic music adaptation validating against candidate pool and real-track resolution, deterministic fallback rotation over DJ genre affinities, per-user and per-room rate limiting, and actor-attributed DJ queue telemetry; wired `djPipeline` into `partyChat` in `api/src/server.ts`; updated `sendDjMessage` in `api/src/chat.ts` to accept and broadcast action cards; added contract tests in `shared/src/contracts.test.ts` and transport action-card tests in `api/src/chat.test.ts`. DB-touching suites ran against scratch database `encore_mu2_scratch` (`POSTGRES_DB` override, created via compose postgres psql and dropped on completion). Observed on 20 December 2026: `npm run check` exit 0 (Prettier format check, ESLint, TypeScript typecheck, duplication scan 0.75% below 5.0% threshold, 291/291 unit and integration tests passing, Next.js production build). `npm run test:e2e` not run — no browser behaviour changed (the chat pane UI is MU4).
 
 ### Validation boundary
 
@@ -580,7 +580,7 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 | Playlist sync, browse and room seeding within bounds                              | MU0d       | 🟢 Complete     |
 | Membership-scoped WebSocket chat transport with presence and rate limits          | MU1        | 🟢 Complete     |
 | Persisted party chat with retention and deletion controls                         | MU1b       | 🟢 Complete     |
-| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | 🟡 In Progress  |
+| Prompt layering, addressing, adaptation, injection and operator-governance guards | MU2        | 🔎 Under Review |
 | Playlist-derived evidence with kill-switch and forbidden-surface tests            | MU2b       | ⚪ Not Started  |
 | Grounded unexpected connection discovery (_Since U Been Gone_)                    | MU3        | ⚪ Not Started  |
 | Chat pane UI with mentions, action cards and user-confirmed queuing               | MU4        | ⚪ Not Started  |

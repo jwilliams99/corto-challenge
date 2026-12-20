@@ -25,6 +25,8 @@ import {
 import { KnexPlaybackEventRepository } from './repositories/playback-event-repository.ts'
 import { KnexPlaylistRepository } from './repositories/playlist-repository.ts'
 import { KnexChatMessageRepository } from './repositories/chat-message-repository.ts'
+import { presetDjs, type DjChatMessage } from '@encore/contracts'
+import { createConversationalDjEngine } from './dj/conversational.ts'
 
 export type ServerOptions = {
   db?: Knex
@@ -98,8 +100,71 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     },
   })
   // MU1: the WebSocket party chat transport shares this HTTP server through
-  // the upgrade hook; MU1b wires chat message persistence underneath it.
-  const partyChat = createPartyChat({ auth, roomRepo, invitationRepo, chatMessageRepo })
+  // the upgrade hook; MU1b wires chat message persistence underneath it;
+  // MU2 wires the conversational DJ engine onto its pipeline entry point.
+  const conversationalDj = createConversationalDjEngine({
+    openRouter: {
+      apiKey: process.env.OPENROUTER_API_KEY ?? '',
+      model: process.env.OPENROUTER_MODEL ?? '',
+    },
+    operatorPrompt: process.env.ENCORE_OPERATOR_PROMPT,
+    playbackEventRepo,
+  })
+
+  let chatRef: PartyChat | null = null
+  const djPipeline = {
+    async onHumanMessage(message: DjChatMessage) {
+      try {
+        const room = await roomRepo.findById(message.roomId)
+        if (!room) return
+        let djPrompt: string | null = null
+        let djStyle = presetDjs.find((p) => p.dj === room.dj)?.style ?? ''
+        try {
+          const djs = await djRepo.listByAccount(room.ownerId)
+          const custom = djs.find((d) => d.name === room.dj || d.id === room.dj)
+          if (custom?.prompt) djPrompt = custom.prompt
+          if (custom?.style) djStyle = custom.style
+        } catch {
+          // Isolate custom DJ lookup
+        }
+        const candidates = await roomTrackRepo.findByRoom(room.id)
+        const requests = await queueRepo.getRequests(room.id)
+        const currentRecord = candidates.find((r) => r.id === room.currentTrack)
+        const chatHistory = chatMessageRepo
+          ? await chatMessageRepo.findByRoom(room.id, { limit: 10 })
+          : []
+        const humansPresent = chatRef ? chatRef.humansPresent(room.id) : 1
+        const reply = await conversationalDj.handleMessage({
+          message,
+          djName: room.dj,
+          djStyle,
+          djPrompt,
+          humansPresent,
+          candidates,
+          requests,
+          currentTrack: currentRecord ?? null,
+          chatHistory,
+        })
+        if (reply && chatRef) {
+          await chatRef.sendDjMessage(room.id, {
+            text: reply.text,
+            actionCard: reply.actionCard,
+          })
+        }
+      } catch (err) {
+        console.error('Encore: conversational DJ pipeline error:', err)
+      }
+    },
+  }
+
+  const partyChat = createPartyChat({
+    auth,
+    roomRepo,
+    invitationRepo,
+    chatMessageRepo,
+    djPipeline,
+  })
+  chatRef = partyChat
   const server = createEncoreServer(api, { onUpgrade: partyChat.handleUpgrade }) as RunningServer
   server.chat = partyChat
   const port = options.port ?? Number(process.env.PORT || 3000)
