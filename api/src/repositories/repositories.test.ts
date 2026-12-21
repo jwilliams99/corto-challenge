@@ -797,13 +797,19 @@ test('QueueRepository adds tracks, suppresses duplicates, pops tracks, and clear
     const requests2 = await queueRepo.getRequests(room.id)
     assert.deepEqual(requests2, ['sp-sun-1', 'sp-night-1'])
 
-    // Pop first track
-    const afterPop = await queueRepo.popTrack(room.id, 'sp-sun-1')
-    assert.deepEqual(afterPop, ['sp-night-1'])
+    // Remove first track with revision bump
+    const afterRemove = await queueRepo.removeTrack(room.id, 'sp-sun-1')
+    assert.equal(afterRemove.removed, true)
+    assert.equal(afterRemove.revision, 4)
+    assert.deepEqual(afterRemove.requests, ['sp-night-1'])
+
+    // Pop remaining track
+    const afterPop = await queueRepo.popTrack(room.id, 'sp-night-1')
+    assert.deepEqual(afterPop, [])
 
     // Clear by room
     const cleared = await queueRepo.clearByRoom(room.id)
-    assert.equal(cleared, 1)
+    assert.equal(cleared, 0)
 
     const afterClear = await queueRepo.getRequests(room.id)
     assert.deepEqual(afterClear, [])

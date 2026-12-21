@@ -358,6 +358,7 @@ export const playbackEventKinds = [
   'skip',
   'volume',
   'queue-add',
+  'queue-remove',
   'request',
   'accept',
   'skip-suggestion',

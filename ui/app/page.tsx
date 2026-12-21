@@ -63,10 +63,13 @@ import {
   nextTrack,
   playlistSyncMessage,
   playlistTrackToRoomTrack,
+  playlistTrackSeededFeedback,
+  queuePlaylistTrack,
   recommendationEvidenceLabel,
   recommendationSourceLabel,
   spotifyTrackUrl,
 } from './logic'
+import { PlaylistTrackButton } from './playlist-track-button'
 
 type Keys = { guest: string; host?: string }
 type Tab = 'room' | 'listening' | 'profile' | Feature
@@ -187,6 +190,9 @@ export default function Home() {
   const [playlistsMessage, setPlaylistsMessage] = useState('')
   const [playlistsBusy, setPlaylistsBusy] = useState(false)
   const [playlistsReconsent, setPlaylistsReconsent] = useState(false)
+  const [addingPlaylistTrackId, setAddingPlaylistTrackId] = useState<string | null>(null)
+  const [seedingPlaylistTrackId, setSeedingPlaylistTrackId] = useState<string | null>(null)
+  const [removingTrackId, setRemovingTrackId] = useState<string | null>(null)
   const [playbackStatus, setPlaybackStatus] = useState('')
   const [voiceEnabled, setVoiceEnabled] = useState(true)
   const [announcement, setAnnouncement] = useState<string | null>(null)
@@ -961,6 +967,7 @@ export default function Home() {
   // as a resolved opener; queueing flows through the existing request path.
   async function seedRoomFromPlaylist(track: PlaylistTrack) {
     wait(true)
+    setSeedingPlaylistTrackId(track.id)
     try {
       const room = await call<Keys>('party', undefined, {
         dj: selectedDj,
@@ -969,31 +976,61 @@ export default function Home() {
       setKeys(room)
       keysRef.current = room
       share(location.origin + '/#invite=' + room.guest)
-      tell(`Party started from your playlist with ${track.title}.`)
+      const feedback = playlistTrackSeededFeedback(track.title)
+      tell(feedback)
+      setPlaylistsMessage(feedback)
+      setPlaylistsError('')
       setTab('room')
     } catch {
       tell('Unable to create a party from that playlist track.')
+      setPlaylistsError('Unable to create a party from that playlist track.')
     } finally {
       wait(false)
+      setSeedingPlaylistTrackId(null)
     }
   }
 
   async function queueFromPlaylist(track: PlaylistTrack) {
     const activeKeys = keysRef.current
     if (!activeKeys) return
+    setAddingPlaylistTrackId(track.id)
     try {
-      const updated = await call<Party>('party/requests', activeKeys, {
-        track: playlistTrackToRoomTrack(track),
-      })
+      const { party: updated, feedback } = await queuePlaylistTrack<Party, Keys>(
+        call,
+        activeKeys,
+        track,
+      )
       update(updated)
       partyRef.current = updated
-      tell(
-        guest
-          ? `Requested ${track.title} from your playlist.`
-          : `Queued ${track.title} from your playlist.`,
-      )
+      tell(feedback)
+      setPlaylistsMessage(feedback)
+      setPlaylistsError('')
     } catch {
       tell('Request unavailable. Check your invitation.')
+      setPlaylistsError('Could not add track to Encore queue.')
+    } finally {
+      setAddingPlaylistTrackId(null)
+    }
+  }
+
+  async function removeTrackFromQueue(track: RoomTrack) {
+    const activeKeys = keysRef.current
+    if (!activeKeys) return
+    setRemovingTrackId(track.id)
+    try {
+      const updated = await call<Party>(
+        'party/requests/' + encodeURIComponent(track.id),
+        activeKeys,
+        undefined,
+        'DELETE',
+      )
+      update(updated)
+      partyRef.current = updated
+      tell(`Removed ${track.title} from queue.`)
+    } catch {
+      tell('Could not remove track from queue.')
+    } finally {
+      setRemovingTrackId(null)
     }
   }
 
@@ -1131,6 +1168,9 @@ export default function Home() {
       setPlaylistsMessage('')
       setPlaylistsError('')
       setPlaylistsReconsent(false)
+      setAddingPlaylistTrackId(null)
+      setSeedingPlaylistTrackId(null)
+      setRemovingTrackId(null)
       setProfile(null)
       setCustomDjs([])
       setDjMessage('')
@@ -1569,6 +1609,17 @@ export default function Home() {
                 Sync your own Spotify playlists to browse them here and seed a room or the queue.
                 Playlist content is never sent to the model.
               </small>
+              {keys ? (
+                <small className="playlist-dj-association">
+                  Active party with DJ {activeDj} · Tracks added here will join {activeDj}&rsquo;s
+                  queue.
+                </small>
+              ) : (
+                <small className="playlist-queue-hint">
+                  No active room. Use &ldquo;Seed opener&rdquo; to start a room, or enter a party to
+                  queue tracks directly to Encore.
+                </small>
+              )}
               <div className="listen-actions">
                 <button className="next" disabled={playlistsBusy} onClick={syncPlaylists}>
                   {playlistsBusy ? 'Syncing…' : 'Sync playlists'}
@@ -1601,18 +1652,16 @@ export default function Home() {
                             <li key={track.id}>
                               <span>{track.title}</span>
                               <small>{track.artist} · via Spotify</small>
-                              {keys ? (
-                                <button className="next" onClick={() => queueFromPlaylist(track)}>
-                                  Queue {track.title}
-                                </button>
-                              ) : (
-                                <button
-                                  className="next"
-                                  onClick={() => seedRoomFromPlaylist(track)}
-                                >
-                                  Seed room with {track.title}
-                                </button>
-                              )}
+                              <PlaylistTrackButton
+                                track={track}
+                                hasActiveRoom={!!keys}
+                                activeDjName={activeDj}
+                                isAdding={addingPlaylistTrackId === track.id}
+                                isSeeding={seedingPlaylistTrackId === track.id}
+                                disabled={busy}
+                                onQueue={queueFromPlaylist}
+                                onSeed={seedRoomFromPlaylist}
+                              />
                             </li>
                           ))}
                         </ul>
@@ -2190,21 +2239,34 @@ export default function Home() {
                 </div>
               )}
               {requestTracks.map((track, i) => (
-                <button
-                  key={track.id}
-                  className="track"
-                  disabled={guest}
-                  onClick={() => !guest && change(track)}
-                >
-                  <small>0{i + 1}</small>
-                  <span>
-                    {track.title}
-                    <small>{track.artist}</small>
-                  </span>
-                  <small className="style">Spotify</small>
-                  {track.genre && <small className="style">{track.genre}</small>}
-                  <b>{guest ? 'Requested' : 'Play next ↗'}</b>
-                </button>
+                <div key={track.id} className="queue-track-item">
+                  <button
+                    className="track"
+                    disabled={guest}
+                    onClick={() => !guest && change(track)}
+                  >
+                    <small>0{i + 1}</small>
+                    <span>
+                      {track.title}
+                      <small>{track.artist}</small>
+                    </span>
+                    <small className="style">Spotify</small>
+                    {track.genre && <small className="style">{track.genre}</small>}
+                    <b>{guest ? 'Requested' : 'Play next ↗'}</b>
+                  </button>
+                  <button
+                    type="button"
+                    className="pill remove-track-button"
+                    aria-label={`Remove ${track.title} from queue`}
+                    disabled={removingTrackId === track.id}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void removeTrackFromQueue(track)
+                    }}
+                  >
+                    {removingTrackId === track.id ? 'Removing…' : 'Remove'}
+                  </button>
+                </div>
               ))}
             </section>
           </div>

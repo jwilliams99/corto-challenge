@@ -1490,6 +1490,49 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         throw err
       }
     }
+    if (
+      req.method === 'DELETE' &&
+      (path === '/api/party/requests' || path.startsWith('/api/party/requests/'))
+    ) {
+      let trackId = ''
+      let expectedRevision: number | undefined
+      if (path.startsWith('/api/party/requests/')) {
+        trackId = decodeURIComponent(path.slice('/api/party/requests/'.length))
+        const revQuery = url.searchParams.get('revision')
+        if (revQuery) expectedRevision = Number(revQuery)
+      } else {
+        const body = (await readJson(req).catch(() => null)) as {
+          trackId?: string
+          revision?: number
+        } | null
+        trackId = body?.trackId ?? url.searchParams.get('trackId') ?? ''
+        const revParam = body?.revision ?? url.searchParams.get('revision')
+        if (revParam !== undefined && revParam !== null) expectedRevision = Number(revParam)
+      }
+      if (!trackId) return error(400, 'Track ID required')
+      if (expectedRevision !== undefined && expectedRevision !== room.revision) {
+        return error(409, 'Queue revision conflict')
+      }
+      try {
+        const result = await queueRepo.removeTrack(room.id, trackId, expectedRevision)
+        if (!result.removed) {
+          return error(404, 'Track not found in queue')
+        }
+        await playbackEventRepo.recordEvent({
+          roomId: room.id,
+          accountId: account.id,
+          actorClass,
+          trackId,
+          kind: 'queue-remove',
+        })
+        return Response.json(await partyState({ ...room, revision: result.revision }))
+      } catch (err: unknown) {
+        if ((err as Error & { statusCode?: number }).statusCode === 409) {
+          return error(409, 'Queue revision conflict')
+        }
+        throw err
+      }
+    }
     if (req.method === 'POST' && path === '/api/party/recommendation') {
       if (!isHost) return error(403, 'Host access required')
       const currentRequests = await queueRepo.getRequests(room.id)

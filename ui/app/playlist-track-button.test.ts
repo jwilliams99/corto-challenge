@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { PlaylistTrack, RoomTrack, Party } from '@encore/contracts'
+import type { PlaylistTrack, Party } from '@encore/contracts'
 import {
   playlistTrackButtonLabel,
   playlistTrackButtonAriaLabel,
@@ -91,6 +91,7 @@ test('PlaylistTrackButton click invokes onQueue when in active room', () => {
   const element = PlaylistTrackButton({
     track: sampleTrack,
     hasActiveRoom: true,
+    activeDjName: 'Roxy',
     onQueue: (track) => {
       queuedTrack = track
     },
@@ -100,10 +101,14 @@ test('PlaylistTrackButton click invokes onQueue when in active room', () => {
   })
 
   // Simulate click handler
-  element.props.onClick()
+  ;(element.props as unknown as { onClick: () => void }).onClick()
 
   assert.equal(queuedTrack, sampleTrack)
   assert.equal(seedCalled, false)
+  assert.match(
+    (element.props as unknown as { title: string }).title,
+    /Queue Solar Echoes to DJ Roxy's Encore queue/,
+  )
 })
 
 test('PlaylistTrackButton click invokes onSeed when no room is active', () => {
@@ -122,7 +127,7 @@ test('PlaylistTrackButton click invokes onSeed when no room is active', () => {
   })
 
   // Simulate click handler
-  element.props.onClick()
+  ;(element.props as unknown as { onClick: () => void }).onClick()
 
   assert.equal(seededTrack, sampleTrack)
   assert.equal(queueCalled, false)
@@ -136,6 +141,7 @@ test('queuePlaylistTrack calls party/requests and returns updated party with con
   const mockParty: Party = {
     id: 'room-1',
     dj: 'Roxy',
+    current: 'sp-current',
     currentTrack: {
       id: 'sp-current',
       provider: 'spotify',
@@ -144,7 +150,6 @@ test('queuePlaylistTrack calls party/requests and returns updated party with con
       artist: 'Current Artist',
       previewUrl: null,
     },
-    queue: ['sp-track-1'],
     requestTracks: [
       {
         id: 'sp-track-1',
@@ -157,10 +162,6 @@ test('queuePlaylistTrack calls party/requests and returns updated party with con
       },
     ],
     requests: ['sp-track-1'],
-    listeners: 2,
-    reactionCounts: {},
-    connections: [],
-    history: [],
     revision: 3,
   }
 
@@ -197,10 +198,7 @@ test('playlist track labels and feedback strings adhere to Australian/UK English
     'Add to Encore playlist',
   )
   assert.equal(playlistTrackButtonLabel({ hasActiveRoom: true, isAdding: true }), 'Adding…')
-  assert.equal(
-    playlistTrackButtonLabel({ hasActiveRoom: false, isSeeding: false }),
-    'Seed opener',
-  )
+  assert.equal(playlistTrackButtonLabel({ hasActiveRoom: false, isSeeding: false }), 'Seed opener')
   assert.equal(
     playlistTrackButtonLabel({ hasActiveRoom: false, isSeeding: true }),
     'Seeding opener…',
@@ -210,15 +208,9 @@ test('playlist track labels and feedback strings adhere to Australian/UK English
     playlistTrackButtonAriaLabel('Solar Echoes', true),
     'Add Solar Echoes to Encore playlist',
   )
-  assert.equal(
-    playlistTrackButtonAriaLabel('Solar Echoes', false),
-    'Seed opener with Solar Echoes',
-  )
+  assert.equal(playlistTrackButtonAriaLabel('Solar Echoes', false), 'Seed opener with Solar Echoes')
 
-  assert.equal(
-    playlistTrackAddedFeedback('Solar Echoes'),
-    'Added Solar Echoes to Encore queue.',
-  )
+  assert.equal(playlistTrackAddedFeedback('Solar Echoes'), 'Added Solar Echoes to Encore queue.')
   assert.equal(
     playlistTrackSeededFeedback('Solar Echoes'),
     'Party started from your playlist with Solar Echoes.',

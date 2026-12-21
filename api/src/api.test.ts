@@ -1030,6 +1030,85 @@ test('host and guest party flow tracks revisions and suppresses duplicates', asy
   assert.equal(afterClose.status, 404)
 })
 
+test('DELETE /api/party/requests removes track from queue, bumps revision, and records telemetry', async () => {
+  const stack = setup()
+  const owner = await signIn(stack, 'owner-del')
+  const keys = await createRoom(stack, owner.sessionCookie)
+
+  // Add two tracks to the queue
+  await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+      body: { track: sunTrack() },
+    }),
+  )
+  const addSecond = await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+      body: { track: nightTrack() },
+    }),
+  )
+  assert.equal(addSecond.status, 200)
+  const afterAdd = await addSecond.json()
+  assert.deepEqual(afterAdd.requests, ['sp-sun-1', 'sp-night-1'])
+  assert.equal(afterAdd.revision, 3)
+
+  // Remove first track via DELETE /api/party/requests/:trackId
+  const removed = await stack.api(
+    makeRequest('/api/party/requests/sp-sun-1', {
+      method: 'DELETE',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+    }),
+  )
+  assert.equal(removed.status, 200)
+  const removedBody = await removed.json()
+  assert.deepEqual(removedBody.requests, ['sp-night-1'])
+  assert.equal(removedBody.revision, 4)
+
+  // Removing a track that is not in the queue returns 404
+  const removeMissing = await stack.api(
+    makeRequest('/api/party/requests/sp-sun-1', {
+      method: 'DELETE',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+    }),
+  )
+  assert.equal(removeMissing.status, 404)
+
+  // Revision conflict check
+  const conflictRemove = await stack.api(
+    makeRequest('/api/party/requests/sp-night-1?revision=1', {
+      method: 'DELETE',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+    }),
+  )
+  assert.equal(conflictRemove.status, 409)
+
+  // Verify telemetry: queue-remove event was recorded
+  const eventsRes = await stack.api(
+    makeRequest('/api/playback/events', { cookie: owner.sessionCookie }),
+  )
+  assert.equal(eventsRes.status, 200)
+  const { events } = (await eventsRes.json()) as {
+    events: Array<{ kind: string; trackId: string; actorClass: string }>
+  }
+  const removeEvent = events.find((e) => e.kind === 'queue-remove')
+  assert.ok(removeEvent)
+  assert.equal(removeEvent.trackId, 'sp-sun-1')
+  assert.equal(removeEvent.actorClass, 'host')
+})
+
 test('party input validation rejects invalid bodies and content types', async () => {
   const stack = setup()
   const { sessionCookie } = await signIn(stack, 'a')

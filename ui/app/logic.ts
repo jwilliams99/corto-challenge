@@ -126,3 +126,41 @@ export function playlistSyncMessage(count: number): string {
   if (count === 0) return 'No playlists found on your Spotify account.'
   return `Synced ${count} playlist${count === 1 ? '' : 's'} from Spotify.`
 }
+
+export function playlistTrackButtonLabel(options: {
+  hasActiveRoom: boolean
+  isAdding?: boolean
+  isSeeding?: boolean
+}): string {
+  if (options.hasActiveRoom) {
+    return options.isAdding ? 'Adding…' : 'Add to Encore playlist'
+  }
+  return options.isSeeding ? 'Seeding opener…' : 'Seed opener'
+}
+
+export function playlistTrackButtonAriaLabel(trackTitle: string, hasActiveRoom: boolean): string {
+  return hasActiveRoom ? `Add ${trackTitle} to Encore playlist` : `Seed opener with ${trackTitle}`
+}
+
+export function playlistTrackAddedFeedback(trackTitle: string): string {
+  return `Added ${trackTitle} to Encore queue.`
+}
+
+export function playlistTrackSeededFeedback(trackTitle: string): string {
+  return `Party started from your playlist with ${trackTitle}.`
+}
+
+export async function queuePlaylistTrack<T = unknown, K = unknown>(
+  callApi: (path: string, keys?: K, body?: object, method?: string) => Promise<T>,
+  keys: K,
+  track: PlaylistTrack,
+): Promise<{ party: T; feedback: string }> {
+  const roomTrack = playlistTrackToRoomTrack(track)
+  const party = await callApi('party/requests', keys, {
+    track: roomTrack,
+  })
+  return {
+    party,
+    feedback: playlistTrackAddedFeedback(track.title),
+  }
+}

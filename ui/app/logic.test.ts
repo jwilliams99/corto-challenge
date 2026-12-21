@@ -17,6 +17,11 @@ import {
   nextTrack,
   playlistSyncMessage,
   playlistTrackToRoomTrack,
+  playlistTrackButtonLabel,
+  playlistTrackButtonAriaLabel,
+  playlistTrackAddedFeedback,
+  playlistTrackSeededFeedback,
+  queuePlaylistTrack,
   recommendationEvidenceLabel,
   recommendationSourceLabel,
   spotifyTrackUrl,
@@ -218,4 +223,53 @@ test('playlist sync message reports honest bounded counts', () => {
   assert.equal(playlistSyncMessage(1), 'Synced 1 playlist from Spotify.')
   assert.equal(playlistSyncMessage(2), 'Synced 2 playlists from Spotify.')
   assert.equal(playlistSyncMessage(0), 'No playlists found on your Spotify account.')
+})
+
+test('playlist track queue and seed helpers derive correct labels, aria attributes and feedback', async () => {
+  assert.equal(
+    playlistTrackButtonLabel({ hasActiveRoom: true, isAdding: false }),
+    'Add to Encore playlist',
+  )
+  assert.equal(playlistTrackButtonLabel({ hasActiveRoom: true, isAdding: true }), 'Adding…')
+  assert.equal(playlistTrackButtonLabel({ hasActiveRoom: false, isSeeding: false }), 'Seed opener')
+  assert.equal(
+    playlistTrackButtonLabel({ hasActiveRoom: false, isSeeding: true }),
+    'Seeding opener…',
+  )
+
+  assert.equal(playlistTrackButtonAriaLabel('Low Orbit', true), 'Add Low Orbit to Encore playlist')
+  assert.equal(playlistTrackButtonAriaLabel('Low Orbit', false), 'Seed opener with Low Orbit')
+
+  assert.equal(playlistTrackAddedFeedback('Low Orbit'), 'Added Low Orbit to Encore queue.')
+  assert.equal(
+    playlistTrackSeededFeedback('Low Orbit'),
+    'Party started from your playlist with Low Orbit.',
+  )
+
+  const samplePlaylistTrack: PlaylistTrack = {
+    id: 'sp-low-1',
+    uri: 'spotify:track:sp-low-1',
+    title: 'Low Orbit',
+    artist: 'Astral Club',
+  }
+  let calledPath = ''
+  let calledBody: unknown = null
+  const mockApi = async (path: string, _keys?: unknown, body?: object) => {
+    calledPath = path
+    calledBody = body
+    return { id: 'room-1', requests: ['sp-low-1'] }
+  }
+  const result = await queuePlaylistTrack(mockApi, { guest: 'token' }, samplePlaylistTrack)
+  assert.equal(calledPath, 'party/requests')
+  assert.deepEqual(calledBody, {
+    track: {
+      id: 'sp-low-1',
+      provider: 'spotify',
+      uri: 'spotify:track:sp-low-1',
+      title: 'Low Orbit',
+      artist: 'Astral Club',
+      previewUrl: null,
+    },
+  })
+  assert.equal(result.feedback, 'Added Low Orbit to Encore queue.')
 })

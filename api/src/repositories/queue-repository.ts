@@ -17,6 +17,12 @@ export type AddTrackResult = {
   requests: string[]
 }
 
+export type RemoveTrackResult = {
+  removed: boolean
+  revision: number
+  requests: string[]
+}
+
 export interface QueueRepository {
   getRequests(roomId: string): Promise<string[]>
   addTrack(
@@ -25,6 +31,11 @@ export interface QueueRepository {
     addedBy?: string,
     expectedRevision?: number,
   ): Promise<AddTrackResult>
+  removeTrack(
+    roomId: string,
+    trackId: string,
+    expectedRevision?: number,
+  ): Promise<RemoveTrackResult>
   popTrack(roomId: string, trackId: string): Promise<string[]>
   clearByRoom(roomId: string): Promise<number>
 }
@@ -134,6 +145,44 @@ export class KnexQueueRepository implements QueueRepository {
     return this.getRequests(roomId)
   }
 
+  async removeTrack(
+    roomId: string,
+    trackId: string,
+    expectedRevision?: number,
+  ): Promise<RemoveTrackResult> {
+    return this.db.transaction(async (trx) => {
+      const room = await trx('rooms').where({ id: roomId }).forUpdate().first()
+      if (!room) throw new Error('Room not found')
+
+      const currentRevision = Number(room.revision)
+      if (expectedRevision !== undefined && currentRevision !== expectedRevision) {
+        const err = new Error('Queue revision conflict')
+        ;(err as Error & { statusCode: number }).statusCode = 409
+        throw err
+      }
+
+      const deleted = await trx('queue_items')
+        .where({ room_id: roomId, track_id: trackId })
+        .delete()
+
+      if (!deleted) {
+        const requests = await this.getRequestsTrx(trx, roomId)
+        return { removed: false, revision: currentRevision, requests }
+      }
+
+      const [updated] = await trx('rooms')
+        .where({ id: roomId })
+        .update({
+          revision: trx.raw('revision + 1'),
+          updated_at: trx.fn.now(),
+        })
+        .returning('revision')
+
+      const requests = await this.getRequestsTrx(trx, roomId)
+      return { removed: true, revision: Number(updated.revision), requests }
+    })
+  }
+
   async clearByRoom(roomId: string): Promise<number> {
     return this.db('queue_items').where({ room_id: roomId }).delete()
   }
@@ -201,6 +250,36 @@ export class InMemoryQueueRepository implements QueueRepository {
     const updated = list.filter((i) => i.trackId !== trackId)
     this.items.set(roomId, updated)
     return updated.map((i) => i.trackId)
+  }
+
+  async removeTrack(
+    roomId: string,
+    trackId: string,
+    expectedRevision?: number,
+  ): Promise<RemoveTrackResult> {
+    const room = this.roomRepo ? await this.roomRepo.findById(roomId) : null
+    const currentRev = room ? room.revision : 1
+    if (expectedRevision !== undefined && currentRev !== expectedRevision) {
+      const err = new Error('Queue revision conflict')
+      ;(err as Error & { statusCode: number }).statusCode = 409
+      throw err
+    }
+
+    const list = this.items.get(roomId) ?? []
+    const index = list.findIndex((i) => i.trackId === trackId)
+    if (index === -1) {
+      return { removed: false, revision: currentRev, requests: list.map((i) => i.trackId) }
+    }
+
+    const updatedList = list.filter((i) => i.trackId !== trackId)
+    this.items.set(roomId, updatedList)
+
+    let nextRev = currentRev + 1
+    if (this.roomRepo) {
+      const bumped = await this.roomRepo.incrementRevision(roomId)
+      if (bumped !== null) nextRev = bumped
+    }
+    return { removed: true, revision: nextRev, requests: updatedList.map((i) => i.trackId) }
   }
 
   async clearByRoom(roomId: string): Promise<number> {

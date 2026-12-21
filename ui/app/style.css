@@ -530,6 +530,20 @@ small {
   text-align: right;
   font-size: 14px;
 }
+.queue-track-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+.queue-track-item .track {
+  flex: 1;
+}
+.remove-track-button {
+  flex-shrink: 0;
+  font-size: 13px;
+  padding: 8px 14px;
+}
 .future {
   background: #ff7754;
   padding: 12% 7%;
@@ -925,6 +939,14 @@ small {
 }
 .playlists-card .listen-list li button {
   flex-shrink: 0;
+  font-size: 13px;
+  padding: 8px 16px;
+  align-self: center;
+}
+.playlist-queue-hint {
+  display: block;
+  color: #666259;
+  font-style: italic;
 }
 .musical-dna-card {
   margin-top: 22px;

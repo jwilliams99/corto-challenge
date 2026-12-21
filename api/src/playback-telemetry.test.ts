@@ -216,6 +216,20 @@ test('queue actions emit actor-attributed telemetry against the acting account',
   assert.equal(hostEvents[0].actorClass, 'host')
   assert.equal(hostEvents[0].accountId, host.id)
   assert.equal(hostEvents[0].trackId, 'sp-night-1')
+
+  // Removing a track from the queue records a 'queue-remove' event against the actor.
+  const hostRemove = await stack.api(
+    request('/api/party/requests/sp-night-1', { method: 'DELETE' }),
+  )
+  assert.equal(hostRemove.status, 200)
+  const hostParty = await hostRemove.json()
+  assert.deepEqual(hostParty.requests, ['sp-sun-1'])
+  const eventsAfterRemove = await ownEvents(stack.api)
+  assert.equal(eventsAfterRemove.length, 2)
+  assert.equal(eventsAfterRemove[0].kind, 'queue-remove')
+  assert.equal(eventsAfterRemove[0].actorClass, 'host')
+  assert.equal(eventsAfterRemove[0].accountId, host.id)
+  assert.equal(eventsAfterRemove[0].trackId, 'sp-night-1')
 })
 
 test('accepted DJ recommendations attribute as recommendation source with accept telemetry (#147)', async () => {
