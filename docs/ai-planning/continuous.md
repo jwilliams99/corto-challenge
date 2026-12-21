@@ -9,3 +9,7 @@ Owner is the playback implementer. While a host plays audio, preserve existing r
 ## Evidence and boundary
 
 Require red completion and browser tests, green check and browser gates, independent review and owner approval before merge. Track results on the PR. Coordinate page and browser changes with #251 and #273. No deployment or merge by the implementer.
+
+## Owner clarification · 22 December 2026
+
+Prefer the host's latest chosen DJ style, isolated by the authenticated host and DJ. Use only explicitly authored styles and preset briefs for rotation. The existing profile mixes playback-derived genres with imported data and cannot safely identify independently permitted recent preferences. Do not use that mixed profile or derive a Spotify listening profile.
