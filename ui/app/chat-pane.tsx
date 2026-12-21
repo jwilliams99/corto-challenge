@@ -20,6 +20,7 @@ import {
 export type Keys = { guest: string; host?: string }
 
 export type ChatPaneProps = {
+  viewerId?: string
   focusChat: boolean
   toggleFocus: () => void
   roomId: string
@@ -67,6 +68,7 @@ function ActionCardButton({
 }
 
 export function ChatPane({
+  viewerId,
   focusChat,
   toggleFocus,
   roomId,
@@ -85,6 +87,9 @@ export function ChatPane({
     Record<string, 'queuing' | 'queued' | 'failed'>
   >({})
 
+  // A WebSocket write only confirms local transport. Keep the editable draft
+  // until our own relay arrives, and never clear newer input or another user's text.
+  const submitted = useRef<string | null>(null)
   const clientRef = useRef<ChatClient | null>(null)
   const messagesEndRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
@@ -99,14 +104,22 @@ export function ChatPane({
     const client = new ChatClient({
       url,
       djName,
-      onError: setChatError,
+      onError: (message) => {
+        submitted.current = null
+        setChatError(message)
+      },
       onMessage: (msg) => {
+        if (msg.sender === 'human' && msg.senderId === viewerId && msg.text === submitted.current) {
+          submitted.current = null
+          setDraftText((current) => (current.trim() === msg.text ? '' : current))
+        }
         setMessages((prev) => mergeChatMessages(prev, [msg]))
       },
       onPresence: (count) => {
         setHumansPresent(count)
       },
       onStatusChange: (nextStatus) => {
+        if (nextStatus !== 'connected') submitted.current = null
         setStatus(nextStatus)
       },
       onTypingChange: (typing) => {
@@ -121,7 +134,7 @@ export function ChatPane({
       client.disconnect()
       clientRef.current = null
     }
-  }, [roomId])
+  }, [roomId, viewerId])
 
   // Keep active DJ name updated on the client for mention parsing and addressing
   useEffect(() => {
@@ -138,11 +151,10 @@ export function ChatPane({
     e.preventDefault()
     const trimmed = draftText.trim()
     if (!trimmed || !clientRef.current) return
+    if (submitted.current === trimmed) return
     setChatError('')
-    const sent = clientRef.current.send(trimmed)
-    if (sent) {
-      setDraftText('')
-    }
+    if (clientRef.current.send(trimmed)) submitted.current = trimmed
+    else setChatError('Could not send this message. Please try again.')
   }
 
   const handleMentionClick = () => {

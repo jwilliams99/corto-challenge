@@ -1906,6 +1906,7 @@ export default function Home() {
                 </section>
               )}
               <ChatPane
+                viewerId={user?.id}
                 key={party.id}
                 focusChat={focusChat}
                 toggleFocus={() => setFocusChat(!focusChat)}
