@@ -441,3 +441,17 @@ test('opener retries a nonempty search with only unrelated hits', async () => {
   )
   assert.equal(track?.title, 'Song')
 })
+
+test('opener treats reissues sharing an ISRC as one recording but separates explicit edits', async () => {
+  const first = {
+    ...recording("It's Tricky", 'Run - D.M.C.'),
+    external_ids: { isrc: 'USABC1234567' },
+    explicit: false,
+  }
+  const second = { ...first, id: 'reissue', uri: 'spotify:track:reissue' }
+  assert.equal((await lookup('its tricky', 'run dmc', first, second))?.id, 'song')
+  assert.equal(
+    await lookup('its tricky', 'run dmc', first, { ...second, explicit: true } as typeof second),
+    null,
+  )
+})
