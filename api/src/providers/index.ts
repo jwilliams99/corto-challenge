@@ -113,8 +113,8 @@ export async function resolveSpotifyTrack(
   artist: string,
   fetcher: typeof fetch = fetch,
 ): Promise<ResolvedSpotifyTrack | null> {
-  const query = encodeURIComponent(`track:${title} artist:${artist}`)
-  try {
+  const search = async (q: string) => {
+    const query = encodeURIComponent(q)
     const response = await fetcher(
       `https://api.spotify.com/v1/search?q=${query}&type=track&limit=5`,
       {
@@ -122,8 +122,26 @@ export async function resolveSpotifyTrack(
         signal: AbortSignal.timeout(providerTimeoutMs),
       },
     )
-    if (!response.ok) return null
-    const data = spotifySearchSchema.parse(await response.json())
+    if (!response.ok) {
+      const errorBody = await response.text().catch(() => '')
+      console.error(
+        'Spotify track resolve failed:',
+        response.status,
+        response.statusText,
+        errorBody,
+      )
+      return null
+    }
+    return spotifySearchSchema.parse(await response.json())
+  }
+
+  try {
+    let data = await search(`track:${title} artist:${artist}`)
+    if (!data) return null
+    if (data.tracks.items.length === 0) {
+      data = await search(`${title} ${artist}`)
+      if (!data) return null
+    }
     if (data.tracks.items.length === 0) return null
     // Match verification: match track title or artist; do not return arbitrary first item if no match
     const normTitle = title.trim().toLowerCase()
@@ -159,7 +177,8 @@ export async function resolveSpotifyTrack(
       previewUrl: item.preview_url ?? null,
       durationMs: item.duration_ms,
     }
-  } catch {
+  } catch (err) {
+    console.error('Spotify track resolve error:', err)
     return null
   }
 }
