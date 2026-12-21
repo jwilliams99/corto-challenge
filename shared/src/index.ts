@@ -67,6 +67,9 @@ export const changeSchema = z.object({ track: roomTrackSchema }).strict()
 export const changeSchemaWithRevision = changeSchema
   .extend({ revision: z.number().int().nonnegative().optional() })
   .strict()
+export const changeRoomDjSchema = z
+  .object({ dj: djNameSchema, revision: z.number().int().nonnegative() })
+  .strict()
 export const updateCurrentSchema = z
   .object({
     dj: djNameSchema,

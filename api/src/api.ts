@@ -34,6 +34,7 @@ import {
   roomSchema,
   roomTrackSchema,
   rotationInputSchema,
+  changeRoomDjSchema,
   updateCurrentSchema,
   updateDjInputSchema,
   djTrackEventSchema,
@@ -1414,6 +1415,23 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       } catch {
         return error(502, 'Genre search unavailable')
       }
+    }
+    if (req.method === 'POST' && path === '/api/party/dj') {
+      if (!isHost) return error(403, 'Host access required')
+      const parsed = changeRoomDjSchema.safeParse(await readJson(req))
+      if (!parsed.success) return error(400, 'Invalid DJ or revision')
+      const { dj, revision } = parsed.data
+      if (revision !== room.revision) return error(409, 'Queue revision conflict')
+      if (
+        !presetDjs.some((p) => p.dj === dj) &&
+        !(await djRepo.listByAccount(room.ownerId)).some((custom) => custom.name === dj)
+      )
+        return error(400, 'Unknown DJ')
+      // Preserve the current recording under the same revision guard. No queue,
+      // recommendation or playback event is consumed by a personality change.
+      const updated = await roomRepo.updateCurrentTrack(room.id, room.currentTrack, dj, revision)
+      if (!updated) return error(409, 'Queue revision conflict')
+      return Response.json(await partyState(updated))
     }
     if (req.method === 'POST' && path === '/api/party/current') {
       if (!isHost) return error(403, 'Host access required')
