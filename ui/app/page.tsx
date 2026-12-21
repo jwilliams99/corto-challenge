@@ -1354,18 +1354,20 @@ export default function Home() {
               <article className="listen-card">
                 <h3>DJ presets</h3>
                 <div className="preset-list">
-                  {presetDjs.map((preset) => (
-                    <button
-                      key={preset.dj}
-                      disabled={guest || switchingDj}
-                      aria-label={preset.dj}
-                      aria-pressed={!personalDj && activeDj === preset.dj}
-                      onClick={() => void selectRoomDj(preset.dj)}
-                    >
-                      <strong>{preset.dj}</strong>
-                      <small>{preset.style}</small>
-                    </button>
-                  ))}
+                  {presetDjs
+                    .filter((preset) => !customDjs.some((custom) => custom.name === preset.dj))
+                    .map((preset) => (
+                      <button
+                        key={preset.dj}
+                        disabled={guest || switchingDj}
+                        aria-label={preset.dj}
+                        aria-pressed={!personalDj && activeDj === preset.dj}
+                        onClick={() => void selectRoomDj(preset.dj)}
+                      >
+                        <strong>{preset.dj}</strong>
+                        <small>{preset.style}</small>
+                      </button>
+                    ))}
                 </div>
               </article>
               <article className="listen-card profile-card">

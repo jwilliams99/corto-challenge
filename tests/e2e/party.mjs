@@ -641,7 +641,7 @@ try {
   // First-time login seeds exactly one editable custom DJ (1 / 3 slots).
   await hostPage.getByText(/1 \/ 3 DJ slots used/).waitFor()
   await hostPage.getByRole('heading', { name: 'Roxy' }).waitFor()
-  await hostPage.getByText('Electronic / Pop').waitFor()
+  await hostPage.locator('.dj-item').getByText('Electronic / Pop', { exact: true }).waitFor()
 
   await hostPage.getByRole('button', { name: 'Rename / Edit' }).click()
   await hostPage.getByLabel('Edit DJ Name').fill('Steel DJ')
@@ -657,7 +657,7 @@ try {
   await hostPage.getByText('Steel DJ selected. Seed an opener to start the party.').waitFor()
   await hostPage.getByText('Opening with Steel DJ').waitFor()
   assert.equal(await hostPage.locator('.presets').count(), 0)
-  // Custom DJs replace static preset buttons in the room when present.
+  // DJ management stays in the profile even after selecting a custom DJ.
   assert.equal(await hostPage.getByRole('button', { name: 'Roxy', exact: true }).count(), 0)
   assert.equal(await hostPage.getByRole('button', { name: 'Luna', exact: true }).count(), 0)
   assert.equal(await hostPage.getByRole('button', { name: 'Frankie', exact: true }).count(), 0)
