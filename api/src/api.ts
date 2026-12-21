@@ -1494,6 +1494,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       req.method === 'DELETE' &&
       (path === '/api/party/requests' || path.startsWith('/api/party/requests/'))
     ) {
+      if (!isHost) return error(403, 'Host access required')
       let trackId = ''
       let expectedRevision: number | undefined
       if (path.startsWith('/api/party/requests/')) {

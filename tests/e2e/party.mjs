@@ -840,8 +840,12 @@ try {
   await hostPage.getByText('Synced 1 playlist from Spotify.').waitFor()
   await hostPage.getByRole('heading', { name: 'Host Road Trip' }).waitFor()
   await hostPage.getByText('The Cartographers · via Spotify').waitFor()
-  await hostPage.getByRole('button', { name: 'Queue Open Highway' }).click()
-  await hostPage.getByText('Queued Open Highway from your playlist.').waitFor()
+  await hostPage
+    .getByRole('button', { name: /Add Open Highway to Encore playlist|Queue Open Highway/ })
+    .click()
+  await hostPage
+    .getByText(/Added Open Highway to Encore queue|Queued Open Highway from your playlist/)
+    .waitFor()
   await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
   await hostPage.locator('.queue').getByText('Open Highway').waitFor()
 
@@ -1053,12 +1057,18 @@ try {
   await demoPage.getByRole('heading', { name: 'Late Night Drive' }).waitFor()
   await demoPage.getByText('Morning Commute').waitFor()
   await demoPage.getByText('Nigel Stanford · via Spotify').waitFor()
-  await demoPage.getByRole('button', { name: 'Seed room with Solar Echoes' }).click()
+  await demoPage
+    .getByRole('button', { name: /Seed opener with Solar Echoes|Seed room with Solar Echoes/ })
+    .click()
   await demoPage.locator('.hero h1').getByText('Solar Echoes').waitFor()
   await demoPage.getByText('Party started from your playlist with Solar Echoes.').waitFor()
   await demoPage.locator('nav').getByRole('button', { name: 'Listening', exact: true }).click()
-  await demoPage.getByRole('button', { name: 'Queue Resonance' }).click()
-  await demoPage.getByText('Queued Resonance from your playlist.').waitFor()
+  await demoPage
+    .getByRole('button', { name: /Add Resonance to Encore playlist|Queue Resonance/ })
+    .click()
+  await demoPage
+    .getByText(/Added Resonance to Encore queue|Queued Resonance from your playlist/)
+    .waitFor()
   await demoPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
   await demoPage.locator('.queue').getByText('Resonance').waitFor()
   await demoPage.getByRole('button', { name: 'End party' }).click()

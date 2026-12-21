@@ -978,12 +978,9 @@ export default function Home() {
       share(location.origin + '/#invite=' + room.guest)
       const feedback = playlistTrackSeededFeedback(track.title)
       tell(feedback)
-      setPlaylistsMessage(feedback)
-      setPlaylistsError('')
       setTab('room')
     } catch {
       tell('Unable to create a party from that playlist track.')
-      setPlaylistsError('Unable to create a party from that playlist track.')
     } finally {
       wait(false)
       setSeedingPlaylistTrackId(null)
@@ -1003,11 +1000,8 @@ export default function Home() {
       update(updated)
       partyRef.current = updated
       tell(feedback)
-      setPlaylistsMessage(feedback)
-      setPlaylistsError('')
     } catch {
       tell('Request unavailable. Check your invitation.')
-      setPlaylistsError('Could not add track to Encore queue.')
     } finally {
       setAddingPlaylistTrackId(null)
     }
@@ -2254,18 +2248,20 @@ export default function Home() {
                     {track.genre && <small className="style">{track.genre}</small>}
                     <b>{guest ? 'Requested' : 'Play next ↗'}</b>
                   </button>
-                  <button
-                    type="button"
-                    className="pill remove-track-button"
-                    aria-label={`Remove ${track.title} from queue`}
-                    disabled={removingTrackId === track.id}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      void removeTrackFromQueue(track)
-                    }}
-                  >
-                    {removingTrackId === track.id ? 'Removing…' : 'Remove'}
-                  </button>
+                  {!guest && (
+                    <button
+                      type="button"
+                      className="pill remove-track-button"
+                      aria-label={`Remove ${track.title} from queue`}
+                      disabled={removingTrackId === track.id}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void removeTrackFromQueue(track)
+                      }}
+                    >
+                      {removingTrackId === track.id ? 'Removing…' : 'Remove'}
+                    </button>
+                  )}
                 </div>
               ))}
             </section>

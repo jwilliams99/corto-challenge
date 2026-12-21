@@ -1030,9 +1030,10 @@ test('host and guest party flow tracks revisions and suppresses duplicates', asy
   assert.equal(afterClose.status, 404)
 })
 
-test('DELETE /api/party/requests removes track from queue, bumps revision, and records telemetry', async () => {
+test('DELETE /api/party/requests enforces host authorization, removes track, bumps revision, and records telemetry', async () => {
   const stack = setup()
   const owner = await signIn(stack, 'owner-del')
+  const guestUser = await signIn(stack, 'guest-del')
   const keys = await createRoom(stack, owner.sessionCookie)
 
   // Add two tracks to the queue
@@ -1059,7 +1060,18 @@ test('DELETE /api/party/requests removes track from queue, bumps revision, and r
   assert.deepEqual(afterAdd.requests, ['sp-sun-1', 'sp-night-1'])
   assert.equal(afterAdd.revision, 3)
 
-  // Remove first track via DELETE /api/party/requests/:trackId
+  // Negative authorization: guest attempt to DELETE /api/party/requests is rejected with 403
+  const guestDenied = await stack.api(
+    makeRequest('/api/party/requests/sp-sun-1', {
+      method: 'DELETE',
+      cookie: guestUser.sessionCookie,
+      token: keys.guest,
+    }),
+  )
+  assert.equal(guestDenied.status, 403)
+  assert.deepEqual(await guestDenied.json(), { error: 'Host access required' })
+
+  // Positive authorization: host removal succeeds
   const removed = await stack.api(
     makeRequest('/api/party/requests/sp-sun-1', {
       method: 'DELETE',
