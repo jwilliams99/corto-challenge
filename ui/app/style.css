@@ -222,6 +222,9 @@ h2 {
 .volume input {
   width: 110px;
   accent-color: var(--accent);
+  padding: 0;
+  border: none;
+  background: transparent;
 }
 /* MU4: Interactive room chat pane beside the player */
 .player-stage {
@@ -1200,12 +1203,27 @@ small {
 .dj-create-form input,
 .dj-create-form textarea,
 .dj-edit-form input,
-.dj-edit-form textarea {
+.dj-edit-form textarea,
+.hero input,
+.controls input,
+.party-form input {
   padding: 8px 12px;
   border-radius: 8px;
   border: 1px solid #ccc;
   font-family: inherit;
   font-size: 14px;
+  background: #ffffff;
+  color: #1c1c1e;
+}
+.dj-create-form input::placeholder,
+.dj-create-form textarea::placeholder,
+.dj-edit-form input::placeholder,
+.dj-edit-form textarea::placeholder,
+.hero input::placeholder,
+.controls input::placeholder,
+.party-form input::placeholder {
+  color: #666666;
+  opacity: 1;
 }
 .quota-reached {
   font-size: 14px;
