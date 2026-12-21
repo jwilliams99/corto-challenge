@@ -571,6 +571,13 @@ try {
   await hostContext.addInitScript(() => {
     const Socket = window.WebSocket
     window.WebSocket = class extends Socket {
+      send(data) {
+        if (this.url.includes('/api/party/chat') && String(data).includes('Rejected draft')) {
+          queueMicrotask(() => window.emitChatError())
+          return
+        }
+        super.send(data)
+      }
       constructor(...args) {
         super(...args)
         if (this.url.includes('/api/party/chat'))
@@ -977,9 +984,11 @@ try {
     await guestPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
     true,
   )
-  await hostPage.evaluate(() => window.emitChatError())
+  await hostPage.getByLabel('Chat message').fill('Rejected draft')
+  await hostPage.getByRole('button', { name: 'Send' }).click()
   await hostPage.getByText('Please retry your message.').waitFor()
 
+  assert.equal(await hostPage.getByLabel('Chat message').inputValue(), 'Rejected draft')
   // 2. Host sends a greeting
   await hostPage.getByLabel('Chat message').fill('Hello room!')
   await hostPage.getByRole('button', { name: 'Send' }).click()
