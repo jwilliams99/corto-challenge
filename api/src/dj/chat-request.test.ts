@@ -102,7 +102,10 @@ test('later conversational requests exclude catalogue cards, past DJ text and ac
     ...input,
     candidates: [track],
     currentTrack: track,
-    chatHistory: [{ ...input.message, sender: 'dj', text: 'CANARY' }],
+    chatHistory: [
+      { ...input.message, sender: 'dj', text: 'CANARY' },
+      { ...input.message, text: '@Steel DJ play CANARY by Band' },
+    ],
   })
   assert.match(body, /something brighter/)
   assert.doesNotMatch(body, /CANARY/)
