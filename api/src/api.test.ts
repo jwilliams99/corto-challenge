@@ -1,3 +1,4 @@
+import { InMemoryTrackPlayRepository } from './repositories/track-play-repository.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createAuth } from './auth.ts'
@@ -85,7 +86,9 @@ function setup(
     return handler(url, init)
   }) as typeof fetch
   const listeningEventRepo = options.listeningEventRepo ?? new InMemoryListeningEventRepository()
+  const trackPlayRepo = new InMemoryTrackPlayRepository()
   const api = createApi(auth, {
+    trackPlayRepo,
     clock: () => now,
     fetcher: apiFetcher,
     openRouter: options.openRouter,
@@ -99,6 +102,7 @@ function setup(
   })
   return {
     api,
+    trackPlayRepo,
     auth,
     listeningEventRepo,
     advance(ms: number) {
@@ -4007,4 +4011,22 @@ test('host-only rotation resolves by genre, excluding current, without sending u
   const response = await ask(host.sessionCookie)
   assert.equal(response.status, 200)
   assert.equal((await response.json()).track.id, 'different')
+})
+
+test('room DJ changes are host-only and revision checked without a play or queue mutation', async () => {
+  const stack = setup()
+  const host = await signIn(stack, 'host')
+  const guest = await signIn(stack, 'guest')
+  const { guest: token } = await createRoom(stack, host.sessionCookie)
+  const post = (path: string, cookie: string, body: unknown) =>
+    stack.api(makeRequest('/api/party/' + path, { cookie, token, body, method: 'POST' }))
+  const before = await (await post('requests', guest.sessionCookie, { track: sunTrack() })).json()
+  const choose = (cookie: string, revision?: number) => post('dj', cookie, { dj: 'Luna', revision })
+  assert.equal((await choose(guest.sessionCookie, before.revision)).status, 403)
+  assert.equal((await choose(host.sessionCookie)).status, 400)
+  const response = await choose(host.sessionCookie, before.revision)
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), { ...before, dj: 'Luna', revision: before.revision + 1 })
+  assert.equal((await choose(host.sessionCookie, before.revision)).status, 409)
+  assert.deepEqual(await stack.trackPlayRepo.findByAccount(host.account.id, 10), [])
 })
