@@ -1379,7 +1379,7 @@ export default function Home() {
                             <div className="dj-item-info">
                               <h4>{dj.name}</h4>
                               <span className="dj-style-tag">{dj.style}</span>
-                              {dj.prompt && <p className="dj-prompt-preview">“{dj.prompt}”</p>}
+                              {dj.prompt && <pre className="dj-prompt-preview">{dj.prompt}</pre>}
                             </div>
                             <div className="dj-item-actions">
                               <button className="next" onClick={() => selectRoomDj(dj.name)}>
