@@ -20,6 +20,9 @@ test('only a natural SDK completion advances once, never a pause or another trac
   assert.equal(end(state(true, 0)), false)
 })
 test('DJ rotation honours an authored style and advances through the pool', () => {
-  assert.notDeepEqual(rotation('disco', 0), rotation('metal', 0))
-  assert.notDeepEqual(rotation('metal', 0)[0], rotation('metal', 1)[0])
+  const previous = rotation('metal')
+  assert.deepEqual(rotation('rock metal', previous), { genre: 'metal', offset: 1 })
+  assert.deepEqual(rotation('rock metal'), { genre: 'metal', offset: 0 })
+  assert.deepEqual(rotation('disco', previous), { genre: 'disco', offset: 0 })
+  assert.deepEqual(rotation('unknown', previous), { genre: 'metal', offset: 1 })
 })

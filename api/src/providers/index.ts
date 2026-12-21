@@ -333,3 +333,39 @@ export async function listenbrainzRecent(
   }
   return items
 }
+
+// Resolve an independently selected genre for playback only. Exclude muted
+// and current IDs locally so the catalogue receives no room or account data.
+export async function searchRotation(
+  accessToken: string,
+  genre: string,
+  offset: number,
+  excluded: Set<string>,
+  fetcher: typeof fetch,
+) {
+  const params = new URLSearchParams({
+    q: 'genre:"' + genre + '"',
+    type: 'track',
+    limit: '5',
+    offset: String(offset),
+  })
+  const response = await fetcher('https://api.spotify.com/v1/search?' + params, {
+    headers: { authorization: 'Bearer ' + accessToken },
+    signal: AbortSignal.timeout(providerTimeoutMs),
+  })
+  if (!response.ok) throw new Error('Genre search unavailable')
+  const result = spotifySearchSchema.parse(await response.json())
+  const hit = result.tracks.items.find(
+    (item) => item.uri === 'spotify:track:' + item.id && !excluded.has(item.id),
+  )
+  if (!hit) return null
+  return {
+    id: hit.id,
+    uri: hit.uri,
+    provider: 'spotify',
+    title: hit.name,
+    artist: hit.artists[0].name,
+    previewUrl: hit.preview_url ?? null,
+    durationMs: hit.duration_ms,
+  }
+}

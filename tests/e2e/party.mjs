@@ -38,6 +38,7 @@ const authFetcher = async (input, init) => {
 }
 
 let modelBody = ''
+let rotationAvailable = false
 let lastPlayUrl = ''
 let demoTokenRefusals = 0
 const apiFetcher = async (input, init) => {
@@ -112,6 +113,22 @@ const apiFetcher = async (input, init) => {
   }
   if (url.startsWith('https://api.spotify.com/v1/search')) {
     const q = new URL(url).searchParams.get('q') ?? ''
+    if (q.startsWith('genre:'))
+      return json({
+        tracks: {
+          items: rotationAvailable
+            ? [
+                {
+                  id: 'continuity',
+                  uri: 'spotify:track:continuity',
+                  name: 'Continuity',
+                  artists: [{ name: 'Band' }],
+                  duration_ms: 180000,
+                },
+              ]
+            : [],
+        },
+      })
     if (q.includes('Red Lights')) {
       return json({
         tracks: {
@@ -481,7 +498,8 @@ async function mockSpotify(context, code, outcome = 'approve') {
 // (CSP media-src now allow-lists https://p.scdn.co — issue #163).
 function silentWav() {
   const sampleRate = 8000
-  const data = Buffer.alloc(1600)
+  // Match a 30-second preview so natural completion follows the control checks.
+  const data = Buffer.alloc(sampleRate * 2 * 30)
   const header = Buffer.alloc(44)
   header.write('RIFF', 0)
   header.writeUInt32LE(36 + data.length, 4)
@@ -983,20 +1001,7 @@ try {
 
   // A queued listener request takes precedence. After natural completion the
   // next DJ pick should already be queued while the new song is still playing.
-  await hostPage.route('**/api/spotify/resolve', async (route) => {
-    const { title, artist } = route.request().postDataJSON()
-    await route.fulfill({
-      json: {
-        track: {
-          id: 'continuity',
-          uri: 'spotify:track:continuity',
-          title,
-          artist,
-          durationMs: 180000,
-        },
-      },
-    })
-  })
+  rotationAvailable = true
   await hostPage.evaluate(() => {
     const player = window.__encorePlayer
     const state = {
@@ -1007,7 +1012,7 @@ try {
     player.emit('player_state_changed', { ...state, paused: true, position: 0 })
   })
   await hostPage.locator('.hero h1').getByText('Sun Room').waitFor({ timeout: 5000 })
-  await hostPage.locator('.queue .track').first().waitFor({ timeout: 5000 })
+  await hostPage.locator('.queue .track').getByText('Continuity').waitFor({ timeout: 5000 })
   await guestPage.locator('.hero h1').getByText('Sun Room').waitFor()
 
   // MU0b: a pre-scope-expansion session gets honest labelling and a re-consent prompt,

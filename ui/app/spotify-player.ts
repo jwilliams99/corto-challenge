@@ -14,6 +14,7 @@ export type PlaybackMode = 'spotify-sdk' | 'audio-preview' | 'unavailable'
 // Transport controls ride on the playback result: every controllable session
 // exposes pause/resume/setVolume/stop; simulated or failed sessions expose none.
 export type PlaybackResult = TransportHandle & {
+  onEnded?: (handler: () => void) => void
   mode: PlaybackMode
   playing: boolean
   label: string
@@ -28,6 +29,7 @@ export type PlaybackResult = TransportHandle & {
 export type PreviewAudioElement = {
   play(): Promise<void>
   pause(): void
+  onended?: HTMLAudioElement['onended']
   currentTime: number
   volume: number
 }
@@ -238,7 +240,11 @@ export async function initiatePreviewPlayback(
     mode: 'audio-preview',
     playing: true,
     label: 'Playing Spotify Audio Preview Clip (30s fallback)',
+    onEnded: (handler) => {
+      audio.onended = handler
+    },
     stop: () => {
+      audio.onended = null
       audio.pause()
       audio.currentTime = 0
     },
