@@ -664,6 +664,11 @@ try {
   await hostPage.getByLabel('Opener artist').fill('The Afterhours')
   await hostPage.getByRole('button', { name: 'Resolve & start party' }).click()
   await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
+  const addSong = hostPage.getByRole('button', { name: 'Add song' })
+  assert.equal(await addSong.count(), 1)
+  await addSong.click()
+  await hostPage.getByLabel('Request title').waitFor()
+  await hostPage.getByRole('button', { name: 'Cancel song' }).click()
   const focusChat = hostPage.getByRole('button', { name: 'Focus chat' })
   assert.equal(await focusChat.count(), 1)
   await focusChat.click()
@@ -860,6 +865,7 @@ try {
     .waitFor()
   await guestPage.getByRole('button', { name: '▶ Play' }).waitFor()
   // Guest requests go through real-track resolution (MU0a flow)
+  await guestPage.getByRole('button', { name: 'Show queue' }).click()
   await guestPage.getByLabel('Request title').fill('Red Lights')
   await guestPage.getByLabel('Request artist').fill('The Afterhours')
   await guestPage.getByRole('button', { name: 'Request +' }).click()
@@ -892,6 +898,7 @@ try {
   await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
 
   // Guest queues Open Highway into the room through the real-track contract.
+  await guestPage.getByRole('button', { name: 'Show queue' }).click()
   await guestPage.getByLabel('Request title').fill('Open Highway')
   await guestPage.getByLabel('Request artist').fill('The Cartographers')
   await guestPage.getByRole('button', { name: 'Request +' }).click()
@@ -958,6 +965,7 @@ try {
   // MU4: Interactive room chat pane UI
   // 1. Host and guest both see the live chat pane beside the player
   await hostPage.locator('.chat-pane').waitFor()
+  await guestPage.getByRole('button', { name: 'Show chat' }).click()
   await guestPage.locator('.chat-pane').waitFor()
 
   await guestPage.getByRole('button', { name: 'Show queue' }).click()
