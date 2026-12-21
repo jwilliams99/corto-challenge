@@ -12,7 +12,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared" "encore" {
   secret     = random_id.tunnel_secret.b64_std
 }
 
-# Tunnel ingress configuration routing hitsbyencore.com directly to app container port 3000
+# Tunnel ingress configuration routing domains directly to app container port 3000
 resource "cloudflare_zero_trust_tunnel_cloudflared_config" "encore" {
   account_id = var.cloudflare_account_id
   tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.encore.id
@@ -22,9 +22,12 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "encore" {
       enabled = false
     }
 
-    ingress_rule {
-      hostname = var.domain
-      service  = "http://127.0.0.1:3000"
+    dynamic "ingress_rule" {
+      for_each = var.domains
+      content {
+        hostname = ingress_rule.value
+        service  = "http://127.0.0.1:3000"
+      }
     }
 
     # Catch-all rule (required by Cloudflare Tunnel)
@@ -39,14 +42,15 @@ resource "cloudflare_zone_dnssec" "encore" {
   zone_id = var.cloudflare_zone_id
 }
 
-# DNS record pointing hitsbyencore.com to the Cloudflare Tunnel
+# DNS records pointing configured domains to the Cloudflare Tunnel
 resource "cloudflare_record" "encore" {
-  zone_id = var.cloudflare_zone_id
-  name    = var.domain
-  content = "${cloudflare_zero_trust_tunnel_cloudflared.encore.id}.cfargotunnel.com"
-  type    = "CNAME"
-  proxied = true
-  ttl     = 1 # Automatic when proxied
+  for_each = toset(var.domains)
+  zone_id  = lookup(var.domain_zone_ids, each.value, var.cloudflare_zone_id)
+  name     = each.value
+  content  = "${cloudflare_zero_trust_tunnel_cloudflared.encore.id}.cfargotunnel.com"
+  type     = "CNAME"
+  proxied  = true
+  ttl      = 1 # Automatic when proxied
 }
 
 # Cloudflare Zero Trust Access Application gating Encore (Zone-level application)
@@ -59,7 +63,7 @@ resource "cloudflare_zero_trust_access_application" "encore" {
   auto_redirect_to_identity = false
 
   cors_headers {
-    allowed_origins   = ["https://${var.domain}"]
+    allowed_origins   = [for d in var.domains : "https://${d}"]
     allow_all_methods = true
     allow_all_headers = true
     allow_credentials = true
