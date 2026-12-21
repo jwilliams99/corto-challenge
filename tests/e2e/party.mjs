@@ -625,6 +625,15 @@ try {
   // Room entry: seed the opener with a resolved real track (MU0a flow)
   await hostPage.getByLabel('Opener title').fill('Red Lights')
   await hostPage.getByLabel('Opener artist').fill('The Afterhours')
+  await hostPage.route(
+    '**/api/spotify/resolve',
+    (route) => route.fulfill({ status: 502, json: { error: 'Spotify access unavailable' } }),
+    { times: 1 },
+  )
+  await hostPage.getByRole('button', { name: 'Resolve & start party' }).click()
+  await hostPage
+    .getByText('Spotify access unavailable. Reconnect Spotify and try again.')
+    .waitFor({ timeout: 5000 })
   await hostPage.getByRole('button', { name: 'Resolve & start party' }).click()
   await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
   await hostPage.getByText(/Party started\./).waitFor()
@@ -820,6 +829,11 @@ try {
   // Guest requests go through real-track resolution (MU0a flow)
   await guestPage.getByLabel('Request title').fill('Red Lights')
   await guestPage.getByLabel('Request artist').fill('The Afterhours')
+  await guestPage.route('**/api/spotify/resolve', (route) => route.abort(), { times: 1 })
+  await guestPage.getByRole('button', { name: 'Request +' }).click()
+  await guestPage
+    .getByText('Network error while looking up the track. Please try again.')
+    .waitFor({ timeout: 5000 })
   await guestPage.getByRole('button', { name: 'Request +' }).click()
   await guestPage.getByText('Request sent to the host.').waitFor()
   await guestPage.getByText('Requested').waitFor()
@@ -1025,7 +1039,9 @@ try {
   await deniedPage.goto(base + '/')
   await deniedPage.getByRole('link', { name: /Continue with Spotify/ }).click()
   await deniedPage.getByText('Spotify sign-in was cancelled.').waitFor()
-  assert.equal(await deniedPage.getByRole('link', { name: /Continue with Spotify/ }).count(), 1)
+  const restoredLogin = deniedPage.getByRole('link', { name: /Continue with Spotify/ })
+  await restoredLogin.waitFor()
+  assert.equal(await restoredLogin.count(), 1)
 
   const demoContext = await browser.newContext({ viewport: { width: 1200, height: 900 } })
   const demoPage = await demoContext.newPage()

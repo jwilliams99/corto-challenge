@@ -591,6 +591,11 @@ export const modelProposalSchema = z
     reason: z.string().trim().min(1).max(MAX_DJ_REASON_LENGTH).optional(),
   })
   .strict()
+  .refine(({ trackId, candidateId, title, artist }) => {
+    if (trackId && candidateId && trackId !== candidateId) return false
+    if (title || artist) return Boolean(title && artist)
+    return Boolean(trackId || candidateId)
+  }, 'Provide a complete song title and artist or a recording ID')
 export type ModelProposal = z.infer<typeof modelProposalSchema>
 
 export const verificationResultSchema = z

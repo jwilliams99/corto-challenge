@@ -215,7 +215,9 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
 
     if (fallbackTrack) {
       return {
-        text: sanitizeDjOutput(reasonMessage, operatorPrompt),
+        text:
+          sanitizeDjOutput(reasonMessage, operatorPrompt) +
+          ` My pick is ${fallbackTrack.title} by ${fallbackTrack.artist}.`,
         actionCard: {
           type: 'queue_suggestion',
           track: fallbackTrack,
@@ -385,21 +387,8 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
             reason: reason ?? `Suggested by DJ ${input.djName}`,
           }
         } else {
-          // Resolution failed: fall back deterministically in DJ genres
-          const pool = input.candidates ?? []
-          const requests = input.requests ?? []
-          const [fallbackTrack] = fallbackRotation(
-            input.djStyle ?? '',
-            pool,
-            requests,
-            input.currentTrack?.id,
-          )
-          if (fallbackTrack) {
-            actionCard = {
-              type: 'queue_suggestion',
-              track: fallbackTrack,
-              reason: `Fair rotation chose ${fallbackTrack.title} for the ${input.djStyle || 'DJ'} style.`,
-            }
+          return {
+            text: 'I couldn’t confirm that recording. Can you give me the exact title, artist and version?',
           }
         }
       } else if (modelOutput.adaptation?.type === 'running_order') {

@@ -721,7 +721,7 @@ test('override-resistance: hostile persona prompts and chat attempts do not alte
         adaptation: {
           type: 'queue_suggestion',
           title: 'Sun Room',
-          artist: 'The Afterhours',
+          artist: disco.artist,
           reason: 'Keeping the disco vibe rolling.',
         },
       }),
@@ -1047,4 +1047,36 @@ test('proposing action cards does not prematurely emit queue-add telemetry (#209
   // Action card was proposed, but NO queue-add event is recorded because the user hasn't confirmed it yet
   const events = await playbackEventRepo.findByAccount('acc-host')
   assert.equal(events.length, 0)
+})
+
+test('unresolved suggestions ask for clarification without announcing a different card', async () => {
+  const engine = createConversationalDjEngine({
+    openRouter: { apiKey: 'k', model: 'm' },
+    resolveTrack: async () => null,
+    fetcher: async () =>
+      chat(
+        JSON.stringify({
+          reply: 'Playing Missing now',
+          adaptation: { type: 'queue_suggestion', title: 'Missing', artist: 'Unknown' },
+        }),
+      ),
+  })
+  const reply = await engine.handleMessage({
+    djName: 'Roxy',
+    humansPresent: 1,
+    message: {
+      id: 'question',
+      sender: 'human',
+      roomId: 'room',
+      senderId: 'host',
+      senderName: 'Host',
+      createdAt: new Date().toISOString(),
+      text: '@Roxy play Missing',
+      mentions: ['Roxy'],
+    },
+    candidates: [disco, metal],
+    currentTrack: disco,
+  })
+  assert.equal(reply?.actionCard, undefined)
+  assert.match(reply?.text ?? '', /version/i)
 })

@@ -582,11 +582,21 @@ export default function Home() {
   }
 
   async function resolveTrack(title: string, artist: string): Promise<RoomTrack | null> {
-    const data = await call<{ track: ResolvedSpotifyTrack | null }>('spotify/resolve', undefined, {
-      title,
-      artist,
-    })
-    if (!data.track) return null
+    let data: { track: ResolvedSpotifyTrack | null }
+    try {
+      data = await call('spotify/resolve', undefined, { title, artist })
+    } catch (error) {
+      if (error instanceof TypeError)
+        tell('Network error while looking up the track. Please try again.')
+      else if (error instanceof Error && error.message === 'Spotify access unavailable')
+        tell('Spotify access unavailable. Reconnect Spotify and try again.')
+      else tell('Spotify lookup failed. Please try again.')
+      return null
+    }
+    if (!data.track) {
+      tell('Could not confirm a Spotify recording. Check the title, artist and version.')
+      return null
+    }
     return {
       id: data.track.id,
       provider: 'spotify',
@@ -607,10 +617,7 @@ export default function Home() {
     wait(true)
     try {
       const track = await resolveTrack(seedTitle.trim(), seedArtist.trim())
-      if (!track) {
-        tell('Could not resolve that track on Spotify. Try another song.')
-        return
-      }
+      if (!track) return
       const room = await call<Keys>('party', undefined, { dj: selectedDj, current: track })
       setKeys(room)
       keysRef.current = room
@@ -681,10 +688,7 @@ export default function Home() {
     setRequestBusy(true)
     try {
       const track = await resolveTrack(requestTitle.trim(), requestArtist.trim())
-      if (!track) {
-        tell('Could not resolve that track on Spotify. Try another song.')
-        return
-      }
+      if (!track) return
       const updated = await call<Party>('party/requests', keys, { track })
       update(updated)
       partyRef.current = updated

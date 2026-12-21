@@ -96,6 +96,8 @@ const spotifySearchSchema = z.object({
   tracks: z.object({
     items: z.array(
       z.object({
+        external_ids: z.object({ isrc: z.string().optional() }).optional(),
+        explicit: z.boolean().optional(),
         id: z.string().min(1),
         uri: z.string().min(1),
         name: z.string().min(1),
@@ -106,6 +108,27 @@ const spotifySearchSchema = z.object({
     ),
   }),
 })
+
+type SearchTrack = z.infer<typeof spotifySearchSchema>['tracks']['items'][number]
+
+const recordingKey = (value: string) =>
+  value
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/['’‘ʼ.]/gu, '')
+    .replace(/[\p{P}\p{Z}\s]+/gu, ' ')
+    .trim()
+
+// Prefer the exact edition. Only an unrequested feature credit may be
+// omitted. Live, remaster, clean and other edition labels remain significant.
+function recordingScore(track: SearchTrack, title: string, artist: string) {
+  if (track.uri !== 'spotify:track:' + track.id || !title || !artist) return 0
+  const credits = track.artists.map((a) => recordingKey(a.name))
+  if (credits[0] !== artist && credits.join(' feat ') !== artist) return 0
+  if (recordingKey(track.name) === title) return 2
+  const base = track.name.replace(/\s*[([]feat(?:uring)?\.?\s+[^)\]]+[)\]]\s*$/iu, '')
+  return recordingKey(base) === title ? 1 : 0
+}
 
 export async function resolveSpotifyTrack(
   accessToken: string,
@@ -136,37 +159,29 @@ export async function resolveSpotifyTrack(
   }
 
   try {
-    let data = await search(`track:${title} artist:${artist}`)
-    if (!data) return null
-    if (data.tracks.items.length === 0) {
-      data = await search(`${title} ${artist}`)
+    const titleKey = recordingKey(title)
+    const artistKey = recordingKey(artist)
+    let item: SearchTrack | undefined
+    for (const q of [`track:${title} artist:${artist}`, `${title} ${artist}`]) {
+      const data = await search(q)
       if (!data) return null
+      let best = 0
+      let ambiguous = false
+      for (const track of data.tracks.items) {
+        const score = recordingScore(track, titleKey, artistKey)
+        if (score > best) {
+          best = score
+          item = track
+          ambiguous = false
+        } else if (score && score === best && track.id !== item?.id) {
+          const isrc = item?.external_ids?.isrc
+          if (!isrc || track.external_ids?.isrc !== isrc || track.explicit !== item?.explicit)
+            ambiguous = true
+        }
+      }
+      if (ambiguous) return null
+      if (item) break
     }
-    if (data.tracks.items.length === 0) return null
-    // Match verification: match track title or artist; do not return arbitrary first item if no match
-    const normTitle = title.trim().toLowerCase()
-    const normArtist = artist.trim().toLowerCase()
-    const item =
-      data.tracks.items.find((track) => {
-        const trackName = track.name.toLowerCase()
-        const artistMatch = track.artists.some((a) => {
-          const aName = a.name.toLowerCase()
-          return aName.includes(normArtist) || normArtist.includes(aName)
-        })
-        const titleMatch = trackName.includes(normTitle) || normTitle.includes(trackName)
-        return titleMatch && artistMatch
-      }) ??
-      data.tracks.items.find((track) => {
-        const trackName = track.name.toLowerCase()
-        return trackName.includes(normTitle) || normTitle.includes(trackName)
-      }) ??
-      data.tracks.items.find((track) => {
-        return track.artists.some((a) => {
-          const aName = a.name.toLowerCase()
-          return aName.includes(normArtist) || normArtist.includes(aName)
-        })
-      })
-
     if (!item) return null
 
     return {
