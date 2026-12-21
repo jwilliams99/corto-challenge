@@ -1057,6 +1057,15 @@ try {
   await hostPage.locator('.queue .track').getByText('Continuity').waitFor({ timeout: 5000 })
   await guestPage.locator('.hero h1').getByText('Sun Room').waitFor()
 
+  await addSong.click()
+  await hostPage.getByLabel('Request title').fill('Red Lights')
+  await hostPage.getByLabel('Request artist').fill('The Afterhours')
+  await hostPage.getByRole('button', { name: 'Add to queue', exact: true }).click()
+  await hostPage.getByText('Added to the queue.').waitFor()
+  await guestPage.getByRole('button', { name: 'Show queue' }).click()
+  await guestPage.locator('.queue .track').getByText('Red Lights').waitFor()
+  await hostPage.locator('.queue .track').first().getByText('Continuity').waitFor()
+
   // MU0b: a pre-scope-expansion session gets honest labelling and a re-consent prompt,
   // and room exit disposes the SDK device cleanly.
   const scopedContext = await browser.newContext({ viewport: { width: 1200, height: 900 } })

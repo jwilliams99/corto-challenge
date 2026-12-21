@@ -25,6 +25,10 @@ test('http adapter serves static files, security headers and API requests', asyn
   const { port } = server.address() as AddressInfo
   const url = `http://127.0.0.1:${port}`
   try {
+    await writeFile(join(root, 'room-sunset.webp'), 'room artwork')
+    const artwork = await fetch(url + '/room-sunset.webp')
+    assert.equal(artwork.status, 200)
+    assert.equal(artwork.headers.get('content-type'), 'image/webp')
     const home = await fetch(url + '/')
     assert.equal(home.status, 200)
     assert.equal(await home.text(), '<h1>Encore</h1>')
