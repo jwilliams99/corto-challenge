@@ -393,3 +393,51 @@ test('spotifyPlaylists discriminates insufficient scope and fails honestly upstr
   }) as typeof fetch
   await assert.rejects(() => spotifyPlaylists('token', timeout))
 })
+
+const recording = (name: string, artist: string, id = 'song') => ({
+  name,
+  artists: [{ name: artist }],
+  id,
+  uri: 'spotify:track:' + id,
+  duration_ms: 123000,
+})
+const lookup = (title: string, artist: string, ...items: ReturnType<typeof recording>[]) =>
+  resolveSpotifyTrack('token', title, artist, async () => json({ tracks: { items } }))
+
+test('opener accepts punctuation variants and Unicode without changing recording identity', async () => {
+  const tricky = recording("It's Tricky", 'Run - D.M.C.')
+  assert.equal((await lookup('its tricky', 'run dmc', tricky))?.uri, tricky.uri)
+  assert.equal(
+    (await lookup('dont stop believin', 'journey', recording('Don’t Stop Believin’', 'Journey')))
+      ?.id,
+    'song',
+  )
+  assert.equal((await lookup('Cafe\u0301', 'ＡＢ', recording('Café', 'AB')))?.id, 'song')
+})
+test('opener rejects partial titles, covers, incorrect artist, wrong URI and ambiguous versions', async () => {
+  const original = recording('Song', 'Band')
+  for (const candidate of [
+    recording('Other', 'Band'),
+    recording('Song', 'Cover'),
+    recording('Song', 'Bandits'),
+    recording('Song Live', 'Band'),
+    recording('Song (Explicit)', 'Band'),
+    { ...original, uri: 'spotify:track:other' },
+  ]) {
+    assert.equal(await lookup('Song', 'Band', candidate), null, candidate.name)
+  }
+  assert.equal(await lookup('Song', 'Band', original, recording('Song', 'Band', 'alternate')), null)
+  assert.equal(
+    (await lookup('Song', 'Band', recording('Song - 2011 Remaster', 'Band', 'remaster'), original))
+      ?.id,
+    'song',
+  )
+  assert.equal((await lookup('Song', 'Band', recording('Song (feat. Guest)', 'Band')))?.id, 'song')
+})
+test('opener retries a nonempty search with only unrelated hits', async () => {
+  let calls = 0
+  const track = await resolveSpotifyTrack('token', 'Song', 'Band', async () =>
+    json({ tracks: { items: [recording(++calls === 1 ? 'Different' : 'Song', 'Band')] } }),
+  )
+  assert.equal(track?.title, 'Song')
+})
