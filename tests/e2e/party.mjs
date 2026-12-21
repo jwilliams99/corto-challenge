@@ -981,6 +981,35 @@ try {
   await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
   await hostPage.locator('.hero h1').getByText('Open Highway').waitFor()
 
+  // A queued listener request takes precedence. After natural completion the
+  // next DJ pick should already be queued while the new song is still playing.
+  await hostPage.route('**/api/spotify/resolve', async (route) => {
+    const { title, artist } = route.request().postDataJSON()
+    await route.fulfill({
+      json: {
+        track: {
+          id: 'continuity',
+          uri: 'spotify:track:continuity',
+          title,
+          artist,
+          durationMs: 180000,
+        },
+      },
+    })
+  })
+  await hostPage.evaluate(() => {
+    const player = window.__encorePlayer
+    const state = {
+      duration: 205000,
+      track_window: { current_track: { uri: 'spotify:track:sp-road-1' } },
+    }
+    player.emit('player_state_changed', { ...state, paused: false, position: 204900 })
+    player.emit('player_state_changed', { ...state, paused: true, position: 0 })
+  })
+  await hostPage.locator('.hero h1').getByText('Sun Room').waitFor({ timeout: 5000 })
+  await hostPage.locator('.queue .track').first().waitFor({ timeout: 5000 })
+  await guestPage.locator('.hero h1').getByText('Sun Room').waitFor()
+
   // MU0b: a pre-scope-expansion session gets honest labelling and a re-consent prompt,
   // and room exit disposes the SDK device cleanly.
   const scopedContext = await browser.newContext({ viewport: { width: 1200, height: 900 } })
