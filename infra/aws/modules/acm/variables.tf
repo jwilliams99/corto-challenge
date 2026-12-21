@@ -10,7 +10,13 @@ variable "environment" {
 
 variable "domain" {
   type        = string
-  description = "Root domain name for ACM certificate (e.g. hitsbyencore.com)"
+  description = "Primary root domain name for ACM certificate (e.g. hitsbyencore.com)"
+}
+
+variable "additional_domains" {
+  type        = list(string)
+  default     = ["dancewithencore.com"]
+  description = "Additional domain names to include in ACM SANs (e.g. dancewithencore.com)"
 }
 
 variable "cloudflare_zone_id" {

@@ -3,9 +3,11 @@ resource "aws_acm_certificate" "main" {
   domain_name       = var.domain
   validation_method = "DNS"
 
-  subject_alternative_names = [
-    "*.${var.domain}"
-  ]
+  subject_alternative_names = concat(
+    ["*.${var.domain}"],
+    [for d in var.additional_domains : d],
+    [for d in var.additional_domains : "*.${d}"]
+  )
 
   tags = {
     Name        = "${var.project_name}-${var.environment}-acm-cert"
@@ -17,7 +19,7 @@ resource "aws_acm_certificate" "main" {
   }
 }
 
-# Create DNS validation CNAME records in Cloudflare DNS for hitsbyencore.com
+# Create DNS validation CNAME records in Cloudflare DNS for domains
 resource "cloudflare_record" "acm_validation" {
   for_each = {
     for dvo in aws_acm_certificate.main.domain_validation_options : dvo.domain_name => {

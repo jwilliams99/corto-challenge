@@ -18,6 +18,7 @@ module "acm" {
   project_name       = var.project_name
   environment        = var.environment
   domain             = var.domain
+  additional_domains = var.additional_domains
   cloudflare_zone_id = var.cloudflare_zone_id
 }
 

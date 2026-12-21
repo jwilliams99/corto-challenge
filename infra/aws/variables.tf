@@ -62,7 +62,13 @@ variable "origin_secret_header" {
 variable "domain" {
   type        = string
   default     = "hitsbyencore.com"
-  description = "Domain name for ACM public certificate"
+  description = "Primary domain name for ACM public certificate"
+}
+
+variable "additional_domains" {
+  type        = list(string)
+  default     = ["dancewithencore.com"]
+  description = "Additional domain names for ACM public certificate SANs"
 }
 
 variable "cloudflare_zone_id" {
