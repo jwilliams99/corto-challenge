@@ -3733,12 +3733,14 @@ test('POST /api/insights returns simulated cover connection for Kelly Clarkson S
 test('POST /api/party/connections discovers cross-participant unexpected connections over party-permitted evidence', async () => {
   const listens = [
     {
+      listened_at: 1710504000,
       track_metadata: {
         track_name: 'Since U Been Gone',
         artist_name: 'Kelly Clarkson',
       },
     },
     {
+      listened_at: 1710504060,
       track_metadata: {
         track_name: 'Since U Been Gone',
         artist_name: 'A Day to Remember',

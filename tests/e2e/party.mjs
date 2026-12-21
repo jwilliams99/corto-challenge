@@ -45,7 +45,10 @@ const apiFetcher = async (input, init) => {
   if (url.startsWith('https://api.spotify.com/v1/me/player/recently-played')) {
     return json({
       items: [
-        { track: { id: 'sp-1', name: 'Spotify Song', artists: [{ name: 'Spotify Artist' }] } },
+        {
+          played_at: '2026-03-15T12:00:00.000Z',
+          track: { id: 'sp-1', name: 'Spotify Song', artists: [{ name: 'Spotify Artist' }] },
+        },
       ],
     })
   }
@@ -73,10 +76,19 @@ const apiFetcher = async (input, init) => {
     return json({
       payload: {
         listens: [
-          { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+          {
+            listened_at: 1710504000,
+            track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+          },
           // Second Afterhours listen unlocks the repeated_artist Musical DNA pattern.
-          { track_metadata: { track_name: 'Two Past Midnight', artist_name: 'The Afterhours' } },
-          { track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' } },
+          {
+            listened_at: 1710504060,
+            track_metadata: { track_name: 'Two Past Midnight', artist_name: 'The Afterhours' },
+          },
+          {
+            listened_at: 1710504120,
+            track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' },
+          },
         ],
       },
     })
