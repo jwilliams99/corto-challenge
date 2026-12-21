@@ -45,7 +45,7 @@ resource "cloudflare_zone_dnssec" "encore" {
 # DNS records pointing configured domains to the Cloudflare Tunnel
 resource "cloudflare_record" "encore" {
   for_each = toset(var.domains)
-  zone_id  = var.cloudflare_zone_id
+  zone_id  = lookup(var.domain_zone_ids, each.value, var.cloudflare_zone_id)
   name     = each.value
   content  = "${cloudflare_zero_trust_tunnel_cloudflared.encore.id}.cfargotunnel.com"
   type     = "CNAME"

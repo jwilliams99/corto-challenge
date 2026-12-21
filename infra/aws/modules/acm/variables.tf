@@ -23,3 +23,9 @@ variable "cloudflare_zone_id" {
   type        = string
   description = "Cloudflare Zone ID for DNS validation"
 }
+
+variable "domain_zone_ids" {
+  type        = map(string)
+  default     = {}
+  description = "Optional mapping of domain names to Cloudflare Zone IDs for DNS validation"
+}

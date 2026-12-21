@@ -20,6 +20,12 @@ variable "domains" {
   description = "List of domain names for Encore"
 }
 
+variable "domain_zone_ids" {
+  type        = map(string)
+  default     = {}
+  description = "Optional mapping of domain names to Cloudflare Zone IDs for multi-zone deployments. Falls back to cloudflare_zone_id if not mapped."
+}
+
 variable "alb_dns_name" {
   type        = string
   default     = ""

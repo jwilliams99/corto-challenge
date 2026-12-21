@@ -76,3 +76,9 @@ variable "cloudflare_zone_id" {
   default     = "178f3dd55590a8903f2004ab3aea3570"
   description = "Cloudflare Zone ID for ACM DNS validation records"
 }
+
+variable "domain_zone_ids" {
+  type        = map(string)
+  default     = {}
+  description = "Optional mapping of domain names to Cloudflare Zone IDs for multi-domain ACM validation"
+}

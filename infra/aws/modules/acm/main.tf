@@ -26,15 +26,17 @@ resource "cloudflare_record" "acm_validation" {
       name   = dvo.resource_record_name
       record = dvo.resource_record_value
       type   = dvo.resource_record_type
+      domain = trimprefix(dvo.domain_name, "*.")
     }
   }
 
-  zone_id = var.cloudflare_zone_id
-  name    = each.value.name
-  content = each.value.record
-  type    = each.value.type
-  proxied = false
-  ttl     = 60
+  zone_id         = lookup(var.domain_zone_ids, each.value.domain, var.cloudflare_zone_id)
+  name            = each.value.name
+  content         = each.value.record
+  type            = each.value.type
+  proxied         = false
+  ttl             = 60
+  allow_overwrite = true
 }
 
 # Wait for ACM validation to be confirmed and issued by AWS
