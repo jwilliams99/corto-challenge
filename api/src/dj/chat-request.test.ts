@@ -103,8 +103,8 @@ test('later conversational requests exclude catalogue cards, past DJ text and ac
     candidates: [track],
     currentTrack: track,
     chatHistory: [
-      { ...input.message, sender: 'dj', text: 'CANARY' },
-      { ...input.message, text: '@Steel DJ play CANARY by Band' },
+      { ...input.message, id: 'reply', sender: 'dj', text: 'CANARY' },
+      { ...input.message, id: 'earlier', text: '@Steel DJ play CANARY by Band' },
     ],
   })
   assert.match(body, /something brighter/)
