@@ -1,3 +1,5 @@
+import { startServer } from './server.ts'
+import { KnexRoomTrackRepository } from './repositories/room-track-repository.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -631,17 +633,49 @@ test('party chat binds to persisted Postgres rooms, memberships and hashed sessi
   const sessionRepo = new KnexSessionRepository(testDb)
   const roomRepo = new KnexRoomRepository(testDb)
   const invitationRepo = new KnexInvitationRepository(testDb)
-  const auth = createAuth({
-    clientId: 'cid',
-    redirectUri: 'http://app.test/api/auth/spotify/callback',
-    accountRepo,
-    sessionRepo,
+  const env = { ...process.env }
+  Object.assign(process.env, {
+    OPENROUTER_API_KEY: 'stub',
+    OPENROUTER_MODEL: 'stub',
+    SPOTIFY_CLIENT_ID: 'stub',
+    SPOTIFY_CLIENT_SECRET: 'stub',
   })
-  const chat = createPartyChat({ auth, roomRepo, invitationRepo })
-  const server = createEncoreServer(async () => Response.json({ ok: true }), {
-    onUpgrade: chat.handleUpgrade,
+  const originalFetch = globalThis.fetch
+  const actions = [
+    { type: 'queue_suggestion', title: 'Next', artist: 'Band' },
+    { type: 'running_order', tracks: [{ id: 'sp-2' }, { id: 'sp-1' }] },
+    { type: 'queue_suggestion', title: 'New', artist: 'Band' },
+  ]
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith('https://accounts.spotify.com/'))
+      return Response.json({ access_token: 'stub' })
+    if (String(url).startsWith('https://api.spotify.com/'))
+      return Response.json({
+        tracks: {
+          items: [
+            {
+              id: 'sp-3',
+              uri: 'spotify:track:sp-3',
+              name: 'New',
+              artists: [{ name: 'Band' }],
+              duration_ms: 180000,
+            },
+          ],
+        },
+      })
+    const adaptation = actions.shift()
+    return adaptation
+      ? Response.json({
+          choices: [{ message: { content: JSON.stringify({ reply: 'My pick', adaptation }) } }],
+        })
+      : new Response(null, { status: 503 })
+  }
+  const server = await startServer({
+    db: testDb,
+    host: '127.0.0.1',
+    port: 0,
+    onClose: async () => {},
   })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
   const { port } = server.address() as AddressInfo
   try {
     const host = await accountRepo.upsertBySpotifyId('sp-chat-host', 'Chat Host')
@@ -687,8 +721,34 @@ test('party chat binds to persisted Postgres rooms, memberships and hashed sessi
     // Positive authorisation against persisted rooms and memberships.
     const hostClient = await openChat(port, room.id, `encore_session=${hostKey}`)
     await hostClient.waitForPresence(1)
-    hostClient.send('persisted room relay')
-    const echoed = await hostClient.waitForMessage()
+    const tracks = new KnexRoomTrackRepository(testDb)
+    for (const [id, title] of [
+      ['sp-1', 'First'],
+      ['sp-2', 'Next'],
+    ]) {
+      await tracks.upsert(
+        room.id,
+        { id, title, artist: 'Band', provider: 'spotify', uri: 'spotify:track:' + id },
+        'host',
+        host.id,
+      )
+    }
+    const seen = new Set<string>()
+    for (const expected of [['sp-2'], ['sp-2', 'sp-1'], ['sp-3'], ['sp-2']]) {
+      hostClient.send('@Roxy suggest a song')
+      const reply = await hostClient.waitForMessage((m) => m.sender === 'dj' && !seen.has(m.id))
+      seen.add(reply.id)
+      const card = reply.actionCard
+      assert.ok(card, reply.text)
+      const suggestions = card.type === 'running_order' ? card.tracks : [card.track]
+      assert.deepEqual(
+        suggestions.map((t) => t.id),
+        expected,
+      )
+      for (const track of suggestions)
+        for (const field of ['source', 'addedBy', 'createdAt']) assert.ok(!(field in track))
+    }
+    const echoed = await hostClient.waitForMessage((m) => m.sender === 'human')
     assert.equal(echoed.roomId, room.id)
     assert.equal(echoed.senderName, 'Chat Host')
     hostClient.ws.terminate()
@@ -698,8 +758,9 @@ test('party chat binds to persisted Postgres rooms, memberships and hashed sessi
     await expectUpgradeStatus(port, room.id, `encore_session=${strangerKey}`, 403)
     await expectUpgradeStatus(port, room.id, undefined, 401)
   } finally {
-    await chat.close()
-    await new Promise<void>((resolve) => server.close(() => resolve()))
+    globalThis.fetch = originalFetch
+    process.env = env
+    await server.stop()
     await testDb.destroy()
     await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
     await closeDb()
@@ -810,6 +871,16 @@ test('party chat sends and relays DJ messages with action cards', async () => {
       const stored = await chatMessageRepo.findByRoom(roomId)
       const djMsg = stored.find((m) => m.sender === 'dj')
       assert.ok(djMsg?.actionCard)
+      const invalid = { ...received.actionCard, reason: 'x'.repeat(5000) }
+      assert.equal(
+        await hub.chat.sendDjMessage(roomId, { text: 'Invalid card', actionCard: invalid }),
+        true,
+      )
+      const fallback = await hostClient.waitForMessage(
+        (m) => m.sender === 'dj' && m.id !== received.id,
+      )
+      assert.equal(fallback.actionCard, undefined)
+      assert.match(fallback.text, /try/i)
     } finally {
       hostClient.ws.terminate()
     }

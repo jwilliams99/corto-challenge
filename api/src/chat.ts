@@ -354,7 +354,11 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
       actionCard: input.actionCard,
       createdAt: new Date(clock()).toISOString(),
     })
-    if (!parsed.success) return false
+    if (!parsed.success) {
+      const fallback = 'I couldn’t send that suggestion. Please try another title and artist.'
+      if (!input.actionCard && input.text === fallback) return false
+      return sendDjMessage(roomId, { text: fallback })
+    }
     if (chatMessageRepo) {
       try {
         await chatMessageRepo.create(parsed.data)

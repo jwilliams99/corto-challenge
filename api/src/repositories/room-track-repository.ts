@@ -165,3 +165,15 @@ export class InMemoryRoomTrackRepository implements RoomTrackRepository {
     return deleted
   }
 }
+
+// Strip persistence metadata so room-track records round-trip as RoomTrack values.
+export const toRoomTrack = (record: RoomTrackRecord): RoomTrack => ({
+  id: record.id,
+  provider: record.provider,
+  uri: record.uri,
+  title: record.title,
+  artist: record.artist,
+  previewUrl: record.previewUrl ?? null,
+  ...(record.durationMs === undefined ? {} : { durationMs: record.durationMs }),
+  genre: record.genre ?? null,
+})
