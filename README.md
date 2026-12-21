@@ -153,10 +153,10 @@ When deploying an unmerged phase branch or in-flight commit, always verify that 
 
 ## Limitations and known gaps
 
-- Accounts, sessions, rooms, invitations, and queue state are persistently stored in PostgreSQL via Knex repositories with SHA-256 session key hashing and AES-256-GCM token at-rest encryption, surviving server restarts. Custom DJ profiles and conversational chat are in active development (Phases 4–5).
+- Accounts, sessions, rooms, invitations, and queue state are persistently stored in PostgreSQL via Knex repositories with SHA-256 session key hashing and AES-256-GCM token at-rest encryption, surviving server restarts. Custom DJ profiles and conversational chat with persisted history are implemented (Phases 4–5).
 - Live Spotify sign-in has been verified in the browser. The end-to-end connected run (MetaBrainz OAuth consent → ListenBrainz evidence → grounded model recommendation in the browser) is not yet verified; browser and API tests otherwise use mocks. Spotify app access limits and a real permitted ListenBrainz account must be confirmed for reviewer access.
 - User-created DJ personality prompts and speech are Phase 3 work; Phase 1 uses three deterministic presets.
-- Playback uses one host browser with original synth loops. Remote synchronised playback, commercial recordings, mobile background playback and WebSockets are not implemented.
+- Playback uses in-browser Web Playback SDK streaming for allowlisted Spotify Premium accounts, with preview clips and honest labelled degradation for non-Premium tiers. Live WebSocket party chat with conversational AI DJ curation and persisted message history is fully integrated (Phases 1–5). Remote synchronised multi-room playback, commercial audio downloads, and mobile background playback are not implemented.
 - No AWS infrastructure, Terraform, CI/CD workflows or public deployment exist yet (Phase 6). No live API timing has been measured.
 - Concerts and Merch are `coming_soon` stubs only.
 - `docs/ai-planning/complete/encore_phase_1_foundation.md` records pending rule decisions (CI gate wiring and merge-unit branch/PR granularity) and the outstanding real connected model evidence.
