@@ -400,6 +400,7 @@ export const PRESENCE_SETTLE_GRACE_MS = 5000
 
 // MU1b: chat persistence, retention limits and per-room message caps.
 export const CHAT_MESSAGE_RETENTION_MS = 24 * 60 * 60 * 1000
+export const MAX_DJ_CONTEXT_MESSAGES = 20
 export const MAX_CHAT_MESSAGES_PER_ROOM = 100
 export const MAX_CHAT_MESSAGES_PER_PAGE = 100
 

@@ -26,7 +26,14 @@ import { KnexPlaybackEventRepository } from './repositories/playback-event-repos
 import { KnexPlaylistRepository } from './repositories/playlist-repository.ts'
 import { KnexChatMessageRepository } from './repositories/chat-message-repository.ts'
 import { KnexListeningEventRepository } from './repositories/listening-event-repository.ts'
-import { presetDjs, type DjChatMessage, type Evidence, type RoomTrack } from '@encore/contracts'
+import {
+  CHAT_MESSAGE_RETENTION_MS,
+  MAX_DJ_CONTEXT_MESSAGES,
+  presetDjs,
+  type DjChatMessage,
+  type Evidence,
+  type RoomTrack,
+} from '@encore/contracts'
 import { createConversationalDjEngine } from './dj/conversational.ts'
 import { extractPlaylistPreferenceSignals } from './dj/playlist-evidence.ts'
 import { resolveSpotifyTrack } from './providers/index.ts'
@@ -191,9 +198,12 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
         const candidates = await roomTrackRepo.findByRoom(room.id)
         const requests = await queueRepo.getRequests(room.id)
         const currentRecord = candidates.find((r) => r.id === room.currentTrack)
-        const chatHistory = chatMessageRepo
-          ? await chatMessageRepo.findByRoom(room.id, { limit: 10 })
-          : []
+        const chatHistory = await chatMessageRepo.findByRoom(room.id, {
+          sinceMs: Date.now() - CHAT_MESSAGE_RETENTION_MS,
+          humanOnly: true,
+          excludeId: message.id,
+          limit: MAX_DJ_CONTEXT_MESSAGES,
+        })
         const humansPresent = chatRef ? chatRef.humansPresent(room.id) : 1
         let playlistEvidence: Evidence[] | undefined
         if (playlistRepo && process.env.ENCORE_PLAYLIST_EVIDENCE_ENABLED === 'true') {

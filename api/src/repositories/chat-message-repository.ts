@@ -8,16 +8,20 @@ export type ChatMessageRecord = DjChatMessage & {
   deletedAt?: string | null
 }
 
+type HistoryOptions = {
+  sinceMs?: number
+  limit?: number
+  humanOnly?: boolean
+  excludeId?: string
+}
+
 export interface ChatMessageRepository {
   create(message: DjChatMessage): Promise<DjChatMessage>
-  findByRoom(
-    roomId: string,
-    options?: { sinceMs?: number; limit?: number },
-  ): Promise<DjChatMessage[]>
+  findByRoom(roomId: string, options?: HistoryOptions): Promise<DjChatMessage[]>
   findForMember(
     roomId: string,
     accountId: string,
-    options?: { sinceMs?: number; limit?: number },
+    options?: HistoryOptions,
   ): Promise<DjChatMessage[]>
   findById(id: string, includeDeleted?: boolean): Promise<DjChatMessage | null>
   /**
@@ -108,15 +112,14 @@ export class KnexChatMessageRepository implements ChatMessageRepository {
     return mapChatMessageRow(row ?? existing)
   }
 
-  async findByRoom(
-    roomId: string,
-    options?: { sinceMs?: number; limit?: number },
-  ): Promise<DjChatMessage[]> {
+  async findByRoom(roomId: string, options?: HistoryOptions): Promise<DjChatMessage[]> {
     let query = this.db('chat_messages')
       .where({ room_id: roomId })
       .whereNull('deleted_at')
-      .orderBy('created_at', 'asc')
-      .orderBy('id', 'asc')
+      .orderBy('created_at', 'desc')
+      .orderBy('id', 'desc')
+    if (options?.humanOnly) query = query.where('sender', 'human')
+    if (options?.excludeId) query = query.whereNot('id', options.excludeId)
 
     if (options?.sinceMs !== undefined) {
       query = query.andWhere('created_at', '>=', new Date(options.sinceMs))
@@ -125,13 +128,13 @@ export class KnexChatMessageRepository implements ChatMessageRepository {
     query = query.limit(limit)
 
     const rows = await query
-    return rows.map(mapChatMessageRow)
+    return rows.reverse().map(mapChatMessageRow)
   }
 
   async findForMember(
     roomId: string,
     accountId: string,
-    options?: { sinceMs?: number; limit?: number },
+    options?: HistoryOptions,
   ): Promise<DjChatMessage[]> {
     // Membership check: the account must be the room owner or a recorded member
     const memberRow = await this.db('rooms')
@@ -242,10 +245,7 @@ export class InMemoryChatMessageRepository implements ChatMessageRepository {
     return { ...rest, mentions: [...rest.mentions] }
   }
 
-  async findByRoom(
-    roomId: string,
-    options?: { sinceMs?: number; limit?: number },
-  ): Promise<DjChatMessage[]> {
+  async findByRoom(roomId: string, options?: HistoryOptions): Promise<DjChatMessage[]> {
     const sinceMs = options?.sinceMs
     const limit = options?.limit ?? MAX_CHAT_MESSAGES_PER_ROOM
 
@@ -254,10 +254,17 @@ export class InMemoryChatMessageRepository implements ChatMessageRepository {
         (m) =>
           m.roomId === roomId &&
           !m.deletedAt &&
+          (!options?.humanOnly || m.sender === 'human') &&
+          m.id !== options?.excludeId &&
           (sinceMs === undefined || Date.parse(m.createdAt) >= sinceMs),
       )
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .sort(
+        (a, b) =>
+          Date.parse(b.createdAt) - Date.parse(a.createdAt) ||
+          (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+      )
       .slice(0, limit)
+      .reverse()
       .map((m) => {
         const { deletedAt: _, ...rest } = m
         return { ...rest, mentions: [...rest.mentions] }
@@ -267,7 +274,7 @@ export class InMemoryChatMessageRepository implements ChatMessageRepository {
   async findForMember(
     roomId: string,
     accountId: string,
-    options?: { sinceMs?: number; limit?: number },
+    options?: HistoryOptions,
   ): Promise<DjChatMessage[]> {
     if (this.roomRepo) {
       const room = await this.roomRepo.findById(roomId)
