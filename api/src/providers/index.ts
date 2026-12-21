@@ -126,7 +126,7 @@ function recordingScore(track: SearchTrack, title: string, artist: string) {
   const credits = track.artists.map((a) => recordingKey(a.name))
   if (credits[0] !== artist && credits.join(' feat ') !== artist) return 0
   if (recordingKey(track.name) === title) return 2
-  const base = track.name.replace(/\s*[(\[]feat(?:uring)?\.?\s+[^)\]]+[)\]]\s*$/iu, '')
+  const base = track.name.replace(/\s*[([]feat(?:uring)?\.?\s+[^)\]]+[)\]]\s*$/iu, '')
   return recordingKey(base) === title ? 1 : 0
 }
 
