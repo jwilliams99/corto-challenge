@@ -3964,3 +3964,47 @@ test('POST /api/party/consensus ranks shared taste without mutating the queue', 
   assert.deepEqual(after.requests, before.requests)
   assert.equal(after.revision, before.revision)
 })
+
+test('host-only rotation resolves by genre, excluding current, without sending user or room metadata', async () => {
+  const stack = setup({
+    handler: async (url) => {
+      assert.equal(new URL(url).searchParams.get('q'), 'genre:"metal"')
+      return json({
+        tracks: {
+          items: ['sp-red-1', 'different'].map((id) => ({
+            id,
+            name: id,
+            uri: 'spotify:track:' + id,
+            artists: [{ name: 'Band' }],
+            duration_ms: 120000,
+          })),
+        },
+      })
+    },
+  })
+  const host = await signIn(stack, 'host')
+  const guest = await signIn(stack, 'guest')
+  const keys = await (
+    await stack.api(
+      makeRequest('/api/party', {
+        method: 'POST',
+        cookie: host.sessionCookie,
+        body: { dj: 'Roxy', current: realTrack() },
+      }),
+    )
+  ).json()
+  const ask = (cookie: string, genre = 'metal') =>
+    stack.api(
+      makeRequest('/api/party/rotation', {
+        method: 'POST',
+        cookie,
+        token: keys.guest,
+        body: { genre, offset: 0 },
+      }),
+    )
+  assert.equal((await ask(guest.sessionCookie)).status, 403)
+  assert.equal((await ask(host.sessionCookie, 'arbitrary input')).status, 400)
+  const response = await ask(host.sessionCookie)
+  assert.equal(response.status, 200)
+  assert.equal((await response.json()).track.id, 'different')
+})
