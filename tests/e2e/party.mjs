@@ -1039,7 +1039,9 @@ try {
   await deniedPage.goto(base + '/')
   await deniedPage.getByRole('link', { name: /Continue with Spotify/ }).click()
   await deniedPage.getByText('Spotify sign-in was cancelled.').waitFor()
-  assert.equal(await deniedPage.getByRole('link', { name: /Continue with Spotify/ }).count(), 1)
+  const restoredLogin = deniedPage.getByRole('link', { name: /Continue with Spotify/ })
+  await restoredLogin.waitFor()
+  assert.equal(await restoredLogin.count(), 1)
 
   const demoContext = await browser.newContext({ viewport: { width: 1200, height: 900 } })
   const demoPage = await demoContext.newPage()
