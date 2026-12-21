@@ -810,6 +810,16 @@ test('party chat sends and relays DJ messages with action cards', async () => {
       const stored = await chatMessageRepo.findByRoom(roomId)
       const djMsg = stored.find((m) => m.sender === 'dj')
       assert.ok(djMsg?.actionCard)
+      const invalid = { ...received.actionCard, reason: 'x'.repeat(5000) }
+      assert.equal(
+        await hub.chat.sendDjMessage(roomId, { text: 'Invalid card', actionCard: invalid }),
+        true,
+      )
+      const fallback = await hostClient.waitForMessage(
+        (m) => m.sender === 'dj' && m.id !== received.id,
+      )
+      assert.equal(fallback.actionCard, undefined)
+      assert.match(fallback.text, /try/i)
     } finally {
       hostClient.ws.terminate()
     }
