@@ -599,9 +599,8 @@ try {
   await hostPage.getByRole('link', { name: /Continue with Spotify/ }).click()
   await hostPage.getByRole('button', { name: 'Listening room', exact: true }).waitFor()
   await hostPage.getByText('Host Account').waitFor()
-  // First-time accounts surface their seeded custom DJ instead of static presets.
-  await hostPage.getByText('Your DJs').waitFor()
-  await hostPage.getByRole('button', { name: 'Roxy', exact: true }).waitFor()
+  assert.equal(await hostPage.locator('.dj, .presets').count(), 0)
+  assert.equal(await hostPage.getByLabel('DJ rotation').count(), 0)
 
   await hostPage.locator('nav').getByRole('button', { name: 'Listening', exact: true }).click()
   await hostPage.getByText('Spotify Song').waitFor()
@@ -637,6 +636,8 @@ try {
   await hostPage.getByRole('heading', { name: 'Profile & DJs' }).waitFor()
   await hostPage.getByRole('heading', { name: 'Taste fingerprint' }).waitFor()
   await hostPage.getByRole('heading', { name: 'Custom DJs' }).waitFor()
+  await hostPage.getByRole('heading', { name: 'DJ presets' }).waitFor()
+  await hostPage.getByLabel('DJ rotation').selectOption('disco')
   // First-time login seeds exactly one editable custom DJ (1 / 3 slots).
   await hostPage.getByText(/1 \/ 3 DJ slots used/).waitFor()
   await hostPage.getByRole('heading', { name: 'Roxy' }).waitFor()
@@ -654,8 +655,8 @@ try {
 
   await hostPage.getByRole('button', { name: 'Host room' }).click()
   await hostPage.getByText('Steel DJ selected. Seed an opener to start the party.').waitFor()
-  await hostPage.getByRole('button', { name: 'Steel DJ', exact: true }).waitFor()
-  await hostPage.getByText('Steel DJ’s mix').waitFor()
+  await hostPage.getByText('Opening with Steel DJ').waitFor()
+  assert.equal(await hostPage.locator('.presets').count(), 0)
   // Custom DJs replace static preset buttons in the room when present.
   assert.equal(await hostPage.getByRole('button', { name: 'Roxy', exact: true }).count(), 0)
   assert.equal(await hostPage.getByRole('button', { name: 'Luna', exact: true }).count(), 0)
@@ -682,7 +683,21 @@ try {
   assert.equal(await focusChat.getAttribute('aria-pressed'), 'true')
   await focusChat.click()
   await hostPage.getByText(/Party started\./).waitFor()
-  await hostPage.getByText('Steel DJ’s mix').waitFor()
+  await hostPage.getByText('Steel DJ’s room').waitFor()
+  assert.equal(await hostPage.getByLabel('DJ rotation').count(), 0)
+  const transitions = []
+  hostPage.on('request', (req) => {
+    if (req.method() === 'POST' && /\/party\/(dj|current)$/.test(req.url()))
+      transitions.push(new URL(req.url()).pathname)
+  })
+  await hostPage.getByRole('button', { name: 'Profile & DJs', exact: true }).click()
+  await hostPage.getByRole('button', { name: 'Luna', exact: true }).click()
+  await hostPage.getByText('Luna’s room').waitFor()
+  await hostPage.getByRole('button', { name: 'Profile & DJs', exact: true }).click()
+  await hostPage.getByRole('button', { name: 'Host room', exact: true }).click()
+  await hostPage.getByText('Steel DJ’s room').waitFor()
+  assert.deepEqual(transitions, ['/api/party/dj', '/api/party/dj'])
+  await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
 
   await hostPage.getByRole('button', { name: 'Ask DJ for next' }).click()
   await hostPage.getByText('Model insight · grounded evidence').waitFor()
@@ -848,7 +863,7 @@ try {
   // Issue #139: the guest sees the room hosted by the custom DJ.
   await guestPage.getByText(/Host selection · Steel DJ/).waitFor()
   await guestPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
-  await guestPage.getByText('Steel DJ’s mix').waitFor()
+  await guestPage.getByText('Steel DJ’s room').waitFor()
   assert.equal(await guestPage.getByRole('button', { name: 'Ask DJ for next' }).count(), 0)
   assert.equal(await guestPage.getByRole('button', { name: 'Next ↠' }).count(), 0)
   assert.equal(
