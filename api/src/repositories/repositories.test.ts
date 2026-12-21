@@ -469,6 +469,11 @@ test('RoomRepository creates with hashed keys at rest, reads by guestKey and own
   const roomRepo = new KnexRoomRepository(db)
 
   try {
+    const existing = await db('accounts').where({ spotify_id: 'sp-room-user' }).first()
+    if (existing) {
+      await db('rooms').where({ owner_id: existing.id }).delete()
+      await db('accounts').where({ id: existing.id }).delete()
+    }
     const account = await repoCreateAccount(accountRepo, 'sp-room-user', 'Room User')
     const now = 100000
     const expiresAt = now + 4 * 60 * 60 * 1000
@@ -536,6 +541,7 @@ test('RoomRepository creates with hashed keys at rest, reads by guestKey and own
       },
       { maxPerOwner: 2, maxTotal: 100, now },
     )
+    await new Promise((resolve) => setTimeout(resolve, 10))
     const room3 = await roomRepo.create(
       {
         id: 'room3-' + Date.now(),

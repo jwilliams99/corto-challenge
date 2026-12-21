@@ -940,7 +940,7 @@ small {
 .playlist-head h4 {
   margin: 0;
 }
-.playlists-card .listen-list li button {
+.listen-card .listen-list li button {
   flex-shrink: 0;
   font-size: 13px;
   padding: 8px 16px;

@@ -9,6 +9,8 @@ import {
   playlistTrackAddedFeedback,
   playlistTrackSeededFeedback,
   queuePlaylistTrack,
+  listeningItemToPlaylistTrack,
+  playlistTrackToRoomTrack,
 } from './logic.ts'
 import { PlaylistTrackButton } from './playlist-track-button.ts'
 
@@ -215,4 +217,61 @@ test('playlist track labels and feedback strings adhere to Australian/UK English
     playlistTrackSeededFeedback('Solar Echoes'),
     'Party started from your playlist with Solar Echoes.',
   )
+})
+
+test('recent Spotify listening item maps to playlist track and queues to Encore playlist with feedback', async () => {
+  const recentItem = {
+    id: 'sp-recent-1',
+    title: 'Late Night Groove',
+    artist: 'Mira Lane',
+  }
+
+  const playlistTrack = listeningItemToPlaylistTrack(recentItem)
+  assert.equal(playlistTrack.id, 'sp-recent-1')
+  assert.equal(playlistTrack.title, 'Late Night Groove')
+  assert.equal(playlistTrack.artist, 'Mira Lane')
+  assert.equal(playlistTrack.uri, 'spotify:track:sp-recent-1')
+
+  let queuedPath = ''
+  let queuedBody: unknown = null
+  const mockCall = async (path: string, _keys: unknown, body?: object) => {
+    queuedPath = path
+    queuedBody = body
+    return {
+      id: 'room-1',
+      dj: 'Roxy',
+      current: 'sp-current',
+      requests: ['sp-recent-1'],
+      requestTracks: [playlistTrackToRoomTrack(playlistTrack)],
+      revision: 2,
+    }
+  }
+
+  const result = await queuePlaylistTrack(mockCall, { host: 'key' }, playlistTrack)
+  assert.equal(queuedPath, 'party/requests')
+  assert.deepEqual(queuedBody, {
+    track: {
+      id: 'sp-recent-1',
+      provider: 'spotify',
+      uri: 'spotify:track:sp-recent-1',
+      title: 'Late Night Groove',
+      artist: 'Mira Lane',
+      previewUrl: null,
+    },
+  })
+  assert.equal(result.feedback, 'Added Late Night Groove to Encore queue.')
+
+  // Render button with mapped recent track
+  const html = renderToStaticMarkup(
+    React.createElement(PlaylistTrackButton, {
+      track: playlistTrack,
+      hasActiveRoom: true,
+      activeDjName: 'Roxy',
+      onQueue: () => {},
+      onSeed: () => {},
+    }),
+  )
+  assert.match(html, /class="next"/)
+  assert.match(html, /Add to Encore playlist/)
+  assert.match(html, /aria-label="Add Late Night Groove to Encore playlist"/)
 })

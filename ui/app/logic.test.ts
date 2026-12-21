@@ -17,6 +17,7 @@ import {
   nextTrack,
   playlistSyncMessage,
   playlistTrackToRoomTrack,
+  listeningItemToPlaylistTrack,
   playlistTrackButtonLabel,
   playlistTrackButtonAriaLabel,
   playlistTrackAddedFeedback,
@@ -272,4 +273,15 @@ test('playlist track queue and seed helpers derive correct labels, aria attribut
     },
   })
   assert.equal(result.feedback, 'Added Low Orbit to Encore queue.')
+
+  const listeningItem = {
+    id: '4iV5W9uYEdYUVa79Axb7Rh',
+    title: 'Silver Screen',
+    artist: 'The Cartographers',
+  }
+  const mappedTrack = listeningItemToPlaylistTrack(listeningItem)
+  assert.equal(mappedTrack.id, '4iV5W9uYEdYUVa79Axb7Rh')
+  assert.equal(mappedTrack.uri, 'spotify:track:4iV5W9uYEdYUVa79Axb7Rh')
+  assert.equal(mappedTrack.title, 'Silver Screen')
+  assert.equal(mappedTrack.artist, 'The Cartographers')
 })

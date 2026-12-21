@@ -857,6 +857,7 @@ try {
   await hostPage.getByRole('heading', { name: 'Host Road Trip' }).waitFor()
   await hostPage.getByText('The Cartographers · via Spotify').waitFor()
   await hostPage
+    .locator('.playlists-card')
     .getByRole('button', { name: /Add Open Highway to Encore playlist|Queue Open Highway/ })
     .click()
   await hostPage
@@ -1074,12 +1075,14 @@ try {
   await demoPage.getByText('Morning Commute').waitFor()
   await demoPage.getByText('Nigel Stanford · via Spotify').waitFor()
   await demoPage
+    .locator('.playlists-card')
     .getByRole('button', { name: /Seed opener with Solar Echoes|Seed room with Solar Echoes/ })
     .click()
   await demoPage.locator('.hero h1').getByText('Solar Echoes').waitFor()
   await demoPage.getByText('Party started from your playlist with Solar Echoes.').waitFor()
   await demoPage.locator('nav').getByRole('button', { name: 'Listening', exact: true }).click()
   await demoPage
+    .locator('.playlists-card')
     .getByRole('button', { name: /Add Resonance to Encore playlist|Queue Resonance/ })
     .click()
   await demoPage

@@ -127,6 +127,22 @@ export function playlistSyncMessage(count: number): string {
   return `Synced ${count} playlist${count === 1 ? '' : 's'} from Spotify.`
 }
 
+export function listeningItemToPlaylistTrack(item: {
+  id: string
+  title: string
+  artist: string
+}): PlaylistTrack {
+  const uri = item.id.startsWith('spotify:track:')
+    ? item.id
+    : `spotify:track:${item.id.replace(/[^A-Za-z0-9_-]/g, '') || 'track'}`
+  return {
+    id: item.id,
+    uri,
+    title: item.title,
+    artist: item.artist,
+  }
+}
+
 export function playlistTrackButtonLabel(options: {
   hasActiveRoom: boolean
   isAdding?: boolean

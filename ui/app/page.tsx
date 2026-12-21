@@ -60,6 +60,7 @@ import {
   resolveActiveDjReason,
   resolveNextRoomDj,
   listenbrainzMessage,
+  listeningItemToPlaylistTrack,
   nextTrack,
   playlistSyncMessage,
   playlistTrackToRoomTrack,
@@ -1505,12 +1506,25 @@ export default function Home() {
               ) : spotifyRecent ? (
                 spotifyRecent.items.length ? (
                   <ul className="listen-list">
-                    {spotifyRecent.items.map((item) => (
-                      <li key={item.id}>
-                        <span>{item.title}</span>
-                        <small>{item.artist}</small>
-                      </li>
-                    ))}
+                    {spotifyRecent.items.map((item) => {
+                      const track = listeningItemToPlaylistTrack(item)
+                      return (
+                        <li key={item.id}>
+                          <span>{item.title}</span>
+                          <small>{item.artist}</small>
+                          <PlaylistTrackButton
+                            track={track}
+                            hasActiveRoom={!!keys}
+                            activeDjName={activeDj}
+                            isAdding={addingPlaylistTrackId === track.id}
+                            isSeeding={seedingPlaylistTrackId === track.id}
+                            disabled={busy}
+                            onQueue={queueFromPlaylist}
+                            onSeed={seedRoomFromPlaylist}
+                          />
+                        </li>
+                      )
+                    })}
                   </ul>
                 ) : (
                   <p>No recent plays found.</p>
