@@ -793,7 +793,7 @@ try {
   // Phase 8 MU3: find another connection from the current room track without
   // mutating the queue. Next connection excludes the visited linkKey.
   const heroBeforeConnection = await hostPage.locator('.hero h1').innerText()
-  const queueBeforeConnection = await hostPage.locator('.queue').innerText()
+  const queueBeforeConnection = await hostPage.locator('.queue .track').allTextContents()
   await hostPage.getByRole('button', { name: 'Find another connection' }).click()
   await hostPage.locator('.connection-card').waitFor()
   await hostPage.locator('.connection-card h3').getByText('Red Lights').waitFor()
@@ -815,8 +815,8 @@ try {
     heroBeforeConnection,
     'viewing a connection must not change the current room track',
   )
-  assert.equal(
-    await hostPage.locator('.queue').innerText(),
+  assert.deepEqual(
+    await hostPage.locator('.queue .track').allTextContents(),
     queueBeforeConnection,
     'viewing a connection must not mutate the room queue',
   )
@@ -925,6 +925,8 @@ try {
   )
   await hostPage.getByRole('button', { name: 'Next ↠' }).click()
   await hostPage.locator('.hero h1').getByText('Open Highway').waitFor()
+  await hostPage.getByText('Could not update this party.').waitFor({ state: 'hidden' })
+  await hostPage.locator('.announcement-banner').waitFor({ state: 'hidden' })
   let eventsAfterNext = await readPlaybackEvents(hostPage)
   for (
     let attempt = 0;

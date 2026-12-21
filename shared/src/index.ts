@@ -392,6 +392,7 @@ export type PlaybackEvent = z.infer<typeof playbackEventSchema>
 export const MAX_CHAT_MESSAGE_LENGTH = 2048
 export const MAX_CHAT_MENTIONS = 10
 // Per-connection inbound-frame rate limit, enforced in minute buckets.
+export const CHAT_TYPING_TIMEOUT_MS = 15000
 export const CHAT_RATE_LIMIT_PER_MINUTE = 30
 // Departures settle only after this grace window, so a brief disconnect and
 // reconnect never flaps the presence count (or the addressing mode MU2 drives

@@ -20,6 +20,8 @@ import {
 export type Keys = { guest: string; host?: string }
 
 export type ChatPaneProps = {
+  focusChat: boolean
+  toggleFocus: () => void
   roomId: string
   djName: string
   keys?: Keys
@@ -64,7 +66,16 @@ function ActionCardButton({
   )
 }
 
-export function ChatPane({ roomId, djName, keys, callApi, onPartyUpdated }: ChatPaneProps) {
+export function ChatPane({
+  focusChat,
+  toggleFocus,
+  roomId,
+  djName,
+  keys,
+  callApi,
+  onPartyUpdated,
+}: ChatPaneProps) {
+  const [chatError, setChatError] = useState('')
   const [messages, setMessages] = useState<DjChatMessage[]>([])
   const [status, setStatus] = useState<ChatConnectionStatus>('disconnected')
   const [humansPresent, setHumansPresent] = useState(1)
@@ -88,6 +99,7 @@ export function ChatPane({ roomId, djName, keys, callApi, onPartyUpdated }: Chat
     const client = new ChatClient({
       url,
       djName,
+      onError: setChatError,
       onMessage: (msg) => {
         setMessages((prev) => mergeChatMessages(prev, [msg]))
       },
@@ -118,13 +130,15 @@ export function ChatPane({ roomId, djName, keys, callApi, onPartyUpdated }: Chat
 
   // Auto-scroll to bottom as new messages arrive or typing changes
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    const stream = messagesEndRef.current?.parentElement
+    if (stream) stream.scrollTop = stream.scrollHeight
   }, [messages, isDjTyping])
 
   const handleSend = (e: FormEvent) => {
     e.preventDefault()
     const trimmed = draftText.trim()
     if (!trimmed || !clientRef.current) return
+    setChatError('')
     const sent = clientRef.current.send(trimmed)
     if (sent) {
       setDraftText('')
@@ -150,6 +164,7 @@ export function ChatPane({ roomId, djName, keys, callApi, onPartyUpdated }: Chat
         onPartyUpdated(updated)
       }
     } catch {
+      setChatError('Could not queue the suggestion. Please try again.')
       setCardStatusMap((prev) => ({ ...prev, [cardKey]: 'failed' }))
     }
   }
@@ -158,12 +173,21 @@ export function ChatPane({ roomId, djName, keys, callApi, onPartyUpdated }: Chat
     <aside className="chat-pane" aria-label="Room chat" data-testid="chat-pane">
       <div className="chat-pane-header">
         <h3>Room chat</h3>
+        <button
+          className="chat-focus"
+          aria-label="Focus chat"
+          title="Focus chat"
+          aria-pressed={focusChat}
+          onClick={toggleFocus}
+        >
+          {focusChat ? '↙' : '⤢'}
+        </button>
         <span
           className="chat-presence"
           title={`${humansPresent} participant${humansPresent === 1 ? '' : 's'} connected`}
         >
           <i className={`presence-dot ${status === 'connected' ? 'online' : 'connecting'}`} />
-          {humansPresent} online
+          {status === 'connected' ? humansPresent + ' online' : status}
         </span>
       </div>
 
@@ -184,6 +208,9 @@ export function ChatPane({ roomId, djName, keys, callApi, onPartyUpdated }: Chat
                 className={`chat-message chat-message-${msg.sender}`}
                 data-testid={`chat-message-${msg.id}`}
               >
+                <span className="chat-avatar" aria-hidden="true">
+                  {msg.sender === 'dj' ? '✳' : Array.from(attr.displayName)[0]?.toUpperCase()}
+                </span>
                 <div className="chat-message-header">
                   <span className="chat-sender-name">{attr.displayName}</span>
                   {attr.badge && <span className="dj-badge">{attr.badge}</span>}
@@ -251,6 +278,11 @@ export function ChatPane({ roomId, djName, keys, callApi, onPartyUpdated }: Chat
         <div ref={messagesEndRef} />
       </div>
 
+      {chatError && (
+        <p role="alert" className="chat-error">
+          {chatError}
+        </p>
+      )}
       <form className="chat-input-form" onSubmit={handleSend}>
         <div className="chat-input-toolbar">
           <button
@@ -261,6 +293,20 @@ export function ChatPane({ roomId, djName, keys, callApi, onPartyUpdated }: Chat
           >
             Mention @{djName}
           </button>
+          {['🔥', '❤️', '🙌'].map((reaction) => (
+            <button
+              key={reaction}
+              type="button"
+              onClick={() => {
+                setDraftText((prev) =>
+                  (prev + reaction).length <= MAX_CHAT_MESSAGE_LENGTH ? prev + reaction : prev,
+                )
+                inputRef.current?.focus()
+              }}
+            >
+              {reaction}
+            </button>
+          ))}
           {status === 'reconnecting' && (
             <span className="chat-reconnecting-status" role="status">
               Reconnecting…

@@ -1,4 +1,5 @@
 import {
+  CHAT_TYPING_TIMEOUT_MS,
   djChatRequestSchema,
   djChatResponseSchema,
   isDjAddressed,
@@ -230,6 +231,7 @@ export class ChatClient {
       this.humansPresent = frame.humans
       this.options.onPresence?.(frame.humans)
     } else if (frame.type === 'error') {
+      this.clearTyping()
       this.options.onError?.(frame.message)
     }
   }
@@ -273,7 +275,7 @@ export class ChatClient {
       this.typingClearTimer = setTimeout(() => {
         this.typingClearTimer = null
         this.options.onTypingChange?.(false)
-      }, 15000)
+      }, CHAT_TYPING_TIMEOUT_MS)
     }
   }
 

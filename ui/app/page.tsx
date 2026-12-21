@@ -178,7 +178,7 @@ export default function Home() {
   const [connectionBusy, setConnectionBusy] = useState(false)
   const [playbackStatus, setPlaybackStatus] = useState('')
   const [voiceEnabled, setVoiceEnabled] = useState(true)
-  const [announcement, setAnnouncement] = useState<string | null>(null)
+  const [announcement, setAnnouncement] = useState<{ trackId: string; text: string } | null>(null)
   const [isAnnouncing, setIsAnnouncing] = useState(false)
   const [isQueuing, setIsQueuing] = useState(false)
   const [profile, setProfile] = useState<UserProfile | null>(null)
@@ -210,6 +210,9 @@ export default function Home() {
   // MU0b: the host's in-browser Web Playback SDK device, when one is connected.
   const spotifyDeviceId = useRef<string | null>(null)
   const [needsReconsent, setNeedsReconsent] = useState(false)
+  const [focusChat, setFocusChat] = useState(false)
+  const [addingSong, setAddingSong] = useState(false)
+  const [mobileQueue, setMobileQueue] = useState(false)
   const guest = !!keys && !keys.host
   // Volume drags are coalesced into one telemetry event per manipulation.
   const volumeTelemetry = useRef(
@@ -343,6 +346,12 @@ export default function Home() {
   // MU0c: guests play preview clips on their own device; when the host moves
   // the room on, the guest's local session is stale and must stop honestly.
   const currentTrackId = currentTrack?.id ?? null
+  useEffect(() => {
+    setTrackConnection(null)
+    setConnectionStatus('idle')
+    setConnectionError('')
+    seenConnectionKeysRef.current = []
+  }, [currentTrackId])
   useEffect(() => {
     if (!guest || !playing || !currentTrackId) return
     if (lastPlayedTrackId.current !== currentTrackId) {
@@ -711,6 +720,7 @@ export default function Home() {
         })
         update(updated)
         partyRef.current = updated
+        tell('')
         if (previous) emitManipulation('skip', previous.id)
       } catch {
         tell('Could not update this party.')
@@ -752,11 +762,11 @@ export default function Home() {
       setKeys(room)
       keysRef.current = room
       const url = location.origin + '/#invite=' + room.guest
-      share(url)
       try {
         await navigator.clipboard.writeText(url)
         tell('Party started. Invite link copied.')
       } catch {
+        share(url)
         tell('Party started. Select the link below to share it.')
       }
     } catch {
@@ -803,6 +813,9 @@ export default function Home() {
       setConsensus(null)
       setRoomShareOptIn(false)
       setConsensusDismissed(false)
+      setAddingSong(false)
+      setMobileQueue(false)
+      setFocusChat(false)
       tell('Party closed. The link has expired.')
     } catch {
       tell('Could not close the party.')
@@ -827,9 +840,14 @@ export default function Home() {
       partyRef.current = updated
       setRequestTitle('')
       setRequestArtist('')
-      tell('Request sent to the host.')
+      setAddingSong(false)
+      tell(guest ? 'Request sent to the host.' : 'Added to the queue.')
     } catch {
-      tell('Request unavailable. Check your invitation.')
+      tell(
+        guest
+          ? 'Request unavailable. Check your invitation.'
+          : 'Could not update the queue. Try again.',
+      )
     } finally {
       setRequestBusy(false)
     }
@@ -1224,7 +1242,7 @@ export default function Home() {
     )
 
   return (
-    <main>
+    <main className={tab === 'room' && party ? 'live-room' : undefined}>
       <header>
         <a className="brand" href="/">
           <span aria-hidden="true">✳</span> encore
@@ -1247,6 +1265,8 @@ export default function Home() {
             <a href="/" className="pill">
               Leave party
             </a>
+          ) : party && tab === 'room' ? (
+            <button onClick={close}>End party</button>
           ) : (
             <button className="pill" disabled={!keys || busy} onClick={invite}>
               {keys ? 'Copy invite' : '＋ Invite friends'}
@@ -1265,7 +1285,7 @@ export default function Home() {
             onFocus={(e) => e.target.select()}
             readOnly
           />
-          <button onClick={close}>End party</button>
+          <button onClick={() => share('')}>Hide link</button>
         </div>
       )}
       {tab === 'profile' ? (
@@ -1673,22 +1693,69 @@ export default function Home() {
       ) : tab !== 'room' ? (
         <Future key={tab} feature={tab} />
       ) : (
-        <>
+        <div
+          className={
+            party
+              ? `room-layout ${focusChat ? 'focus-chat' : ''} ${mobileQueue ? 'show-queue' : ''}`
+              : undefined
+          }
+        >
+          {party && (
+            <>
+              <div className="room-title">
+                <h3>{party.dj}’s room</h3>
+                <span>{guest ? 'Guest' : 'Host'}</span>
+                {!guest && (
+                  <button className="play" disabled={busy} onClick={invite}>
+                    ＋ Copy invite
+                  </button>
+                )}
+              </div>
+              <div className="mobile-room">
+                {next && (
+                  <button className="room-peek" onClick={() => setMobileQueue(true)}>
+                    <i className="mini-cover" aria-hidden="true" />
+                    <b>Next</b>
+                    <span>
+                      {next.title} · {next.artist}
+                    </span>
+                  </button>
+                )}
+                <button
+                  aria-label="Show chat"
+                  aria-pressed={!mobileQueue}
+                  onClick={() => setMobileQueue(false)}
+                >
+                  Room chat
+                </button>
+                <button
+                  aria-label="Show queue"
+                  aria-pressed={mobileQueue}
+                  onClick={() => setMobileQueue(true)}
+                >
+                  {guest ? 'Make a request' : 'Up next'} · {requestTracks.length}
+                </button>
+              </div>
+            </>
+          )}
           {!party && (keys || guest) ? (
             <p>Loading listening room…</p>
           ) : party ? (
             <div className="player-stage">
               {currentTrack ? (
                 <section className="hero">
-                  <div className="art large" aria-hidden="true">
-                    <div />
-                    <i />
-                    <small>SPOTIFY</small>
-                  </div>
+                  <div className="room-art" aria-hidden="true" />
                   <div className="now">
                     <span className="eyebrow">
                       <i className={playing ? 'live' : ''} />{' '}
-                      {guest ? 'Host selection' : playing ? 'Playing now' : 'On deck'} · {party.dj}
+                      {paused
+                        ? 'Paused'
+                        : playing
+                          ? 'Playing now'
+                          : guest
+                            ? 'Host selection'
+                            : 'On deck'}{' '}
+                      · {party.dj}
                     </span>
                     <h1>{currentTrack.title}</h1>
                     <h2>{currentTrack.artist}</h2>
@@ -1774,12 +1841,12 @@ export default function Home() {
                         </small>
                       )}
                     </div>
-                    {announcement && (
+                    {announcement && (isAnnouncing || currentTrack.id === announcement.trackId) && (
                       <div className="announcement-banner" role="status" aria-live="polite">
                         <span className="eyebrow">
                           {isAnnouncing ? 'DJ Announcing…' : 'DJ Announcement'}
                         </span>
-                        <p className="announcement-text">{announcement}</p>
+                        <p className="announcement-text">{announcement.text}</p>
                       </div>
                     )}
                     {!guest && keys?.host && (
@@ -1839,6 +1906,9 @@ export default function Home() {
                 </section>
               )}
               <ChatPane
+                key={party.id}
+                focusChat={focusChat}
+                toggleFocus={() => setFocusChat(!focusChat)}
                 roomId={party.id}
                 djName={activeDj}
                 keys={keys}
@@ -2020,7 +2090,7 @@ export default function Home() {
                               title: recommendedTrack.title,
                               reason: recommendation.reason,
                             })
-                            setAnnouncement(formatted)
+                            setAnnouncement({ trackId: recommendedTrack.id, text: formatted })
                             setIsAnnouncing(true)
                             setPlaybackStatus(`Announcing next track with ${recommendation.dj}…`)
 
@@ -2102,8 +2172,19 @@ export default function Home() {
             </section>
             <section className="queue">
               <div className="heading">
-                <h3>{guest ? 'Make a request' : 'Up next'}</h3>
-                <small>{requestTracks.length} tracks</small>
+                <h3>Up next</h3>
+                <small>
+                  {requestTracks.length} {requestTracks.length === 1 ? 'track' : 'tracks'}
+                </small>
+                {party && !guest && (
+                  <button
+                    className="pill"
+                    aria-expanded={addingSong}
+                    onClick={() => setAddingSong(!addingSong)}
+                  >
+                    {addingSong ? 'Cancel song' : '＋ Add song'}
+                  </button>
+                )}
               </div>
               {!guest && party && (
                 <label>
@@ -2121,7 +2202,7 @@ export default function Home() {
                   </select>
                 </label>
               )}
-              {guest && party && (
+              {(guest || addingSong) && party && (
                 <div className="dj-create-form">
                   <label>
                     Song title
@@ -2148,12 +2229,18 @@ export default function Home() {
                     disabled={requestBusy}
                     onClick={() => void requestTrack()}
                   >
-                    {requestBusy ? 'Resolving…' : 'Request +'}
+                    {requestBusy ? 'Resolving…' : guest ? 'Request +' : 'Add to queue'}
                   </button>
                 </div>
               )}
               {!guest && playing && !requestTracks.length && rotationStatus && (
                 <p role="status">{rotationStatus}</p>
+              )}
+              {party && !requestTracks.length && !rotationStatus && (
+                <p className="queue-empty">
+                  No tracks queued.{' '}
+                  {guest ? 'Request a song above.' : 'Ask your DJ in chat for a suggestion.'}
+                </p>
               )}
               {requestTracks.map((track, i) => (
                 <button
@@ -2162,19 +2249,20 @@ export default function Home() {
                   disabled={guest}
                   onClick={() => !guest && change(track)}
                 >
-                  <small>0{i + 1}</small>
+                  <small>{i + 1}</small>
+                  <i aria-hidden="true" className="mini-cover" />
                   <span>
                     {track.title}
                     <small>{track.artist}</small>
                   </span>
-                  <small className="style">Spotify</small>
+                  {i === 0 && <small className="style queued-next">Next</small>}
                   {track.genre && <small className="style">{track.genre}</small>}
                   <b>{guest ? 'Requested' : 'Play next ↗'}</b>
                 </button>
               ))}
             </section>
           </div>
-        </>
+        </div>
       )}
     </main>
   )

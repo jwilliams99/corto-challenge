@@ -9,6 +9,7 @@ const types: Record<string, string> = {
   '.js': 'text/javascript',
   '.css': 'text/css',
   '.woff2': 'font/woff2',
+  '.webp': 'image/webp',
   '.txt': 'text/plain',
   '.svg': 'image/svg+xml',
   '.json': 'application/json',
