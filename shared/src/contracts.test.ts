@@ -1087,3 +1087,18 @@ test('Phase 8 MU7 party sharing and room consensus schemas validate shapes', () 
   )
   assert.equal(roomConsensusSchema.safeParse({ ...consensus, extra: true }).success, false)
 })
+
+test('model proposals require complete recording details or a single unambiguous ID', () => {
+  const trackId = 'x'.repeat(64)
+  assert.equal(modelProposalSchema.safeParse({ trackId }).success, true)
+  assert.equal(modelProposalSchema.safeParse({ trackId: trackId + 'x' }).success, false)
+  assert.equal(modelProposalSchema.safeParse({ title: 'Song', artist: 'Artist' }).success, true)
+  for (const value of [
+    {},
+    { trackId, title: 'Song' },
+    { candidateId: trackId, artist: 'Artist' },
+    { trackId, candidateId: 'other' },
+  ]) {
+    assert.equal(modelProposalSchema.safeParse(value).success, false, JSON.stringify(value))
+  }
+})
