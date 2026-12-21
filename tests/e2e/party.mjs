@@ -144,6 +144,22 @@ const apiFetcher = async (input, init) => {
         },
       })
     }
+    if (q.includes('Open Highway')) {
+      return json({
+        tracks: {
+          items: [
+            {
+              id: 'sp-road-1',
+              uri: 'spotify:track:sp-road-1',
+              name: 'Open Highway',
+              artists: [{ name: 'The Cartographers' }],
+              preview_url: null,
+              duration_ms: 205000,
+            },
+          ],
+        },
+      })
+    }
     return json({
       tracks: {
         items: [
@@ -1077,7 +1093,6 @@ try {
   await demoPage.getByRole('button', { name: 'Delete synced playlists' }).click()
   await demoPage.getByText('Deleted your synced playlists.').waitFor()
   await demoPage.getByText('No synced playlists yet.').waitFor()
-
   // MU0b: demo mode refuses player tokens honestly, never loads the SDK and labels
   // its simulated playback correctly (zero external calls).
   await demoPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
@@ -1103,7 +1118,7 @@ try {
   )
 
   console.log(
-    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, host and guest transport controls with actor-attributed telemetry, verified guest preview clips, honest preview degradation, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, playlist browse-and-seed with deletion controls, evaluator demo mode, find another connection, multi-participant room consensus, interactive room chat pane with mentions, typing indicator, action cards and socket-drop recovery',
+    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, host and guest transport controls with actor-attributed telemetry, verified guest preview clips, honest preview degradation, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, evaluator demo mode, find another connection, multi-participant room consensus, interactive room chat pane with mentions, typing indicator, action cards and socket-drop recovery',
   )
   await Promise.all([
     hostContext.close(),

@@ -13,10 +13,6 @@ import {
   type ResolvedSpotifyTrack,
   type ConnectionStatus,
   type ListeningResponse,
-  type Playlist,
-  type PlaylistsResponse,
-  type PlaylistSyncResponse,
-  type PlaylistTrack,
   type Recommendation,
   type UserProfile,
   type CustomDj,
@@ -351,15 +347,7 @@ export default function Home() {
     const outcome = new URLSearchParams(location.search).get('listenbrainz')
     setSpotifyError('')
     setListenbrainzError('')
-    setPlaylistsError('')
     setListenMessage(listenbrainzMessage(outcome))
-    call<PlaylistsResponse>('library/playlists')
-      .then((data) => {
-        if (active) setPlaylists(data.playlists)
-      })
-      .catch(() => {
-        if (active) setPlaylistsError('Synced playlists are unavailable.')
-      })
     call<ListeningResponse>('listening/spotify')
       .then((data) => {
         if (active) setSpotifyRecent(data)
@@ -1413,7 +1401,7 @@ export default function Home() {
                             <div className="dj-item-info">
                               <h4>{dj.name}</h4>
                               <span className="dj-style-tag">{dj.style}</span>
-                              {dj.prompt && <p className="dj-prompt-preview">“{dj.prompt}”</p>}
+                              {dj.prompt && <pre className="dj-prompt-preview">{dj.prompt}</pre>}
                             </div>
                             <div className="dj-item-actions">
                               <button className="next" onClick={() => selectRoomDj(dj.name)}>
