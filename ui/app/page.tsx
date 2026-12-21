@@ -132,6 +132,7 @@ export default function Home() {
   const [session, setSession] = useState<'loading' | 'signed-out' | 'signed-in'>('loading')
   const [user, setUser] = useState<SessionInfo['user']>(null)
   const [tab, setTab] = useState<Tab>('room')
+  const [switchingDj, setSwitchingDj] = useState(false)
   const [selectedDj, setSelectedDj] = useState('Roxy')
   const [seedTitle, setSeedTitle] = useState('')
   const [seedArtist, setSeedArtist] = useState('')
@@ -696,7 +697,7 @@ export default function Home() {
     tell('Skipped on your device. Only the host can change the room track.')
   }
 
-  async function change(track: RoomTrack, options?: { newDj?: string }) {
+  async function change(track: RoomTrack) {
     queueGeneration.current += 1
     cancelAnnouncement()
     setIsAnnouncing(false)
@@ -713,7 +714,7 @@ export default function Home() {
     const activeKeys = keysRef.current
     if (activeKeys?.host) {
       try {
-        const targetDj = resolveNextRoomDj(partyRef.current?.dj, options?.newDj)
+        const targetDj = resolveNextRoomDj(partyRef.current?.dj, undefined)
         const updated = await call<Party>('party/current', activeKeys, {
           current: track,
           dj: targetDj,
@@ -1120,18 +1121,40 @@ export default function Home() {
       setTab('room')
       return
     }
-    const roomTrack = partyRef.current?.currentTrack ?? null
-    if (activeKeys?.host && roomTrack) {
+    if (activeKeys?.host) {
+      const room = partyRef.current
+      if (!room || switchingDj) return
+      setSwitchingDj(true)
       try {
-        const updated = await call<Party>('party/current', activeKeys, {
-          current: roomTrack,
+        const updated = await call<Party>('party/dj', activeKeys, {
           dj: name,
+          revision: room.revision,
         })
-        update(updated)
+        if (partyRef.current?.id !== room.id || partyRef.current.revision > updated.revision) return
         partyRef.current = updated
-        tell(`Room DJ set to ${name}.`)
+        update(updated)
+        setSelectedDj(updated.dj)
+        setRecommendation(undefined)
+        setConsensus(null)
+        setAnnouncement(null)
+        tell(`Room DJ set to ${updated.dj}.`)
       } catch {
-        tell('Could not update room DJ.')
+        try {
+          const fresh = await call<Party>('party', { guest: activeKeys.guest })
+          if (partyRef.current?.id !== room.id) return
+          if (fresh.revision >= partyRef.current.revision) {
+            partyRef.current = fresh
+            update(fresh)
+          }
+          setDjMessage(
+            'The DJ change could not be confirmed. Room refreshed. Check the active DJ and try again.',
+          )
+        } catch {
+          setDjMessage('Could not refresh your room. Please check your connection.')
+        }
+        return
+      } finally {
+        setSwitchingDj(false)
       }
     } else {
       setSelectedDj(name)
@@ -1242,7 +1265,7 @@ export default function Home() {
     )
 
   return (
-    <main className={tab === 'room' && party ? 'live-room' : undefined}>
+    <main className={tab === 'profile' || (tab === 'room' && party) ? 'live-room' : undefined}>
       <header>
         <a className="brand" href="/">
           <span aria-hidden="true">✳</span> encore
@@ -1291,65 +1314,107 @@ export default function Home() {
       {tab === 'profile' ? (
         <section className="profile-page">
           <div className="profile-head">
-            <span className="eyebrow">Taste & Personalities</span>
             <h1>Profile & DJs</h1>
-            <p>
-              Your musical fingerprint derives strictly from permitted listening data and in-app
-              play history. Manage up to 3 custom AI DJs to host your room.
-            </p>
+            <p>Choose who hosts your room and shape the music they play.</p>
           </div>
+          <section className="dj-summary" aria-label="Active DJ">
+            <div>
+              <span className="eyebrow">{party ? 'Hosting now' : 'Next party'}</span>
+              <strong className="current-dj-name">{activeDj}</strong>
+              <p>
+                {guest
+                  ? 'Only the host can change this room’s DJ.'
+                  : resolveActiveDjReason(customDjs, activeDj)}
+              </p>
+            </div>
+            {!guest && (
+              <label>
+                DJ rotation
+                <select
+                  value={preferences[preferenceKey] ?? ''}
+                  onChange={(event) =>
+                    setPreferences({ ...preferences, [preferenceKey]: event.target.value })
+                  }
+                >
+                  <option value="">Follow DJ style</option>
+                  {genres.map((genre) => (
+                    <option key={genre}>{genre}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </section>
           {djMessage && (
             <p role="status" className="listen-message">
               {djMessage}
             </p>
           )}
           <div className="profile-grid">
-            <article className="listen-card profile-card">
-              <h3>Taste fingerprint</h3>
-              {profileLoading ? (
-                <p>Loading musical profile…</p>
-              ) : profileError ? (
-                <p role="status">{profileError}</p>
-              ) : profile ? (
-                <div className="fingerprint-details">
-                  <p>
-                    <strong>Discovery posture:</strong>{' '}
-                    <span className="badge">
-                      {formatDiscoveryPosture(profile.discoveryPosture)}
-                    </span>
-                  </p>
-                  {profile.tempoPreference && (
+            <div className="profile-stack">
+              <article className="listen-card">
+                <h3>DJ presets</h3>
+                <div className="preset-list">
+                  {presetDjs.map((preset) => (
+                    <button
+                      key={preset.dj}
+                      disabled={guest || switchingDj}
+                      aria-label={preset.dj}
+                      aria-pressed={!personalDj && activeDj === preset.dj}
+                      onClick={() => void selectRoomDj(preset.dj)}
+                    >
+                      <strong>{preset.dj}</strong>
+                      <small>{preset.style}</small>
+                    </button>
+                  ))}
+                </div>
+              </article>
+              <article className="listen-card profile-card">
+                <h3>Taste fingerprint</h3>
+                {profileLoading ? (
+                  <p>Loading musical profile…</p>
+                ) : profileError ? (
+                  <p role="status">{profileError}</p>
+                ) : profile ? (
+                  <div className="fingerprint-details">
                     <p>
-                      <strong>Tempo preference:</strong> {profile.tempoPreference}
+                      <strong>Discovery posture:</strong>{' '}
+                      <span className="badge">
+                        {formatDiscoveryPosture(profile.discoveryPosture)}
+                      </span>
                     </p>
-                  )}
-                  {profile.energyPreference && (
-                    <p>
-                      <strong>Energy preference:</strong> {profile.energyPreference}
-                    </p>
-                  )}
-                  <div>
-                    <strong>Top genre affinities:</strong>
-                    {profile.topGenres && profile.topGenres.length > 0 ? (
-                      <div className="genre-tags">
-                        {profile.topGenres.map((genre) => (
-                          <span key={genre} className="genre-tag">
-                            {genre}
-                          </span>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="subtle">
-                        No genre history yet. Play tracks or connect data to build your fingerprint.
+                    {profile.tempoPreference && (
+                      <p>
+                        <strong>Tempo preference:</strong> {profile.tempoPreference}
                       </p>
                     )}
+                    {profile.energyPreference && (
+                      <p>
+                        <strong>Energy preference:</strong> {profile.energyPreference}
+                      </p>
+                    )}
+                    <div>
+                      <strong>Top genre affinities:</strong>
+                      {profile.topGenres && profile.topGenres.length > 0 ? (
+                        <div className="genre-tags">
+                          {profile.topGenres.map((genre) => (
+                            <span key={genre} className="genre-tag">
+                              {genre}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="subtle">
+                          No genre history yet. Play tracks or connect data to build your
+                          fingerprint.
+                        </p>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ) : (
-                <p>No profile available yet.</p>
-              )}
-            </article>
-
+                ) : (
+                  <p>No profile available yet.</p>
+                )}
+              </article>
+            </div>
             <article className="listen-card djs-card">
               <div className="djs-header">
                 <h3>Custom DJs</h3>
@@ -1422,7 +1487,12 @@ export default function Home() {
                               {dj.prompt && <pre className="dj-prompt-preview">{dj.prompt}</pre>}
                             </div>
                             <div className="dj-item-actions">
-                              <button className="next" onClick={() => selectRoomDj(dj.name)}>
+                              <button
+                                className="next"
+                                disabled={guest || switchingDj}
+                                aria-pressed={activeDj === dj.name}
+                                onClick={() => selectRoomDj(dj.name)}
+                              >
                                 Host room
                               </button>
                               <button
@@ -1925,7 +1995,7 @@ export default function Home() {
               <div className="now">
                 <span className="eyebrow">Room entry</span>
                 <h1>Seed the opener</h1>
-                <h2>Pick a DJ and resolve a real song to start the party.</h2>
+                <h2>Opening with {selectedDj}</h2>
                 <div className="controls">
                   <div className="dj-create-form">
                     <label>
@@ -1956,313 +2026,270 @@ export default function Home() {
               </div>
             </section>
           )}
-          <div className="columns">
-            <section className="dj">
-              <span className="eyebrow">{customDjs.length > 0 ? 'Your DJs' : 'DJ presets'}</span>
-              <h3>{activeDj}’s mix</h3>
-              <p>{resolveActiveDjReason(customDjs, activeDj)}</p>
-              {!guest && (
-                <div className="presets">
-                  {customDjs.length > 0
-                    ? customDjs.map((dj) => (
-                        <button
-                          key={dj.id}
-                          aria-pressed={activeDj === dj.name}
-                          onClick={() => (keys ? selectRoomDj(dj.name) : setSelectedDj(dj.name))}
-                        >
-                          {dj.name}
-                        </button>
-                      ))
-                    : presetDjs.map((preset) => (
-                        <button
-                          key={preset.dj}
-                          aria-pressed={activeDj === preset.dj}
-                          onClick={() =>
-                            keys ? selectRoomDj(preset.dj) : setSelectedDj(preset.dj)
-                          }
-                        >
-                          {preset.dj}
-                        </button>
-                      ))}
-                </div>
-              )}
-              {keys && (
-                <div className="room-share">
-                  <label className="listen-check">
-                    <input
-                      type="checkbox"
-                      checked={roomShareOptIn}
-                      disabled={roomShareBusy}
-                      aria-label="Share my taste with room DJ"
-                      onChange={() => void toggleRoomSharing()}
-                    />
-                    <span>Share my taste with room DJ</span>
-                  </label>
-                  <small>Opt-in for this room only. You can withdraw at any time.</small>
-                </div>
-              )}
-              {!guest && keys && (
-                <div className="dj-ai">
-                  <button className="next" disabled={recommendBusy} onClick={() => askDj()}>
-                    {recommendBusy ? 'Asking DJ…' : 'Ask DJ for next'}
-                  </button>
-                  <button
-                    className="pill"
-                    disabled={consensusBusy}
-                    onClick={() => void readRoomConsensus()}
-                  >
-                    {consensusBusy ? 'Reading the room…' : 'Read the room'}
-                  </button>
-                  {consensus && consensus.status === 'ready' && !consensusDismissed && (
-                    <div
-                      className="recommendation consensus-card"
-                      role="region"
-                      aria-label="Group consensus pick"
-                    >
-                      <span className="eyebrow">Group consensus pick</span>
-                      <p>
-                        <strong>{consensus.consensusTrack?.title}</strong>
-                        {' · '}
-                        {consensus.consensusTrack?.artist}
-                      </p>
-                      <p>{consensus.rankedCandidates[0]?.reason}</p>
-                      <small>
-                        {consensus.rankedCandidates[0]?.votes ?? 0} consenting contributor
-                        {(consensus.rankedCandidates[0]?.votes ?? 0) === 1 ? '' : 's'}
-                      </small>
-                      <div className="consensus-actions">
-                        <button
-                          className="play"
-                          disabled={isQueuing || isAnnouncing}
-                          onClick={() => void queueConsensusTrack()}
-                        >
-                          Queue consensus track
-                        </button>
-                        <button
-                          type="button"
-                          className="pill"
-                          onClick={() => {
-                            setConsensusDismissed(true)
-                            setConsensus(null)
-                          }}
-                        >
-                          Dismiss
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                  {recommendation && (
-                    <div className="recommendation">
-                      <span className="eyebrow">
-                        {recommendationSourceLabel(recommendation.source)}
-                      </span>
-                      <p>{recommendation.reason}</p>
-                      <small>
-                        {recommendationEvidenceLabel(
-                          recommendation.source,
-                          recommendation.evidenceIds,
-                        )}
-                      </small>
-                      {recommendation.spotifyUri && (
-                        <p className="spotify-resolved-badge">
-                          <a
-                            href={spotifyTrackUrl(recommendation.spotifyUri)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            Resolved on Spotify ↗
-                          </a>
-                        </p>
-                      )}
-                      {playbackStatus && (
-                        <p className="playback-status" role="status">
-                          <small>{playbackStatus}</small>
-                        </p>
-                      )}
-                      {recommendedTrack && (
-                        <button
-                          className="play"
-                          disabled={isQueuing || isAnnouncing}
-                          onClick={async () => {
-                            const gen = ++queueGeneration.current
-                            setIsQueuing(true)
-                            const formatted = formatAnnouncement({
-                              dj: recommendation.dj,
-                              title: recommendedTrack.title,
-                              reason: recommendation.reason,
-                            })
-                            setAnnouncement({ trackId: recommendedTrack.id, text: formatted })
-                            setIsAnnouncing(true)
-                            setPlaybackStatus(`Announcing next track with ${recommendation.dj}…`)
-
-                            try {
-                              const result = await executeQueueTransition({
-                                announcementText: formatted,
-                                voiceEnabled,
-                                stopPriorAudio: () => {
-                                  stopPlayback()
-                                },
-                                playAnnouncement: (opts) => playAnnouncement(opts),
-                                isStale: () => queueGeneration.current !== gen,
-                                changeTrack: async () => {
-                                  // Moving off the current track is a host
-                                  // 'skip' manipulation, matching the change()
-                                  // path; 'accept' stays server-recorded. It
-                                  // fires only when the transition proceeds
-                                  // past the staleness and announcement guards
-                                  // (review HIGH 2, #172), and only after
-                                  // party/current accepts the transition
-                                  // (issue #173), so a rejected room update
-                                  // records nothing.
-                                  const previous = partyRef.current?.currentTrack
-                                  setRecommendation(undefined)
-                                  const activeKeys = keysRef.current
-                                  if (activeKeys?.host) {
-                                    try {
-                                      const targetDj = resolveNextRoomDj(
-                                        partyRef.current?.dj,
-                                        undefined,
-                                      )
-                                      const updated = await call<Party>(
-                                        'party/current',
-                                        activeKeys,
-                                        {
-                                          current: recommendedTrack,
-                                          dj: targetDj,
-                                        },
-                                      )
-                                      update(updated)
-                                      partyRef.current = updated
-                                      if (previous) emitManipulation('skip', previous.id)
-                                    } catch {
-                                      tell('Could not update this party.')
-                                    }
-                                  }
-                                },
-                                initiatePlayback: async () => {
-                                  const result = await initiateTrackPlayback({
-                                    uri: recommendedTrack.uri,
-                                    previewUrl: recommendedTrack.previewUrl,
-                                    deviceId: spotifyDeviceId.current,
-                                  })
-                                  setNeedsReconsent(result.needsReconsent === true)
-                                  return result
-                                },
-                                onStatus: (status) => setPlaybackStatus(status),
-                              })
-
-                              if (result.success && result.playback) {
-                                // Transport state follows the transition; no 'play'
-                                // telemetry here — the server records 'accept'.
-                                applyPlaybackResult(result.playback, recommendedTrack)
-                              }
-                            } finally {
-                              setIsAnnouncing(false)
-                              setIsQueuing(false)
-                            }
-                          }}
-                        >
-                          {isAnnouncing ? 'Announcing…' : `Queue ${recommendedTrack.title}`}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-              <small>Real resolved tracks · Grounded AI evidence · Deterministic fallback.</small>
-            </section>
-            <section className="queue">
-              <div className="heading">
-                <h3>Up next</h3>
-                <small>
-                  {requestTracks.length} {requestTracks.length === 1 ? 'track' : 'tracks'}
-                </small>
-                {party && !guest && (
-                  <button
-                    className="pill"
-                    aria-expanded={addingSong}
-                    onClick={() => setAddingSong(!addingSong)}
-                  >
-                    {addingSong ? 'Cancel song' : '＋ Add song'}
-                  </button>
+          {party && (
+            <div className="columns">
+              <section className="room-actions" aria-label="Room actions">
+                {keys && (
+                  <div className="room-share">
+                    <label className="listen-check">
+                      <input
+                        type="checkbox"
+                        checked={roomShareOptIn}
+                        disabled={roomShareBusy}
+                        aria-label="Share my taste with room DJ"
+                        onChange={() => void toggleRoomSharing()}
+                      />
+                      <span>Share my taste with room DJ</span>
+                    </label>
+                    <small>Opt-in for this room only. You can withdraw at any time.</small>
+                  </div>
                 )}
-              </div>
-              {!guest && party && (
-                <label>
-                  DJ rotation
-                  <select
-                    value={preferences[preferenceKey] ?? ''}
-                    onChange={(event) =>
-                      setPreferences({ ...preferences, [preferenceKey]: event.target.value })
-                    }
-                  >
-                    <option value="">Follow DJ style</option>
-                    {genres.map((genre) => (
-                      <option key={genre}>{genre}</option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {(guest || addingSong) && party && (
-                <div className="dj-create-form">
-                  <label>
-                    Song title
-                    <input
-                      aria-label="Request title"
-                      placeholder="e.g. Sun Room"
-                      value={requestTitle}
-                      onChange={(e) => setRequestTitle(e.target.value)}
-                      maxLength={255}
-                    />
-                  </label>
-                  <label>
-                    Artist
-                    <input
-                      aria-label="Request artist"
-                      placeholder="e.g. Mira Lane"
-                      value={requestArtist}
-                      onChange={(e) => setRequestArtist(e.target.value)}
-                      maxLength={255}
-                    />
-                  </label>
-                  <button
-                    className="play"
-                    disabled={requestBusy}
-                    onClick={() => void requestTrack()}
-                  >
-                    {requestBusy ? 'Resolving…' : guest ? 'Request +' : 'Add to queue'}
-                  </button>
+                {!guest && keys && (
+                  <div className="dj-ai">
+                    <button className="next" disabled={recommendBusy} onClick={() => askDj()}>
+                      {recommendBusy ? 'Asking DJ…' : 'Ask DJ for next'}
+                    </button>
+                    <button
+                      className="pill"
+                      disabled={consensusBusy}
+                      onClick={() => void readRoomConsensus()}
+                    >
+                      {consensusBusy ? 'Reading the room…' : 'Read the room'}
+                    </button>
+                    {consensus && consensus.status === 'ready' && !consensusDismissed && (
+                      <div
+                        className="recommendation consensus-card"
+                        role="region"
+                        aria-label="Group consensus pick"
+                      >
+                        <span className="eyebrow">Group consensus pick</span>
+                        <p>
+                          <strong>{consensus.consensusTrack?.title}</strong>
+                          {' · '}
+                          {consensus.consensusTrack?.artist}
+                        </p>
+                        <p>{consensus.rankedCandidates[0]?.reason}</p>
+                        <small>
+                          {consensus.rankedCandidates[0]?.votes ?? 0} consenting contributor
+                          {(consensus.rankedCandidates[0]?.votes ?? 0) === 1 ? '' : 's'}
+                        </small>
+                        <div className="consensus-actions">
+                          <button
+                            className="play"
+                            disabled={isQueuing || isAnnouncing}
+                            onClick={() => void queueConsensusTrack()}
+                          >
+                            Queue consensus track
+                          </button>
+                          <button
+                            type="button"
+                            className="pill"
+                            onClick={() => {
+                              setConsensusDismissed(true)
+                              setConsensus(null)
+                            }}
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {recommendation && (
+                      <div className="recommendation">
+                        <span className="eyebrow">
+                          {recommendationSourceLabel(recommendation.source)}
+                        </span>
+                        <p>{recommendation.reason}</p>
+                        <small>
+                          {recommendationEvidenceLabel(
+                            recommendation.source,
+                            recommendation.evidenceIds,
+                          )}
+                        </small>
+                        {recommendation.spotifyUri && (
+                          <p className="spotify-resolved-badge">
+                            <a
+                              href={spotifyTrackUrl(recommendation.spotifyUri)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              Resolved on Spotify ↗
+                            </a>
+                          </p>
+                        )}
+                        {playbackStatus && (
+                          <p className="playback-status" role="status">
+                            <small>{playbackStatus}</small>
+                          </p>
+                        )}
+                        {recommendedTrack && (
+                          <button
+                            className="play"
+                            disabled={isQueuing || isAnnouncing}
+                            onClick={async () => {
+                              const gen = ++queueGeneration.current
+                              setIsQueuing(true)
+                              const formatted = formatAnnouncement({
+                                dj: recommendation.dj,
+                                title: recommendedTrack.title,
+                                reason: recommendation.reason,
+                              })
+                              setAnnouncement({ trackId: recommendedTrack.id, text: formatted })
+                              setIsAnnouncing(true)
+                              setPlaybackStatus(`Announcing next track with ${recommendation.dj}…`)
+
+                              try {
+                                const result = await executeQueueTransition({
+                                  announcementText: formatted,
+                                  voiceEnabled,
+                                  stopPriorAudio: () => {
+                                    stopPlayback()
+                                  },
+                                  playAnnouncement: (opts) => playAnnouncement(opts),
+                                  isStale: () => queueGeneration.current !== gen,
+                                  changeTrack: async () => {
+                                    // Moving off the current track is a host
+                                    // 'skip' manipulation, matching the change()
+                                    // path; 'accept' stays server-recorded. It
+                                    // fires only when the transition proceeds
+                                    // past the staleness and announcement guards
+                                    // (review HIGH 2, #172), and only after
+                                    // party/current accepts the transition
+                                    // (issue #173), so a rejected room update
+                                    // records nothing.
+                                    const previous = partyRef.current?.currentTrack
+                                    setRecommendation(undefined)
+                                    const activeKeys = keysRef.current
+                                    if (activeKeys?.host) {
+                                      try {
+                                        const targetDj = resolveNextRoomDj(
+                                          partyRef.current?.dj,
+                                          undefined,
+                                        )
+                                        const updated = await call<Party>(
+                                          'party/current',
+                                          activeKeys,
+                                          {
+                                            current: recommendedTrack,
+                                            dj: targetDj,
+                                          },
+                                        )
+                                        update(updated)
+                                        partyRef.current = updated
+                                        if (previous) emitManipulation('skip', previous.id)
+                                      } catch {
+                                        tell('Could not update this party.')
+                                      }
+                                    }
+                                  },
+                                  initiatePlayback: async () => {
+                                    const result = await initiateTrackPlayback({
+                                      uri: recommendedTrack.uri,
+                                      previewUrl: recommendedTrack.previewUrl,
+                                      deviceId: spotifyDeviceId.current,
+                                    })
+                                    setNeedsReconsent(result.needsReconsent === true)
+                                    return result
+                                  },
+                                  onStatus: (status) => setPlaybackStatus(status),
+                                })
+
+                                if (result.success && result.playback) {
+                                  // Transport state follows the transition; no 'play'
+                                  // telemetry here — the server records 'accept'.
+                                  applyPlaybackResult(result.playback, recommendedTrack)
+                                }
+                              } finally {
+                                setIsAnnouncing(false)
+                                setIsQueuing(false)
+                              }
+                            }}
+                          >
+                            {isAnnouncing ? 'Announcing…' : `Queue ${recommendedTrack.title}`}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+              <section className="queue">
+                <div className="heading">
+                  <h3>Up next</h3>
+                  <small>
+                    {requestTracks.length} {requestTracks.length === 1 ? 'track' : 'tracks'}
+                  </small>
+                  {party && !guest && (
+                    <button
+                      className="pill"
+                      aria-expanded={addingSong}
+                      onClick={() => setAddingSong(!addingSong)}
+                    >
+                      {addingSong ? 'Cancel song' : '＋ Add song'}
+                    </button>
+                  )}
                 </div>
-              )}
-              {!guest && playing && !requestTracks.length && rotationStatus && (
-                <p role="status">{rotationStatus}</p>
-              )}
-              {party && !requestTracks.length && !rotationStatus && (
-                <p className="queue-empty">
-                  No tracks queued.{' '}
-                  {guest ? 'Request a song above.' : 'Ask your DJ in chat for a suggestion.'}
-                </p>
-              )}
-              {requestTracks.map((track, i) => (
-                <button
-                  key={track.id}
-                  className="track"
-                  disabled={guest}
-                  onClick={() => !guest && change(track)}
-                >
-                  <small>{i + 1}</small>
-                  <i aria-hidden="true" className="mini-cover" />
-                  <span>
-                    {track.title}
-                    <small>{track.artist}</small>
-                  </span>
-                  {i === 0 && <small className="style queued-next">Next</small>}
-                  {track.genre && <small className="style">{track.genre}</small>}
-                  <b>{guest ? 'Requested' : 'Play next ↗'}</b>
-                </button>
-              ))}
-            </section>
-          </div>
+                {(guest || addingSong) && party && (
+                  <div className="dj-create-form">
+                    <label>
+                      Song title
+                      <input
+                        aria-label="Request title"
+                        placeholder="e.g. Sun Room"
+                        value={requestTitle}
+                        onChange={(e) => setRequestTitle(e.target.value)}
+                        maxLength={255}
+                      />
+                    </label>
+                    <label>
+                      Artist
+                      <input
+                        aria-label="Request artist"
+                        placeholder="e.g. Mira Lane"
+                        value={requestArtist}
+                        onChange={(e) => setRequestArtist(e.target.value)}
+                        maxLength={255}
+                      />
+                    </label>
+                    <button
+                      className="play"
+                      disabled={requestBusy}
+                      onClick={() => void requestTrack()}
+                    >
+                      {requestBusy ? 'Resolving…' : guest ? 'Request +' : 'Add to queue'}
+                    </button>
+                  </div>
+                )}
+                {!guest && playing && !requestTracks.length && rotationStatus && (
+                  <p role="status">{rotationStatus}</p>
+                )}
+                {party && !requestTracks.length && !rotationStatus && (
+                  <p className="queue-empty">
+                    No tracks queued.{' '}
+                    {guest ? 'Request a song above.' : 'Ask your DJ in chat for a suggestion.'}
+                  </p>
+                )}
+                {requestTracks.map((track, i) => (
+                  <button
+                    key={track.id}
+                    className="track"
+                    disabled={guest}
+                    onClick={() => !guest && change(track)}
+                  >
+                    <small>{i + 1}</small>
+                    <i aria-hidden="true" className="mini-cover" />
+                    <span>
+                      {track.title}
+                      <small>{track.artist}</small>
+                    </span>
+                    {i === 0 && <small className="style queued-next">Next</small>}
+                    {track.genre && <small className="style">{track.genre}</small>}
+                    <b>{guest ? 'Requested' : 'Play next ↗'}</b>
+                  </button>
+                ))}
+              </section>
+            </div>
+          )}
         </div>
       )}
     </main>

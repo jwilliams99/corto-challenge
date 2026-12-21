@@ -106,7 +106,7 @@ body:has(.live-room) {
   font-weight: 750;
   letter-spacing: 1px;
 }
-.room-layout :is(.hero, .queue, .dj, .chat-pane) {
+.room-layout :is(.hero, .queue, .room-actions, .chat-pane) {
   border: 1px solid var(--edge);
   border-radius: 20px;
   background: var(--surface);
@@ -183,7 +183,7 @@ body:has(.live-room) {
 .room-layout .track:disabled {
   opacity: 1;
 }
-.room-layout .queue > label {
+.dj-summary label {
   margin-bottom: 16px;
   font-size: 14px;
   display: block;
@@ -216,7 +216,7 @@ body:has(.live-room) {
 .track:nth-of-type(4n) .mini-cover {
   filter: hue-rotate(70deg);
 }
-.room-layout .dj {
+.room-layout .room-actions {
   grid-area: 4/1;
   min-width: 0;
 }
@@ -374,7 +374,7 @@ body:has(.live-room) {
     position: static;
     height: 60dvh;
   }
-  .room-layout .dj {
+  .room-layout .room-actions {
     grid-area: 5/1;
   }
   .room-layout:not(.show-queue) .queue,
@@ -511,5 +511,139 @@ body:has(.live-room) {
   .room-layout .chat-avatar {
     width: 25px;
     height: 25px;
+  }
+}
+.room-actions {
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.room-actions .room-share,
+.room-actions .dj-ai {
+  margin: 0;
+}
+.room-actions .dj-ai {
+  flex-flow: row wrap;
+  gap: 10px;
+}
+.live-room .profile-page {
+  max-width: 1120px;
+  margin: 32px auto;
+}
+.live-room .profile-head h1 {
+  font-size: clamp(36px, 4vw, 56px);
+}
+.live-room .profile-head p,
+.live-room .profile-page .dj-prompt-preview,
+.live-room .profile-page .dj-style-tag,
+.live-room .profile-page .quota-reached {
+  color: var(--secondary);
+}
+.live-room .profile-page .listen-card,
+.dj-summary {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  padding: 24px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.live-room .profile-page h3 {
+  font-size: 24px;
+}
+.dj-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-top: 22px;
+  background: radial-gradient(ellipse at top left, #6a3527, transparent 72%), #211b1d;
+}
+.current-dj-name {
+  display: block;
+  font:
+    800 32px 'Bricolage Grotesque Variable',
+    sans-serif;
+  margin: 8px 0;
+}
+.dj-summary p {
+  margin: 0;
+  color: #ebdfdc;
+}
+.dj-summary > div {
+  flex: 1;
+  min-width: min(100%, 320px);
+}
+.dj-summary label {
+  margin: 0;
+}
+.profile-stack {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.preset-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+.preset-list button,
+.live-room .dj-item {
+  background: #28282d;
+  border-radius: 12px;
+  border: 1px solid var(--edge);
+  padding: 14px;
+}
+.preset-list button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  text-align: left;
+  gap: 14px;
+}
+.preset-list button[aria-pressed='true'],
+.live-room .dj-item button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: #ffad90;
+}
+.preset-list small {
+  text-align: right;
+}
+.live-room .profile-page :is(.badge, .genre-tag) {
+  background: #38363c;
+  color: #e5e0ec;
+}
+.live-room .profile-page .listen-message {
+  color: #ffad90;
+  background: transparent;
+}
+.live-room .profile-page .dj-create-box {
+  border-color: var(--edge);
+}
+.live-room .profile-page :is(input, textarea) {
+  background: #222126;
+  color: white;
+  border-color: #504b55;
+}
+.live-room .profile-page :is(input, textarea)::placeholder {
+  color: #bdbac3;
+}
+.live-room .dj-prompt-preview {
+  max-height: 140px;
+  overflow: auto;
+}
+@media (max-width: 680px) {
+  .live-room .profile-page .listen-card,
+  .dj-summary {
+    padding: 16px;
+  }
+  .live-room .profile-page .profile-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .live-room .profile-page .djs-header {
+    gap: 10px;
+    flex-wrap: wrap;
   }
 }
