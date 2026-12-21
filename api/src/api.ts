@@ -102,6 +102,7 @@ import { type QueueRepository, InMemoryQueueRepository } from './repositories/qu
 import {
   type RoomTrackRepository,
   type RoomTrackRecord,
+  toRoomTrack,
   InMemoryRoomTrackRepository,
 } from './repositories/room-track-repository.ts'
 import {
@@ -286,17 +287,6 @@ const isJson = (request: Request) =>
   request.headers.get('content-type')?.split(';')[0].trim() === 'application/json'
 const readJson = (request: Request) => request.json().catch(() => null)
 
-// Strip persistence metadata so room-track records round-trip as RoomTrack values.
-const toRoomTrack = (record: RoomTrackRecord): RoomTrack => ({
-  id: record.id,
-  provider: record.provider,
-  uri: record.uri,
-  title: record.title,
-  artist: record.artist,
-  previewUrl: record.previewUrl ?? null,
-  ...(record.durationMs === undefined ? {} : { durationMs: record.durationMs }),
-  genre: record.genre ?? null,
-})
 // Recommendation pool: the room's resolved tracks minus the current track and
 // the host's active mutes.
 const buildPool = (

@@ -14,7 +14,7 @@ import { KnexTrackPlayRepository } from './repositories/track-play-repository.ts
 import { KnexRoomRepository } from './repositories/room-repository.ts'
 import { KnexInvitationRepository } from './repositories/invitation-repository.ts'
 import { KnexQueueRepository } from './repositories/queue-repository.ts'
-import { KnexRoomTrackRepository } from './repositories/room-track-repository.ts'
+import { KnexRoomTrackRepository, toRoomTrack } from './repositories/room-track-repository.ts'
 import { KnexDjRepository, ensureInitialCustomDj } from './repositories/dj-repository.ts'
 import { KnexProfileRepository } from './repositories/profile-repository.ts'
 import {
@@ -188,7 +188,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
         } catch {
           // Isolate custom DJ lookup
         }
-        const candidates = await roomTrackRepo.findByRoom(room.id)
+        const candidates = (await roomTrackRepo.findByRoom(room.id)).map(toRoomTrack)
         const requests = await queueRepo.getRequests(room.id)
         const currentRecord = candidates.find((r) => r.id === room.currentTrack)
         const chatHistory = chatMessageRepo
@@ -218,10 +218,13 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
           playlistEvidence,
         })
         if (reply && chatRef) {
-          await chatRef.sendDjMessage(room.id, {
+          const delivered = await chatRef.sendDjMessage(room.id, {
             text: reply.text,
             actionCard: reply.actionCard,
           })
+          if (!delivered) {
+            console.warn('Encore: DJ reply rejected or room closed')
+          }
         }
       } catch (err) {
         console.error('Encore: conversational DJ pipeline error:', err)
