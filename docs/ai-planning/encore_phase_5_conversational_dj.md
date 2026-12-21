@@ -1,7 +1,7 @@
 # 🎵 Encore phase 5 real music, playlists and conversational DJ plan (v2)
 
 Created: 2026-12-20 12:15 Australia/Sydney
-Completed: 2026-12-21 10:45 Australia/Sydney (2026-12-20T23:45:00Z UTC)
+Completed: Not completed (pending MU5 merge)
 Approved by: Jason Williams
 Approved date: 2026-12-20 12:12 Australia/Sydney (2026-12-20T01:12:21Z UTC)
 Mirrors: None
@@ -61,14 +61,14 @@ deviation below.
 - Operator prompt mechanism: server-side configuration (environment/database), no admin UI in Phase 5. Recorded as a
   design decision; the owner may revise it through the deviation process.
 
-## 🟢 Phase status
+## 🔎 Phase status
 
-🟢 Complete
+🔎 Under Review
 
 Phase 5 was approved by Jason Williams on 20 December 2026 Australia/Sydney in the conversation recorded above.
 Phase 5 follows the merged completion of Phase 4
 ([`complete/encore_phase_4_profile_and_djs.md`](complete/encore_phase_4_profile_and_djs.md), PR #134 merged as commit
-`9248633`) — the recorded Phase 5 dependency is satisfied. All 12 merge units (MU0a through MU5) have been implemented, verified with observed tests, and merged to `main`. Phase 5 is 🟢 Complete.
+`9248633`) — the recorded Phase 5 dependency is satisfied. All 12 merge units (MU0a through MU5) have been implemented, verified with observed tests, and merged to `main`. Phase 5 is 🔎 Under Review pending merge of MU5 close-out PR #241.
 
 ## 🎯 Outcome
 
@@ -510,7 +510,7 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
   Status: ✅ Complete
   Implementation action: Implement cross-participant connection discovery finding common ground (shared covers, cross-genre roots) between listeners using only party-permitted evidence: ListenBrainz CC0 data, MusicBrainz metadata, Phase 2 MU6 `track_plays` genre labels, and playlist-derived signals only where the participant has opted that playlist into party sharing; return a structured connection card with verifiable evidence citations; never draw on unshared private history; coordinate the single owner of the connection verifier with the Phase 8 proposal before either phase changes it.
   Verification action: The fixture test verifying the Kelly Clarkson ↔ A Day to Remember _Since U Been Gone_ cover link; scope-leak tests asserting unshared private history is never used; evidence-citation assertions; `npm run check`.
-  Evidence: Red-first commit `4f5e578` ([tdd-red], 2 files: `api/src/insights/connections.test.ts`, `shared/src/contracts.test.ts`; red failures observed: missing `connectionCardSchema` export from contracts and missing `findCrossParticipantConnections`). Green implementation commit `38c8683`: added `connectionCardSchema` and optional `evidenceCitations` on `trackConnectionSchema` in `@encore/contracts` (`shared/src/index.ts`); implemented canonical MusicBrainz verified cover relationship detection including the Kelly Clarkson ↔ A Day to Remember _Since U Been Gone_ cover link (`VERIFIED_COVER_WORKS`, `isVerifiedCover`) and cover description formatting in `api/src/insights/connections.ts`; implemented `findCrossParticipantConnections` finding common ground (shared covers, cross-genre roots, artist credit matches) across consenting listeners using strictly party-permitted evidence (ListenBrainz CC0 data, MusicBrainz metadata, Phase 2 MU6 `track_plays` genre labels, and playlist signals only where explicitly opted into party sharing); enforced scope-leak invariants rejecting unshared private history and unshared playlists; wired demo cover connection and `POST /api/party/connections` in `api/src/api.ts`; added API tests in `api/src/api.test.ts`. DB-touching suites ran against scratch database `encore_mu3_scratch` (`POSTGRES_DB` override, created via compose postgres psql and dropped on completion). Observed on 21 December 2026: `npm run check` exit 0 (Prettier format check, ESLint, TypeScript typecheck, duplication scan 0.73% below 5.0% threshold, 337/337 unit and integration tests passing, Next.js production build). `npm run test:e2e` not run — no browser behaviour changed (the chat pane UI is MU4). PR #231 merged to `main` as commit `fdd9ccff2c664cbdc62a0ef2242e3bdc3c33e4cd` on 21 December 2026.
+  Evidence: Red-first commit `4f5e578` ([tdd-red], 2 files: `api/src/insights/connections.test.ts`, `shared/src/contracts.test.ts`; red failures observed: missing `connectionCardSchema` export from contracts and missing `findCrossParticipantConnections`). Green implementation commit `38c8683`: added `connectionCardSchema` and optional `evidenceCitations` on `trackConnectionSchema` in `@encore/contracts` (`shared/src/index.ts`); implemented canonical MusicBrainz verified cover relationship detection including the Kelly Clarkson ↔ A Day to Remember _Since U Been Gone_ cover link (`VERIFIED_COVER_WORKS`, `isVerifiedCover`) and cover description formatting in `api/src/insights/connections.ts`; implemented `findCrossParticipantConnections` finding common ground (shared covers, cross-genre roots, artist credit matches) across consenting listeners using strictly party-permitted evidence (ListenBrainz CC0 data, MusicBrainz metadata, Phase 2 MU6 `track_plays` genre labels, and playlist signals only where explicitly opted into party sharing); enforced scope-leak invariants rejecting unshared private history and unshared playlists; wired demo cover connection and `POST /api/party/connections` in `api/src/api.ts`; added API tests in `api/src/api.test.ts`. DB-touching suites ran against scratch database `encore_mu3_scratch` (`POSTGRES_DB` override, created via compose postgres psql and dropped on completion). Observed on 21 December 2026: `npm run check` exit 0 (Prettier format check, ESLint, TypeScript typecheck, duplication scan 0.73% below 5.0% threshold, 330/330 unit and integration tests passing, Next.js production build). `npm run test:e2e` not run — no browser behaviour changed (the chat pane UI is MU4). PR #231 merged to `main` as commit `fdd9ccff2c664cbdc62a0ef2242e3bdc3c33e4cd` on 21 December 2026.
 
 ### Validation boundary
 
@@ -532,7 +532,7 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
   Status: ✅ Complete
   Implementation action: Implement the live chat pane beside the player in `ui/app/`: WebSocket client with reconnection handling and persisted-history replay; party message stream with sender attribution (human or DJ); `@<dj name>` mention input affordance; typing indicator; one-click action cards ("Queue suggestion" queuing through the user-confirmed flow, "Accept running order"); the player manipulation controls from MU0c remain visible per role alongside the chat pane.
   Verification action: Component tests; Playwright browser journeys with host and guest in separate contexts (`tests/e2e`) covering chat, mentions, action-card queuing and socket-drop recovery; `npm run check` and `npm run test:e2e`.
-  Evidence: Red commit `21ee32c` ([tdd-red], failing unit tests in `ui/app/chat.test.ts` on missing module and Playwright journey assertions in `tests/e2e/party.mjs`) followed by green commit `3668612` on branch `plan/encore/p5-mu4-chat-ui`. Refreshed onto `origin/main` `e4799b9` via merge commit `fc069f3`. Observed on 21 December 2026: `npm run check` exit 0 (Prettier format check, ESLint with 0 errors/warnings, TypeScript typecheck, duplication scan 0.81% below 5.0% threshold, 337/337 unit and integration tests passing, Next.js production build) and `npm run test:e2e` exit 0 (host and guest browser contexts covering live room chat pane beside the player, sender attribution, `@<dj name>` mention input affordance, typing indicator, one-click action-card queuing through user-confirmed flow, and socket-drop recovery with deduplicated persisted history replay). PR #232 merged to `main` as commit `cf91ef6fb5baa1bc9a8804381f75e8f4bc5873fc` on 21 December 2026.
+  Evidence: Red commit `21ee32c` ([tdd-red], failing unit tests in `ui/app/chat.test.ts` on missing module and Playwright journey assertions in `tests/e2e/party.mjs`) followed by green commit `3668612` on branch `plan/encore/p5-mu4-chat-ui`. Refreshed onto `origin/main` `e4799b9` via merge commit `fc069f3`. Observed on 21 December 2026: `npm run check` exit 0 (Prettier format check, ESLint with 0 errors/warnings, TypeScript typecheck, duplication scan 0.81% below 5.0% threshold, 330/330 unit and integration tests passing, Next.js production build) and `npm run test:e2e` exit 0 (host and guest browser contexts covering live room chat pane beside the player, sender attribution, `@<dj name>` mention input affordance, typing indicator, one-click action-card queuing through user-confirmed flow, and socket-drop recovery with deduplicated persisted history replay). PR #232 merged to `main` as commit `cf91ef6fb5baa1bc9a8804381f75e8f4bc5873fc` on 21 December 2026.
 
 ### Validation boundary
 
@@ -542,16 +542,16 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 
 - PR merged to `main`: PR #232, merge commit `cf91ef6fb5baa1bc9a8804381f75e8f4bc5873fc` (21 December 2026).
 
-### 🟢 📋 MU5 · Verification and Phase 5 evidence record
+### 🔎 📋 MU5 · Verification and Phase 5 evidence record
 
 ### Status
 
-🟢 Complete
+🔎 Under Review
 
 ### Implementation steps
 
 - Step: P5.5
-  Status: ✅ Complete
+  Status: 🔎 Under Review
   Implementation action: Run the full verification suite (`npm run check` and `npm run test:e2e`) against the completed phase tree, record observed evidence in this plan, reconcile every step's evidence to reality, and transition Phase 5 to 🟢 Complete per the completion gate; archive this plan to `docs/ai-planning/complete/` when the close-out merges.
   Verification action: `npm run check` and `npm run test:e2e` observed exit 0; plan evidence reconciled against repository state.
   Evidence: Observed on 21 December 2026 on the completed Phase 5 tree at merge tip `fdd9ccf`: `npm run check` exit 0 (Prettier format check, ESLint clean, TypeScript typecheck clean, duplication scan 0.73% below 5.0% threshold, 337/337 unit and integration tests passing, Next.js production build clean); `npm run test:e2e` exit 0 (multi-browser Playwright e2e journey passing cleanly with real-track room entry, playback tiers, player controls, host skip confirmation, guest transport controls, playlist browse-and-seed, connection discovery, room consensus, and interactive live chat pane with mentions, typing indicator, action cards, and socket drop recovery). All 12 merge units (MU0a through MU5) reconciled to 🟢 Complete with traceable merge commits and validation boundaries satisfied.
