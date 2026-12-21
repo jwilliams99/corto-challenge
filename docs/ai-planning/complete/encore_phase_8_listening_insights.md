@@ -3,10 +3,10 @@
 | Planning record | Value                                   |
 | --------------- | --------------------------------------- |
 | Created         | 19 December 2026 (Australia/Sydney)     |
-| Phase status    | 🟡 In Progress                          |
+| Phase status    | 🟢 Complete                             |
 | Approved by     | Jason Williams                          |
 | Approved date   | 20 December 2026 (Australia/Sydney)     |
-| Completed       | Pending                                 |
+| Completed       | 21 December 2026 (Australia/Sydney)     |
 | Parent          | [Encore implementation plan](encore.md) |
 
 ## What to deliver first
@@ -183,7 +183,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 ### Implementation steps
 
 - Step: P8.3
-  Status: 🧪 Testing
+  Status: ✅ Complete
   Implementation action: Create `api/src/insights/connections.ts`. Export `trackConnectionSchema` and `TrackConnection` in `shared/src/index.ts`. Implement `findTrackConnections(targetTrack: RoomTrack, candidatePool: RoomTrack[], excludedKeys: string[])`. Compute candidate links using verified artist credits, genre bridges, and verified recording/work relationships (e.g. cover versions). Generate canonical, session-scoped link keys `hash([idA, idB].sort().join(':') + ':' + kind)` to prevent duplicate or reversed connection repeats. Extend `POST /api/insights` to handle `{ kind: 'connection', currentTrackId: string, excludeKeys?: string[] }`. Rank eligible links deterministically by kind priority then stable track id; identical titles alone never establish a cover. If no unvisited links remain, return an honest `status: 'exhausted'` state. Coordinate single-owner agreement with Phase 5 MU3 for unexpected connection discovery (_Since U Been Gone_). In `ui/app/page.tsx`, add "Find another connection" button and connection card display.
   Verification action: Add unit tests in `api/src/insights/connections.test.ts` testing: unrelated tracks with identical titles (must reject), ambiguous credits, exhausted connections, and bidirectional exclusion; assert viewing a connection never mutates the room queue; verify E2E journey in `tests/e2e/party.mjs`; `npm run check`.
   Evidence: PR #203 on branch plan/encore/p8-mu3-connections; red-first commit ec70dc7 ([tdd-red]); green implementation and room scoping in 6408d38 and f600c26; npm run check observed green with 270/270 tests; Playwright e2e green exercising connection card display, cycling with bidirectional link-key exclusions, and room queue invariance.
@@ -196,7 +196,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 ### Merge boundary
 
-- PR merged to `main`. Record PR number and merge commit hash at completion.
+- PR #203 merged to main (merge commit 2030ae1).
 
 ### 🟢 📊 MU4 · Measure what the model adds
 
@@ -222,19 +222,19 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 - PR #180 merged to main (merge commit cc9411c).
 
-### 🟡 ⏱️ MU5 · Preserve listening events for time-based questions
+### 🟢 ⏱️ MU5 · Preserve listening events for time-based questions
 
 ### Status
 
-🟡 In Progress
+🟢 Complete
 
 ### Implementation steps
 
 - Step: P8.5
-  Status: 🧪 Testing
+  Status: ✅ Complete
   Implementation action: Create additive reversible migration `api/src/db/migrations/0011_listening_events.ts` creating `listening_events` table (`id` uuid, `account_id` FK cascade, `provider`, `track_id`, `title`, `artist`, `played_at` timestamptz UTC, `event_key`, `created_at`, unique(`account_id`, `provider`, `event_key`), index(`account_id`, `played_at`)). Numbered 0011 because 0010 is reserved for chat_messages on the concurrent branch; 0009 is already consumed by spotify_playlists. Create `ListeningEventRepository` interface and implementations `KnexListeningEventRepository` and `InMemoryListeningEventRepository` in `api/src/repositories/listening-event-repository.ts` with `recordEvent`, `recordEvents` (onConflict ignore), `findEventsByWindow` half-open `[startUtc, endUtc)`, and `deleteByAccount`. Wire repository into `api/src/server.ts` and `api/src/api.ts`. On history deletion (`DELETE /api/listening/*/history`), call `listeningEventRepo.deleteByAccount(account.id)` so durable events are purged with imported history. Save provider play timestamps in UTC with stable event identity; preserve legitimate repeat plays across distinct timestamps; never infer play times from import time or host selections.
   Verification action: In `api/src/db/migrations.test.ts`, test migration 0011 up/column/cascade/unique/rollback/re-up in an isolated test schema; in `api/src/repositories/listening-event-repository.test.ts`, test duplicate event_key deduplication, distinct plays of the same song, half-open window queries, and account purge (InMemory + Knex isolated schema); in `api/src/api.test.ts`, assert history deletion purges `listening_events` for the account; `npm run check`.
-  Evidence: branch `plan/encore/p8-mu5-listening-events`; red-first commit `0cacf09`; green migration renumbered to `0011_listening_events.ts` with history-purge wiring in `api.ts`; suite re-run under `POSTGRES_DB=encore_rev_200` after PR #200 remediation.
+  Evidence: PR #200 merged to main (merge commit 218dc64); additive reversible migration 0011_listening_events.ts; KnexListeningEventRepository and InMemoryListeningEventRepository with half-open UTC window queries [startUtc, endUtc); history deletion purge (#201); provider timestamps parsed with repeat-play identity (#235); stable ListenBrainz event keys (#239); event key length bounded within varchar(128) using deterministic hash (#240); red ancestor commit 0cacf09; 333/333 unit and integration tests passing.
 
 ### Validation boundary
 
@@ -244,7 +244,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 ### Merge boundary
 
-- PR merged to `main`. Record PR number and merge commit hash at completion.
+- PR #200 merged to main (merge commit 218dc64).
 
 ### ⏸️ 💬 MU6 · Ask a private question
 
@@ -282,7 +282,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 ### Implementation steps
 
 - Step: P8.7
-  Status: 🧪 Testing
+  Status: ✅ Complete
   Implementation action: Create `api/src/insights/room-consensus.ts`. Reusing Phase 5 WebSocket action card protocol, implement multi-participant consensual taste reading. Add endpoint `POST /api/party/sharing` allowing guests to preview and opt in to sharing specific listening items for the current room session. Require explicit DJ mention when guests are present before generating group insights. Require at least two distinct consenting contributors for any group claim. In `rankConsensusCandidates()`, score candidate tracks by the number of consenting contributors who have a verified credit or genre connection, awarding at most one vote per person. On ties, prefer the least recently represented contributor. Let the model select among remaining ties using the room's goal and explain the link using approved facts. Show an action card in room chat with the verified connection and a dismiss option. Host confirmation remains strictly authoritative for queue mutations (`POST /api/party/current`); recheck room grants, mutes, and revision before queuing.
   Verification action: Multi-session Playwright E2E tests in `tests/e2e/party.mjs` covering host, consenting guest, and silent guest; assert non-consenting guests leave decisions unaffected; test guest departure during inference, withdrawn sharing, simultaneous confirmations, and cross-room replay; assert zero private data leakage; `npm run check` and `npm run test:e2e`.
   Evidence: branch `plan/encore/p8-mu7-room-consensus`; red-first shared contracts commit then green schemas; unit tests in `api/src/insights/room-consensus.test.ts`; API sharing/consensus tests in `api/src/api.test.ts`; UI sharing toggle + consensus action card; multi-session e2e guest opt-in → host consensus queue. Observed: `POSTGRES_DB=encore_p8_mu7 npm run check` green (286 tests, build); `POSTGRES_DB=encore_p8_mu7 npm run test:e2e` green including multi-participant room consensus.
@@ -295,7 +295,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 
 ### Merge boundary
 
-- PR merged to `main`. Record PR number and merge commit hash at completion.
+- PR #214 merged to main (merge commit f7b04b1).
 
 ## 📊 Verification matrix
 
@@ -305,7 +305,7 @@ Execution order: **MU1 → MU2 → MU3 → MU4 → MU5 → MU7** (MU6 deprioriti
 | Musical DNA private insight in Listening view            | MU2        | 🟢 Complete          |
 | Verified unexpected connection discovery                 | MU3        | 🟢 Complete          |
 | Offline DJ evaluation harness and frozen benchmarks      | MU4        | 🟢 Complete          |
-| Listening event timestamp persistence & UTC windows      | MU5        | 🟡 In Progress       |
+| Listening event timestamp persistence & UTC windows      | MU5        | 🟢 Complete          |
 | Private authenticated Q&A endpoint                       | MU6        | ⏸️ On Hold (Roadmap) |
 | Multi-participant consensual room taste reading          | MU7        | 🟢 Complete          |
 
