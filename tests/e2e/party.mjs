@@ -568,6 +568,25 @@ try {
   await mockSpotify(hostContext, 'host')
   await hostContext.addInitScript(installMockSpeechSynthesis)
   await hostContext.addInitScript(installMockSpotifySdk)
+  await hostContext.addInitScript(() => {
+    const Socket = window.WebSocket
+    window.WebSocket = class extends Socket {
+      constructor(...args) {
+        super(...args)
+        if (this.url.includes('/api/party/chat'))
+          window.emitChatError = () =>
+            this.dispatchEvent(
+              new MessageEvent('message', {
+                data: JSON.stringify({
+                  type: 'error',
+                  code: 'invalid_frame',
+                  message: 'Please retry your message.',
+                }),
+              }),
+            )
+      }
+    }
+  })
   const hostPage = await hostContext.newPage()
   await hostPage.goto(base + '/')
   await hostPage.getByRole('link', { name: /Continue with Spotify/ }).click()
@@ -645,6 +664,11 @@ try {
   await hostPage.getByLabel('Opener artist').fill('The Afterhours')
   await hostPage.getByRole('button', { name: 'Resolve & start party' }).click()
   await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
+  const focusChat = hostPage.getByRole('button', { name: 'Focus chat' })
+  assert.equal(await focusChat.count(), 1)
+  await focusChat.click()
+  assert.equal(await focusChat.getAttribute('aria-pressed'), 'true')
+  await focusChat.click()
   await hostPage.getByText(/Party started\./).waitFor()
   await hostPage.getByText('Steel DJ’s mix').waitFor()
 
@@ -935,6 +959,16 @@ try {
   // 1. Host and guest both see the live chat pane beside the player
   await hostPage.locator('.chat-pane').waitFor()
   await guestPage.locator('.chat-pane').waitFor()
+
+  await guestPage.getByRole('button', { name: 'Show queue' }).click()
+  assert.equal(await guestPage.locator('.queue').isVisible(), true)
+  await guestPage.getByRole('button', { name: 'Show chat' }).click()
+  assert.equal(
+    await guestPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    true,
+  )
+  await hostPage.evaluate(() => window.emitChatError())
+  await hostPage.getByText('Please retry your message.').waitFor()
 
   // 2. Host sends a greeting
   await hostPage.getByLabel('Chat message').fill('Hello room!')
