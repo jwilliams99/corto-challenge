@@ -225,6 +225,46 @@ test('resolveSpotifyTrack rejects non-matching tracks and returns null instead o
   )
 })
 
+test('resolveSpotifyTrack falls back to broader search when field search returns 0 items', async () => {
+  const requests: string[] = []
+  const fetcher = (async (input: RequestInfo | URL) => {
+    const url = String(input)
+    requests.push(url)
+    if (url.includes('track%3A')) {
+      return json({ tracks: { items: [] } })
+    }
+    return json({
+      tracks: {
+        items: [
+          {
+            id: 'sp-track-fallback',
+            uri: 'spotify:track:sp-track-fallback',
+            name: 'Good Luck, Babe!',
+            artists: [{ name: 'Chappell Roan' }],
+            preview_url: 'https://p.scdn.co/mp3-preview/fallback',
+            duration_ms: 218000,
+          },
+        ],
+      },
+    })
+  }) as typeof fetch
+
+  const resolved = await resolveSpotifyTrack(
+    'mock-token',
+    'Good Luck, Babe!',
+    'Chappell Roan',
+    fetcher,
+  )
+
+  assert.ok(resolved)
+  assert.equal(resolved.id, 'sp-track-fallback')
+  assert.equal(resolved.title, 'Good Luck, Babe!')
+  assert.equal(resolved.artist, 'Chappell Roan')
+  assert.equal(requests.length, 2)
+  assert.match(requests[0], /q=track%3A/)
+  assert.equal(requests[1].includes('track%3A'), false)
+})
+
 // MU0d: playlist fetching is display-and-seed data only. Tracks keep their
 // Spotify attribution; local files and null entries never become seedable.
 test('spotifyPlaylists fetches bounded playlists and track snapshots with attribution', async () => {
