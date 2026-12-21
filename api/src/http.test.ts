@@ -5,11 +5,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { createEncoreServer } from './http.ts'
+import { createMemorySink, type LogRecord, type MemorySink } from './logging/index.ts'
+
+function parseRecords(sink: MemorySink): LogRecord[] {
+  return sink.lines.map((line) => JSON.parse(line) as LogRecord)
+}
 
 test('http adapter serves static files, security headers and API requests', async () => {
   const root = await mkdtemp(join(tmpdir(), 'encore-http-'))
   await writeFile(join(root, 'index.html'), '<h1>Encore</h1>')
   const seen: Request[] = []
+  const sink = createMemorySink()
   const api = async (request: Request) => {
     seen.push(request)
     if (request.url.endsWith('/api/cookie')) {
@@ -20,7 +26,7 @@ test('http adapter serves static files, security headers and API requests', asyn
     }
     return Response.json({ method: request.method, body: await request.text() })
   }
-  const server = createEncoreServer(api, { root })
+  const server = createEncoreServer(api, { root, logSink: sink, env: 'test' })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
   const { port } = server.address() as AddressInfo
   const url = `http://127.0.0.1:${port}`
@@ -43,6 +49,7 @@ test('http adapter serves static files, security headers and API requests', asyn
     )
     assert.equal(home.headers.get('strict-transport-security'), null)
     assert.match(home.headers.get('content-type') ?? '', /text\/html/)
+    assert.ok(home.headers.get('x-request-id'))
 
     const head = await fetch(url + '/', { method: 'HEAD' })
     assert.equal(head.status, 200)
@@ -58,13 +65,16 @@ test('http adapter serves static files, security headers and API requests', asyn
         'content-type': 'application/json',
         authorization: 'Bearer guest',
         'x-host-key': 'host',
+        'x-request-id': 'client-req-12345',
       },
       body: '{"a":1}',
     })
     assert.equal(apiResponse.status, 200)
     assert.deepEqual(await apiResponse.json(), { method: 'POST', body: '{"a":1}' })
+    assert.equal(apiResponse.headers.get('x-request-id'), 'client-req-12345')
     assert.equal(new Headers(seen[0].headers).get('authorization'), 'Bearer guest')
     assert.equal(new Headers(seen[0].headers).get('x-host-key'), 'host')
+    assert.equal(new Headers(seen[0].headers).get('x-request-id'), 'client-req-12345')
 
     const cookieResponse = await fetch(url + '/api/cookie')
     assert.equal(cookieResponse.status, 201)
@@ -84,6 +94,16 @@ test('http adapter serves static files, security headers and API requests', asyn
       body: 'x'.repeat(17000),
     })
     assert.equal(tooLarge.status, 413)
+
+    const access = parseRecords(sink).filter((r) => r.msg === 'http_request_completed')
+    assert.ok(access.length >= 1)
+    const echo = access.find((r) => r.route === '/api/echo' && r.status === 200)
+    assert.ok(echo)
+    assert.equal(echo.request_id, 'client-req-12345')
+    assert.equal(echo.method, 'POST')
+    assert.equal(typeof echo.duration_ms, 'number')
+    assert.ok((echo.duration_ms as number) >= 0)
+    assert.equal(typeof echo.client_ip, 'string')
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()))
     await rm(root, { recursive: true, force: true })
@@ -92,7 +112,7 @@ test('http adapter serves static files, security headers and API requests', asyn
 
 test('http adapter sets HSTS header when request is served over HTTPS or x-forwarded-proto https', async () => {
   const api = async () => Response.json({ ok: true })
-  const server = createEncoreServer(api)
+  const server = createEncoreServer(api, { logSink: createMemorySink(), env: 'test' })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
   const { port } = server.address() as AddressInfo
   const url = `http://127.0.0.1:${port}`
@@ -114,7 +134,7 @@ test('http adapter sets HSTS header when request is served over HTTPS or x-forwa
 
 test('http adapter configures ordered keepAliveTimeout < headersTimeout <= requestTimeout on server', () => {
   const api = async () => Response.json({ ok: true })
-  const server = createEncoreServer(api)
+  const server = createEncoreServer(api, { logSink: createMemorySink(), env: 'test' })
   assert.equal(server.keepAliveTimeout, 5000, 'server.keepAliveTimeout must be 5000ms')
   assert.equal(server.headersTimeout, 8000, 'server.headersTimeout must be 8000ms')
   assert.equal(server.requestTimeout, 10000, 'server.requestTimeout must be 10000ms')
@@ -126,16 +146,16 @@ test('http adapter configures ordered keepAliveTimeout < headersTimeout <= reque
 })
 
 test('http adapter terminates stalled API handler execution with 504 Gateway Timeout', async () => {
-  const logs: string[] = []
-  const originalError = console.error
-  console.error = (...args: unknown[]) => {
-    logs.push(args.map(String).join(' '))
-  }
+  const sink = createMemorySink()
   const api = async (_req: Request) => {
     // Hang forever simulating a stalled external provider or model call
     return new Promise<Response>(() => {})
   }
-  const server = createEncoreServer(api, { executionTimeoutMs: 100 })
+  const server = createEncoreServer(api, {
+    executionTimeoutMs: 100,
+    logSink: sink,
+    env: 'test',
+  })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
   const { port } = server.address() as AddressInfo
   const url = `http://127.0.0.1:${port}`
@@ -144,26 +164,27 @@ test('http adapter terminates stalled API handler execution with 504 Gateway Tim
     assert.equal(res.status, 504)
     const body = await res.json()
     assert.deepEqual(body, { error: 'Gateway Timeout' })
-    assert.ok(logs.some((l) => l.includes('timed out')))
+    const failed = parseRecords(sink).find((r) => r.msg === 'http_request_failed')
+    assert.ok(failed)
+    assert.equal(failed.level, 'error')
+    assert.equal(failed.route, '/api/stalled')
+    assert.equal(failed.status, 504)
+    assert.equal(failed.reason, 'timeout')
+    assert.ok(failed.request_id)
   } finally {
-    console.error = originalError
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 })
 
 test('http adapter returns 500 and logs error when API handler throws unexpected internal error', async () => {
-  const logs: string[] = []
-  const originalError = console.error
-  console.error = (...args: unknown[]) => {
-    logs.push(args.map(String).join(' '))
-  }
+  const sink = createMemorySink()
   const api = async (req: Request) => {
     if (req.url.endsWith('/api/boom')) {
       throw new Error('Database pool exhausted')
     }
     return Response.json({ ok: true })
   }
-  const server = createEncoreServer(api)
+  const server = createEncoreServer(api, { logSink: sink, env: 'test' })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
   const { port } = server.address() as AddressInfo
   const url = `http://127.0.0.1:${port}`
@@ -174,10 +195,37 @@ test('http adapter returns 500 and logs error when API handler throws unexpected
     assert.deepEqual(body, { error: 'Internal Server Error' })
     // Internal message/stack must not leak to client
     assert.equal(JSON.stringify(body).includes('Database pool exhausted'), false)
-    // Error must be logged to server console.error
-    assert.ok(logs.some((l) => l.includes('Database pool exhausted')))
+    const failed = parseRecords(sink).find((r) => r.msg === 'http_request_failed')
+    assert.ok(failed)
+    assert.equal(failed.level, 'error')
+    assert.equal(failed.route, '/api/boom')
+    assert.equal(failed.status, 500)
+    assert.equal((failed.err as { message?: string })?.message, 'Database pool exhausted')
+    assert.equal(sink.lines.join('\n').includes('Database pool exhausted'), true)
   } finally {
-    console.error = originalError
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
+
+test('http access logs strip query strings from route and accept generated request ids', async () => {
+  const sink = createMemorySink()
+  const api = async () => Response.json({ ok: true })
+  const server = createEncoreServer(api, { logSink: sink, env: 'test' })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+  const { port } = server.address() as AddressInfo
+  const url = `http://127.0.0.1:${port}`
+  try {
+    const res = await fetch(url + '/api/search?q=secret-token-value&x=1')
+    assert.equal(res.status, 200)
+    const requestId = res.headers.get('x-request-id')
+    assert.ok(requestId)
+    assert.match(requestId, /^[0-9a-f-]{36}$/i)
+    const completed = parseRecords(sink).find((r) => r.msg === 'http_request_completed')
+    assert.ok(completed)
+    assert.equal(completed.route, '/api/search')
+    assert.equal(String(completed.route).includes('secret-token-value'), false)
+    assert.equal(completed.request_id, requestId)
+  } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 })
