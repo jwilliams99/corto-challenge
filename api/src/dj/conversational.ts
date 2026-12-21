@@ -6,6 +6,8 @@ import {
   MAX_OPERATOR_PROMPT_LENGTH,
   MAX_PLAYLIST_EVIDENCE_SIGNALS,
   OPENROUTER_TIMEOUT_MS,
+  resolveTrackInputSchema,
+  roomTrackSchema,
   isDjAddressed,
   normalizeDjMention,
   type DjChatActionCard,
@@ -173,6 +175,24 @@ function parseJsonContent(content: string): unknown {
   return JSON.parse(fenced ? fenced[1] : trimmed)
 }
 
+// Only route explicit commands. Leave open-ended requests such as
+// "play something faster" with the conversational engine.
+function directRequest(text: string, djName: string) {
+  const command =
+    /^(?:@(.+?)[,:]?\s+)?(?:please\s+|can you\s+|could you\s+)?(?:play|find|queue|request|suggest)\s+(.+)$/iu.exec(
+      text.trim(),
+    )
+  if (!command || (command[1] && normalizeDjMention(command[1]) !== normalizeDjMention(djName)))
+    return null
+  const selection = command[2].replace(/\s+please[.!?]?$/iu, '').replace(/\?$/u, '')
+  const pair = /^("[^"]+"|“[^”]+”|.+?)\s+by\s+(.+)$/iu.exec(selection)
+  if (!pair && !/^["“']/u.test(selection)) return null
+  const unquote = (value: string) => value.trim().replace(/^(?:"(.+)"|“(.+)”|'(.+)')$/u, '$1$2$3')
+  return resolveTrackInputSchema.safeParse(
+    pair ? { title: unquote(pair[1]), artist: unquote(pair[2]) } : null,
+  )
+}
+
 export function createConversationalDjEngine(options: ConversationalDjOptions) {
   const { openRouter, resolveTrack } = options
   const rawOperator = options.operatorPrompt || DEFAULT_OPERATOR_PROMPT
@@ -252,6 +272,28 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
       }
     }
 
+    const request = directRequest(input.message.text, input.djName)
+    if (request) {
+      if (!request.success)
+        return { text: 'Please include the artist too. Try “play Song Title by Artist”.' }
+      try {
+        const { title, artist } = request.data
+        const result = roomTrackSchema.safeParse(await resolveTrack?.(title, artist))
+        if (result.success && result.data.uri === 'spotify:track:' + result.data.id) {
+          const track = result.data
+          return {
+            text: `I found ${track.title} by ${track.artist} on Spotify.`,
+            actionCard: { type: 'queue_suggestion', track },
+          }
+        }
+      } catch {
+        return { text: 'Spotify lookup failed. Please retry with the title and artist.' }
+      }
+      return {
+        text: 'I couldn’t confirm that recording on Spotify. Can you check the title, artist and version?',
+      }
+    }
+
     // 3. Check configuration
     if (!openRouter.apiKey || !openRouter.model) {
       return deterministicFallback(
@@ -289,24 +331,12 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
             })),
           }
         : {}),
-      currentTrack: input.currentTrack
-        ? {
-            title: input.currentTrack.title,
-            artist: input.currentTrack.artist,
-            genre: input.currentTrack.genre,
-          }
-        : null,
-      candidates: (input.candidates ?? []).slice(0, 10).map((t) => ({
-        id: t.id,
-        title: t.title,
-        artist: t.artist,
-        genre: t.genre,
-      })),
-      recentChat: (input.chatHistory ?? []).slice(-5).map((m) => ({
-        sender: m.sender,
-        senderName: m.senderName,
-        text: m.text,
-      })),
+      // A prior suggestion can reappear as a DJ reply, candidate or current track.
+      // Keep those catalogue surfaces local even after the host accepts the card.
+      recentChat: (input.chatHistory ?? [])
+        .filter((m) => m.sender === 'human' && !directRequest(m.text, input.djName))
+        .slice(-5)
+        .map((m) => ({ sender: m.sender, text: m.text })),
       userMessage: {
         senderId: input.message.senderId,
         senderName: input.message.senderName,
