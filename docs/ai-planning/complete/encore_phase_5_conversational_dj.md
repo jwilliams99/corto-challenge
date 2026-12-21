@@ -1,14 +1,14 @@
 # 🎵 Encore phase 5 real music, playlists and conversational DJ plan (v2)
 
 Created: 2026-12-20 12:15 Australia/Sydney
-Completed: 2026-12-21 12:00 Australia/Sydney (2026-12-21T01:59:15Z UTC)
+Completed: 2026-12-21 12:59 Australia/Sydney (2026-12-21T01:59:15Z UTC)
 Approved by: Jason Williams
 Approved date: 2026-12-20 12:12 Australia/Sydney (2026-12-20T01:12:21Z UTC)
 Mirrors: None
 
-This document breaks Phase 5 of [`encore.md`](encore.md) into bounded merge units, acceptance criteria and required
+This document breaks Phase 5 of [`encore.md`](../encore.md) into bounded merge units, acceptance criteria and required
 validation. It is plan v2: it supersedes and parks the preparation-only draft at
-[`parked/encore_phase_5_conversational_dj_v1.md`](parked/encore_phase_5_conversational_dj_v1.md) (never approved, never
+[`parked/encore_phase_5_conversational_dj_v1.md`](../parked/encore_phase_5_conversational_dj_v1.md) (never approved, never
 implemented). Where this document and the parent plan differ, the parent plan is authoritative until the deviation
 process reconciles them.
 
@@ -67,7 +67,7 @@ deviation below.
 
 Phase 5 was approved by Jason Williams on 20 December 2026 Australia/Sydney in the conversation recorded above.
 Phase 5 follows the merged completion of Phase 4
-([`complete/encore_phase_4_profile_and_djs.md`](complete/encore_phase_4_profile_and_djs.md), PR #134 merged as commit
+([`complete/encore_phase_4_profile_and_djs.md`](encore_phase_4_profile_and_djs.md), PR #134 merged as commit
 `9248633`) — the recorded Phase 5 dependency is satisfied. All 12 merge units (MU0a through MU5) have been implemented, verified with observed tests, and merged to `main`. Phase 5 is 🟢 Complete. PR #241 merged to main as commit e38ef39882c558a0672d0dd6d5104dcaad0c418c on 21 December 2026.
 
 ## 🎯 Outcome
