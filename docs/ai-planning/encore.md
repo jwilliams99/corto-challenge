@@ -45,7 +45,7 @@ Each phase uses `plan/encore/phase-<n>-<name>` and one PR. Start each phase from
 
 - **Completed:** 21 December 2026 Australia/Sydney
 - **Approver:** Jason Williams
-- **Validation:** Clean install (`npm ci`), `npm run check` (Prettier format check, ESLint, `tsc --noEmit`, 333 Node unit and integration tests passing, Next.js static production build), `npm run test:e2e` (host and guest multi-session browser journeys, connection discovery, and consensus taste reading), `npm run eval:dj` (10 frozen benchmark cases, 100% validity, 100% safety, W8/T2/L0 paired win-rate against simplePreference, adoption gate passed), Knex reversible migration `0011_listening_events.ts` with UTC half-open interval queries `[startUtc, endUtc)` and account-scoped history purge.
+- **Validation:** Clean install (`npm ci`), `npm run check` (Prettier format check, ESLint, `tsc --noEmit`, 346 Node unit and integration tests passing, Next.js static production build), `npm run test:e2e` (host and guest multi-session browser journeys, connection discovery, and consensus taste reading), `npm run eval:dj` (10 frozen benchmark cases, 100% validity, 100% safety, W8/T2/L0 paired win-rate against simplePreference, adoption gate passed), Knex reversible migration `0011_listening_events.ts` with UTC half-open interval queries `[startUtc, endUtc)` and account-scoped history purge.
 - **Delivered Merge Units:** MU1 (Fact-checking verifier, PR #165), MU2 (Private Musical DNA, PR #181), MU4 (Offline DJ evaluation runner, PR #180), MU3 (Find another connection, PR #203), MU7 (Read the room / group consensus, PR #214), and MU5 (UTC listening event persistence, PR #200). MU6 deprioritised to roadmap register.
 - **Status:** 🟢 Complete
 
