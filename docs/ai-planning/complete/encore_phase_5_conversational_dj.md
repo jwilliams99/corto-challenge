@@ -1,14 +1,14 @@
 # 🎵 Encore phase 5 real music, playlists and conversational DJ plan (v2)
 
 Created: 2026-12-20 12:15 Australia/Sydney
-Completed: Not completed (pending MU5 merge)
+Completed: 2026-12-21 12:59 Australia/Sydney (2026-12-21T01:59:15Z UTC)
 Approved by: Jason Williams
 Approved date: 2026-12-20 12:12 Australia/Sydney (2026-12-20T01:12:21Z UTC)
 Mirrors: None
 
-This document breaks Phase 5 of [`encore.md`](encore.md) into bounded merge units, acceptance criteria and required
+This document breaks Phase 5 of [`encore.md`](../encore.md) into bounded merge units, acceptance criteria and required
 validation. It is plan v2: it supersedes and parks the preparation-only draft at
-[`parked/encore_phase_5_conversational_dj_v1.md`](parked/encore_phase_5_conversational_dj_v1.md) (never approved, never
+[`parked/encore_phase_5_conversational_dj_v1.md`](../parked/encore_phase_5_conversational_dj_v1.md) (never approved, never
 implemented). Where this document and the parent plan differ, the parent plan is authoritative until the deviation
 process reconciles them.
 
@@ -61,14 +61,14 @@ deviation below.
 - Operator prompt mechanism: server-side configuration (environment/database), no admin UI in Phase 5. Recorded as a
   design decision; the owner may revise it through the deviation process.
 
-## 🔎 Phase status
+## 🟢 Phase status
 
-🔎 Under Review
+🟢 Complete
 
 Phase 5 was approved by Jason Williams on 20 December 2026 Australia/Sydney in the conversation recorded above.
 Phase 5 follows the merged completion of Phase 4
-([`complete/encore_phase_4_profile_and_djs.md`](complete/encore_phase_4_profile_and_djs.md), PR #134 merged as commit
-`9248633`) — the recorded Phase 5 dependency is satisfied. All 12 merge units (MU0a through MU5) have been implemented, verified with observed tests, and merged to `main`. Phase 5 is 🔎 Under Review pending merge of MU5 close-out PR #241.
+([`complete/encore_phase_4_profile_and_djs.md`](encore_phase_4_profile_and_djs.md), PR #134 merged as commit
+`9248633`) — the recorded Phase 5 dependency is satisfied. All 12 merge units (MU0a through MU5) have been implemented, verified with observed tests, and merged to `main`. Phase 5 is 🟢 Complete. PR #241 merged to main as commit e38ef39882c558a0672d0dd6d5104dcaad0c418c on 21 December 2026.
 
 ## 🎯 Outcome
 
@@ -542,16 +542,16 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 
 - PR merged to `main`: PR #232, merge commit `cf91ef6fb5baa1bc9a8804381f75e8f4bc5873fc` (21 December 2026).
 
-### 🔎 📋 MU5 · Verification and Phase 5 evidence record
+### 🟢 📋 MU5 · Verification and Phase 5 evidence record
 
 ### Status
 
-🔎 Under Review
+🟢 Complete
 
 ### Implementation steps
 
 - Step: P5.5
-  Status: 🔎 Under Review
+  Status: ✅ Complete
   Implementation action: Run the full verification suite (`npm run check` and `npm run test:e2e`) against the completed phase tree, record observed evidence in this plan, reconcile every step's evidence to reality, and transition Phase 5 to 🟢 Complete per the completion gate; archive this plan to `docs/ai-planning/complete/` when the close-out merges.
   Verification action: `npm run check` and `npm run test:e2e` observed exit 0; plan evidence reconciled against repository state.
   Evidence: Observed on 21 December 2026 on the completed Phase 5 tree at merge tip `fdd9ccf`: `npm run check` exit 0 (Prettier format check, ESLint clean, TypeScript typecheck clean, duplication scan 0.73% below 5.0% threshold, 337/337 unit and integration tests passing, Next.js production build clean); `npm run test:e2e` exit 0 (multi-browser Playwright e2e journey passing cleanly with real-track room entry, playback tiers, player controls, host skip confirmation, guest transport controls, playlist browse-and-seed, connection discovery, room consensus, and interactive live chat pane with mentions, typing indicator, action cards, and socket drop recovery). All 12 merge units (MU0a through MU5) reconciled to 🟢 Complete with traceable merge commits and validation boundaries satisfied.
@@ -562,7 +562,7 @@ MU0c implementation began on 20 December 2026 on branch `plan/encore/p5-mu0c-rea
 
 ### Merge boundary
 
-- Close-out PR merged to `main`. Record PR number and merge commit hash at completion.
+- Close-out PR merged to `main`: PR #241, merge commit `e38ef39882c558a0672d0dd6d5104dcaad0c418c` (21 December 2026).
 
 ## 📊 Verification matrix
 
