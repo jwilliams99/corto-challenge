@@ -721,7 +721,7 @@ test('override-resistance: hostile persona prompts and chat attempts do not alte
         adaptation: {
           type: 'queue_suggestion',
           title: 'Sun Room',
-          artist: 'The Afterhours',
+          artist: disco.artist,
           reason: 'Keeping the disco vibe rolling.',
         },
       }),
