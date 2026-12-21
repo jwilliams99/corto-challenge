@@ -512,7 +512,8 @@ test('migration 0007 expands custom_djs.prompt to accommodate 4000 characters re
     assert.equal(inserted.prompt.length, 4000)
 
     // Rollback of 0007 truncates and alters back to varchar(1000);
-    // 0008, 0009 and 0010 applied after it, so roll those back first
+    // 0008–0011 applied after it, so roll those back first
+    await testDb.migrate.down()
     await testDb.migrate.down()
     await testDb.migrate.down()
     await testDb.migrate.down()
@@ -785,6 +786,97 @@ test('migration 0010 creates chat_messages table reversibly', async () => {
     // Re-running migration recreates it
     await testDb.migrate.latest()
     assert.equal(await testDb.schema.hasTable('chat_messages'), true)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
+
+test('migration 0011 creates listening_events table reversibly', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0011_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+
+  try {
+    await testDb.migrate.latest()
+
+    assert.equal(
+      await testDb.schema.hasTable('listening_events'),
+      true,
+      'listening_events table must exist',
+    )
+    for (const col of [
+      'id',
+      'account_id',
+      'provider',
+      'track_id',
+      'title',
+      'artist',
+      'played_at',
+      'event_key',
+      'created_at',
+    ]) {
+      assert.equal(
+        await testDb.schema.hasColumn('listening_events', col),
+        true,
+        `listening_events.${col} must exist`,
+      )
+    }
+
+    // Account deletion cascades to listening events.
+    await testDb('accounts').insert({ id: 'acc_mig_0011', name: 'Events Mig' })
+    await testDb('listening_events').insert({
+      account_id: 'acc_mig_0011',
+      provider: 'spotify',
+      track_id: 'sp-red-1',
+      title: 'Red Lights',
+      artist: 'The Afterhours',
+      played_at: new Date('2026-03-15T10:00:00.000Z'),
+      event_key: 'spotify:sp-red-1:2026-03-15T10:00:00.000Z',
+    })
+    await testDb('accounts').where({ id: 'acc_mig_0011' }).delete()
+    assert.equal(
+      await testDb('listening_events')
+        .count('* as count')
+        .first()
+        .then((r) => Number(r?.count)),
+      0,
+    )
+
+    // Unique (account_id, provider, event_key) rejects duplicate keys.
+    await testDb('accounts').insert({ id: 'acc_mig_0011b', name: 'Events Mig 2' })
+    await testDb('listening_events').insert({
+      account_id: 'acc_mig_0011b',
+      provider: 'listenbrainz',
+      track_id: 'lb-1',
+      title: 'Red Lights',
+      artist: 'The Afterhours',
+      played_at: new Date('2026-03-15T11:00:00.000Z'),
+      event_key: 'lb:lb-1:2026-03-15T11:00:00.000Z',
+    })
+    await assert.rejects(async () => {
+      await testDb('listening_events').insert({
+        account_id: 'acc_mig_0011b',
+        provider: 'listenbrainz',
+        track_id: 'lb-1',
+        title: 'Red Lights',
+        artist: 'The Afterhours',
+        played_at: new Date('2026-03-15T11:00:00.000Z'),
+        event_key: 'lb:lb-1:2026-03-15T11:00:00.000Z',
+      })
+    })
+
+    // Rollback drops the table cleanly; re-run recreates it.
+    await testDb.migrate.rollback()
+    assert.equal(await testDb.schema.hasTable('listening_events'), false)
+    await testDb.migrate.latest()
+    assert.equal(await testDb.schema.hasTable('listening_events'), true)
   } finally {
     await testDb.destroy()
     await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)

@@ -34,6 +34,7 @@ const maxTracksPerPlaylist = MAX_TRACKS_PER_PLAYLIST
 const spotifyRecentSchema = z.object({
   items: z.array(
     z.object({
+      played_at: z.string().min(1),
       track: z.object({
         id: z.string().min(1),
         name: z.string().min(1),
@@ -42,6 +43,13 @@ const spotifyRecentSchema = z.object({
     }),
   ),
 })
+
+function toPlayedAtIso(value: number | string): string | undefined {
+  const date =
+    typeof value === 'number' ? new Date(value < 1e12 ? value * 1000 : value) : new Date(value)
+  if (Number.isNaN(date.getTime())) return undefined
+  return date.toISOString()
+}
 
 export async function spotifyRecent(
   accessToken: string,
@@ -53,16 +61,21 @@ export async function spotifyRecent(
   })
   if (!response.ok) throw new Error('Spotify listening request failed')
   const parsed = spotifyRecentSchema.parse(await response.json())
+  // Dedupe by track + play time so repeat plays at distinct timestamps survive.
   const seen = new Set<string>()
   const items: ListeningItem[] = []
   for (const entry of parsed.items) {
-    if (seen.has(entry.track.id)) continue
-    seen.add(entry.track.id)
+    const playedAt = toPlayedAtIso(entry.played_at)
+    if (!playedAt) continue
+    const dedupeKey = `${entry.track.id}\u0000${playedAt}`
+    if (seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
     items.push(
       listeningItemSchema.parse({
         id: entry.track.id,
         title: entry.track.name.trim().slice(0, 200),
         artist: entry.track.artists[0].name.trim().slice(0, 200),
+        playedAt,
       }),
     )
     if (items.length >= maxItems) break
@@ -257,6 +270,7 @@ const listenbrainzRecentSchema = z.object({
   payload: z.object({
     listens: z.array(
       z.object({
+        listened_at: z.union([z.number(), z.string()]),
         track_metadata: z.object({
           track_name: z.string().optional(),
           artist_name: z.string().optional(),
@@ -277,13 +291,15 @@ export async function listenbrainzRecent(
   )
   if (!response.ok) throw new Error('ListenBrainz request failed')
   const parsed = listenbrainzRecentSchema.parse(await response.json())
+  // Dedupe by title/artist + play time so repeat listens survive as distinct plays.
   const seen = new Set<string>()
   const items: ListeningItem[] = []
   for (const listen of parsed.payload.listens) {
     const title = listen.track_metadata.track_name?.trim()
     const artist = listen.track_metadata.artist_name?.trim()
-    if (!title || !artist) continue
-    const key = `${artist}\u0000${title}`.toLowerCase()
+    const playedAt = toPlayedAtIso(listen.listened_at)
+    if (!title || !artist || !playedAt) continue
+    const key = `${artist}\u0000${title}\u0000${playedAt}`.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
     items.push(
@@ -291,6 +307,7 @@ export async function listenbrainzRecent(
         id: `lb-${items.length + 1}`,
         title: title.slice(0, 200),
         artist: artist.slice(0, 200),
+        playedAt,
       }),
     )
     if (items.length >= maxItems) break

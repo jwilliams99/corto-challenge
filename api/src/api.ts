@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   CHAT_MESSAGE_RETENTION_MS,
   MAX_ACTIVE_ROOMS_PER_OWNER,
@@ -134,6 +134,10 @@ import {
   type ChatMessageRepository,
   InMemoryChatMessageRepository,
 } from './repositories/chat-message-repository.ts'
+import {
+  type ListeningEventRepository,
+  InMemoryListeningEventRepository,
+} from './repositories/listening-event-repository.ts'
 import type { Auth } from './auth.ts'
 import { isTrustedOrigin } from './auth.ts'
 import { prunePendingStates } from './oauth.ts'
@@ -170,6 +174,7 @@ export type ApiOptions = {
   playbackEventRepo?: PlaybackEventRepository
   playlistRepo?: PlaylistRepository
   chatMessageRepo?: ChatMessageRepository
+  listeningEventRepo?: ListeningEventRepository
   // Process-local stores are injectable so their sweep behaviour is testable
   // (#159, #162); production callers use the defaults.
   playerTokenBuckets?: Map<string, PlayerTokenBucket>
@@ -369,6 +374,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const playlistRepo = options.playlistRepo ?? new InMemoryPlaylistRepository()
   const chatMessageRepo =
     options.chatMessageRepo ?? new InMemoryChatMessageRepository(roomRepo, invitationRepo)
+  const listeningEventRepo = options.listeningEventRepo ?? new InMemoryListeningEventRepository()
   const listening = new Map<string, ListeningConnection>()
   const partySharing = new Map<string, PartySharingGrant>()
   const initializedDemoAccounts = new Set<string>()
@@ -392,6 +398,55 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     clock,
     ...options.metaBrainz,
   })
+
+  // MU5: durable UTC listening events from provider sync and in-app plays.
+  // eventKey always includes playedAt so repeat plays of the same track at
+  // distinct timestamps are never collapsed by onConflict ignore (#235).
+  const recordListeningEventsFromItems = async (
+    accountId: string,
+    provider: string,
+    items: ReadonlyArray<{
+      id: string
+      title: string
+      artist: string
+      playedAt?: string | Date | null
+    }>,
+  ) => {
+    if (items.length === 0) return
+    const events = items.map((item) => {
+      const rawPlayedAt =
+        item.playedAt instanceof Date
+          ? item.playedAt
+          : item.playedAt
+            ? new Date(item.playedAt)
+            : new Date(clock())
+      const playedAt = Number.isNaN(rawPlayedAt.getTime()) ? new Date(clock()) : rawPlayedAt
+      const trackId = item.id
+      // ListenBrainz item ids are positional (lb-1, lb-2); reordered syncs must
+      // not mint a new event_key for the same listen (#239).
+      const stableTrackId =
+        provider === 'listenbrainz'
+          ? `${item.artist.trim().toLowerCase()}:${item.title.trim().toLowerCase()}`
+          : item.id
+      const rawKey = `${provider}:${stableTrackId}:${playedAt.toISOString()}`
+      // Bound event_key length within varchar(128) using deterministic SHA-256 hash for long credits (#240).
+      const eventKey =
+        rawKey.length <= 128
+          ? rawKey
+          : `${provider}:${createHash('sha256').update(rawKey).digest('hex')}`
+      return {
+        accountId,
+        provider,
+        trackId,
+        title: item.title,
+        artist: item.artist,
+        playedAt,
+        eventKey,
+      }
+    })
+    await listeningEventRepo.recordEvents(events)
+  }
+
   const connectionStatus = (accountId: string) => {
     const connection = listening.get(accountId)
     return connectionStatusSchema.parse({
@@ -564,6 +619,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       }
       if (path === '/api/listening/spotify/history' && req.method === 'DELETE') {
         const deleted = await listeningItemRepo.deleteByAccountAndProvider(account.id, 'spotify')
+        // History deletion also purges durable listening_events for the account (#201).
+        await listeningEventRepo.deleteByAccount(account.id)
         return Response.json({ deleted })
       }
       if (path === '/api/listening/listenbrainz/history' && req.method === 'DELETE') {
@@ -571,6 +628,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           account.id,
           'listenbrainz',
         )
+        // History deletion also purges durable listening_events for the account (#201).
+        await listeningEventRepo.deleteByAccount(account.id)
         return Response.json({ deleted })
       }
       if (path === '/api/listening/spotify' && req.method === 'GET') {
@@ -589,6 +648,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           const items = await spotifyRecent(accessToken, fetcher)
           try {
             await listeningItemRepo.upsertMany(account.id, 'spotify', items)
+            await recordListeningEventsFromItems(account.id, 'spotify', items)
           } catch {
             // Isolate persistence failures from provider display
           }
@@ -619,6 +679,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           const items = await listenbrainzRecent(connection.username, fetcher)
           try {
             await listeningItemRepo.upsertMany(account.id, 'listenbrainz', items)
+            await recordListeningEventsFromItems(account.id, 'listenbrainz', items)
           } catch {
             // Isolate persistence failures from provider display
           }
@@ -1376,6 +1437,20 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         source,
         parsed.data.current.genre ?? 'unknown',
       )
+      try {
+        const playedAt = new Date(now)
+        await listeningEventRepo.recordEvent({
+          accountId: account.id,
+          provider: 'encore',
+          trackId: parsed.data.current.id,
+          title: parsed.data.current.title,
+          artist: parsed.data.current.artist,
+          playedAt,
+          eventKey: `encore:${parsed.data.current.id}:${playedAt.toISOString()}`,
+        })
+      } catch {
+        // Isolate durable event persistence from party mutations
+      }
       await playbackEventRepo.recordEvent({
         roomId: room.id,
         accountId: account.id,

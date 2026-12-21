@@ -93,6 +93,9 @@ export const listeningItemSchema = z.object({
   id: z.string().min(1).max(40),
   title: z.string().min(1).max(200),
   artist: z.string().min(1).max(200),
+  // Provider play timestamp when known; durable listening_events use it in event keys
+  // so repeat plays of the same track at distinct times are preserved.
+  playedAt: z.string().datetime().optional(),
 })
 export type ListeningItem = z.infer<typeof listeningItemSchema>
 

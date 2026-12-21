@@ -25,6 +25,7 @@ import {
 import { KnexPlaybackEventRepository } from './repositories/playback-event-repository.ts'
 import { KnexPlaylistRepository } from './repositories/playlist-repository.ts'
 import { KnexChatMessageRepository } from './repositories/chat-message-repository.ts'
+import { KnexListeningEventRepository } from './repositories/listening-event-repository.ts'
 import { presetDjs, type DjChatMessage, type Evidence, type RoomTrack } from '@encore/contracts'
 import { createConversationalDjEngine } from './dj/conversational.ts'
 import { extractPlaylistPreferenceSignals } from './dj/playlist-evidence.ts'
@@ -67,6 +68,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   const playbackEventRepo = new KnexPlaybackEventRepository(db)
   const playlistRepo = new KnexPlaylistRepository(db)
   const chatMessageRepo = new KnexChatMessageRepository(db)
+  const listeningEventRepo = new KnexListeningEventRepository(db)
 
   const auth = createAuth({
     clientId: process.env.SPOTIFY_CLIENT_ID ?? '',
@@ -92,6 +94,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     playbackEventRepo,
     playlistRepo,
     chatMessageRepo,
+    listeningEventRepo,
     openRouter: {
       apiKey: process.env.OPENROUTER_API_KEY ?? '',
       model: process.env.OPENROUTER_MODEL ?? '',

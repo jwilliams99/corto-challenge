@@ -2,6 +2,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createAuth } from './auth.ts'
 import { createApi, type PlayerTokenBucket } from './api.ts'
+import { createDb, createDbConfig, getDb, closeDb } from './db/connection.ts'
+import { KnexAccountRepository, type AccountRepository } from './repositories/account-repository.ts'
+import {
+  KnexListeningEventRepository,
+  InMemoryListeningEventRepository,
+  type ListeningEventRepository,
+} from './repositories/listening-event-repository.ts'
 import { json } from './test-utils.ts'
 
 const base = 'https://app.test'
@@ -25,6 +32,8 @@ function setup(
       userInfoUrl?: string
     }
     playerTokenBuckets?: Map<string, PlayerTokenBucket>
+    listeningEventRepo?: ListeningEventRepository
+    accountRepo?: AccountRepository
   } = {},
 ) {
   let now = 0
@@ -52,6 +61,7 @@ function setup(
     redirectUri: base + '/api/auth/spotify/callback',
     fetcher: authFetcher,
     clock: () => now,
+    accountRepo: options.accountRepo,
   })
   const apiFetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -74,6 +84,7 @@ function setup(
     }
     return handler(url, init)
   }) as typeof fetch
+  const listeningEventRepo = options.listeningEventRepo ?? new InMemoryListeningEventRepository()
   const api = createApi(auth, {
     clock: () => now,
     fetcher: apiFetcher,
@@ -84,10 +95,12 @@ function setup(
       redirectUri: base + '/api/auth/musicbrainz/callback',
     },
     playerTokenBuckets: options.playerTokenBuckets,
+    listeningEventRepo,
   })
   return {
     api,
     auth,
+    listeningEventRepo,
     advance(ms: number) {
       now += ms
     },
@@ -393,7 +406,10 @@ test('Spotify account named Evaluator Demo does not receive demo data without de
     if (url.startsWith('https://api.spotify.com/v1/me/player/recently-played')) {
       return json({
         items: [
-          { track: { id: 'real-1', name: 'Real Track', artists: [{ name: 'Real Artist' }] } },
+          {
+            played_at: '2026-03-15T10:00:00.000Z',
+            track: { id: 'real-1', name: 'Real Track', artists: [{ name: 'Real Artist' }] },
+          },
         ],
       })
     }
@@ -416,9 +432,11 @@ test('listening history persists imported items and in-app play history with del
       return json({
         items: [
           {
+            played_at: '2026-03-15T10:00:00.000Z',
             track: { id: 'sp-hist-1', name: 'Saved Song 1', artists: [{ name: 'Saved Artist 1' }] },
           },
           {
+            played_at: '2026-03-15T10:00:00.000Z',
             track: { id: 'sp-hist-2', name: 'Saved Song 2', artists: [{ name: 'Saved Artist 2' }] },
           },
         ],
@@ -468,6 +486,377 @@ test('listening history persists imported items and in-app play history with del
     makeRequest('/api/listening/spotify/history', { method: 'DELETE', cookie: sessionCookie }),
   )
   assert.equal(deleteHist.status, 200)
+})
+
+test('history deletion purges durable listening_events for the account', async () => {
+  const listeningEventRepo = new InMemoryListeningEventRepository()
+  const stack = setup({ listeningEventRepo })
+  const { sessionCookie, account } = await signIn(stack, 'events-purge')
+  const other = await signIn(stack, 'events-other')
+
+  await listeningEventRepo.recordEvent({
+    accountId: account.id,
+    provider: 'spotify',
+    trackId: 'sp-hist-1',
+    title: 'Saved Song 1',
+    artist: 'Saved Artist 1',
+    playedAt: new Date('2026-03-15T10:00:00.000Z'),
+    eventKey: 'spotify:sp-hist-1:2026-03-15T10:00:00.000Z',
+  })
+  await listeningEventRepo.recordEvent({
+    accountId: account.id,
+    provider: 'listenbrainz',
+    trackId: 'lb-1',
+    title: 'Red Lights',
+    artist: 'The Afterhours',
+    playedAt: new Date('2026-03-15T11:00:00.000Z'),
+    eventKey: 'lb:lb-1:2026-03-15T11:00:00.000Z',
+  })
+  await listeningEventRepo.recordEvent({
+    accountId: other.account.id,
+    provider: 'spotify',
+    trackId: 'sp-other-1',
+    title: 'Other Song',
+    artist: 'Other Artist',
+    playedAt: new Date('2026-03-15T12:00:00.000Z'),
+    eventKey: 'spotify:sp-other-1:2026-03-15T12:00:00.000Z',
+  })
+
+  const deleteHist = await stack.api(
+    makeRequest('/api/listening/spotify/history', { method: 'DELETE', cookie: sessionCookie }),
+  )
+  assert.equal(deleteHist.status, 200)
+
+  assert.deepEqual(
+    await listeningEventRepo.findEventsByWindow(
+      account.id,
+      'spotify',
+      new Date('2026-03-15T00:00:00.000Z'),
+      new Date('2026-03-17T00:00:00.000Z'),
+    ),
+    [],
+  )
+  assert.deepEqual(
+    await listeningEventRepo.findEventsByWindow(
+      account.id,
+      'listenbrainz',
+      new Date('2026-03-15T00:00:00.000Z'),
+      new Date('2026-03-17T00:00:00.000Z'),
+    ),
+    [],
+  )
+  assert.equal(
+    (
+      await listeningEventRepo.findEventsByWindow(
+        other.account.id,
+        'spotify',
+        new Date('2026-03-15T00:00:00.000Z'),
+        new Date('2026-03-17T00:00:00.000Z'),
+      )
+    ).length,
+    1,
+  )
+})
+
+test('provider listening sync writes durable listening_events', async () => {
+  const listeningEventRepo = new InMemoryListeningEventRepository()
+  const stack = setup({ listeningEventRepo })
+  const { sessionCookie, account } = await signIn(stack, 'events-sync')
+
+  stack.setHandler(async (url) => {
+    if (url.startsWith('https://api.spotify.com/v1/me/player/recently-played')) {
+      return json({
+        items: [
+          {
+            played_at: '2026-03-15T10:00:00.000Z',
+            track: {
+              id: 'sp-evt-1',
+              name: 'Event Song',
+              artists: [{ name: 'Event Artist' }],
+            },
+          },
+        ],
+      })
+    }
+    if (url.startsWith('https://api.listenbrainz.org/1/user/')) {
+      return json({
+        payload: {
+          listens: [
+            {
+              listened_at: 1710504000,
+              track_metadata: {
+                track_name: 'LB Event Song',
+                artist_name: 'LB Event Artist',
+              },
+            },
+          ],
+        },
+      })
+    }
+    throw new Error('unexpected URL ' + url)
+  })
+
+  const spotifyRes = await stack.api(
+    makeRequest('/api/listening/spotify', { cookie: sessionCookie }),
+  )
+  assert.equal(spotifyRes.status, 200)
+  const spotifyEvents = await listeningEventRepo.findEventsByWindow(
+    account.id,
+    'spotify',
+    new Date(0),
+    new Date('2099-01-01T00:00:00.000Z'),
+  )
+  assert.equal(spotifyEvents.length, 1)
+  assert.equal(spotifyEvents[0].trackId, 'sp-evt-1')
+  assert.equal(spotifyEvents[0].title, 'Event Song')
+  assert.equal(spotifyEvents[0].eventKey, 'spotify:sp-evt-1:2026-03-15T10:00:00.000Z')
+  assert.equal(spotifyEvents[0].playedAt, '2026-03-15T10:00:00.000Z')
+
+  await connectListenBrainz(stack, sessionCookie)
+  const lbRes = await stack.api(
+    makeRequest('/api/listening/listenbrainz', { cookie: sessionCookie }),
+  )
+  assert.equal(lbRes.status, 200)
+  const lbEvents = await listeningEventRepo.findEventsByWindow(
+    account.id,
+    'listenbrainz',
+    new Date(0),
+    new Date('2099-01-01T00:00:00.000Z'),
+  )
+  assert.equal(lbEvents.length, 1)
+  assert.equal(lbEvents[0].title, 'LB Event Song')
+  assert.equal(lbEvents[0].provider, 'listenbrainz')
+  assert.equal(
+    lbEvents[0].eventKey,
+    'listenbrainz:lb event artist:lb event song:2024-03-15T12:00:00.000Z',
+  )
+  assert.equal(lbEvents[0].playedAt, '2024-03-15T12:00:00.000Z')
+})
+
+test('ListenBrainz event keys stay stable across positional id reordering', async () => {
+  const listeningEventRepo = new InMemoryListeningEventRepository()
+  const stack = setup({ listeningEventRepo })
+  const { sessionCookie, account } = await signIn(stack, 'events-lb-stable')
+
+  // First sync: target listen alone so the provider assigns id lb-1.
+  stack.setHandler(async (url) => {
+    if (url.startsWith('https://api.listenbrainz.org/1/user/')) {
+      return json({
+        payload: {
+          listens: [
+            {
+              listened_at: 1710504000,
+              track_metadata: {
+                track_name: 'Stable Song',
+                artist_name: 'Stable Artist',
+              },
+            },
+          ],
+        },
+      })
+    }
+    throw new Error('unexpected URL ' + url)
+  })
+
+  await connectListenBrainz(stack, sessionCookie)
+  const first = await stack.api(
+    makeRequest('/api/listening/listenbrainz', { cookie: sessionCookie }),
+  )
+  assert.equal(first.status, 200)
+  assert.equal((await first.json()).items[0].id, 'lb-1')
+
+  // Second sync: filler first so the same listen is assigned id lb-2.
+  stack.setHandler(async (url) => {
+    if (url.startsWith('https://api.listenbrainz.org/1/user/')) {
+      return json({
+        payload: {
+          listens: [
+            {
+              listened_at: 1710507600,
+              track_metadata: {
+                track_name: 'Filler Song',
+                artist_name: 'Filler Artist',
+              },
+            },
+            {
+              listened_at: 1710504000,
+              track_metadata: {
+                track_name: 'Stable Song',
+                artist_name: 'Stable Artist',
+              },
+            },
+          ],
+        },
+      })
+    }
+    throw new Error('unexpected URL ' + url)
+  })
+
+  const second = await stack.api(
+    makeRequest('/api/listening/listenbrainz', { cookie: sessionCookie }),
+  )
+  assert.equal(second.status, 200)
+  const secondItems = (await second.json()).items as Array<{ id: string; title: string }>
+  assert.equal(secondItems.find((item) => item.title === 'Stable Song')?.id, 'lb-2')
+
+  const lbEvents = await listeningEventRepo.findEventsByWindow(
+    account.id,
+    'listenbrainz',
+    new Date(0),
+    new Date('2099-01-01T00:00:00.000Z'),
+  )
+  const stableEvents = lbEvents.filter((event) => event.title === 'Stable Song')
+  assert.equal(stableEvents.length, 1)
+  assert.equal(
+    stableEvents[0].eventKey,
+    'listenbrainz:stable artist:stable song:2024-03-15T12:00:00.000Z',
+  )
+  assert.equal(lbEvents.length, 2)
+})
+
+test('syncing a ListenBrainz listen with long artist and title bounds event_key and persists to PostgreSQL', async () => {
+  const db = getDb()
+  const schemaName = 'api_lb_long_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+  await testDb.migrate.latest()
+  const accountRepo = new KnexAccountRepository(testDb)
+  const listeningEventRepo = new KnexListeningEventRepository(testDb)
+
+  try {
+    const stack = setup({ accountRepo, listeningEventRepo })
+    const { sessionCookie, account } = await signIn(stack, 'events-long-lb')
+    await connectListenBrainz(stack, sessionCookie)
+
+    const longArtist = 'A'.repeat(150)
+    const longTitle = 'T'.repeat(150)
+
+    stack.setHandler(async (url) => {
+      if (url.startsWith('https://api.listenbrainz.org/1/user/')) {
+        return json({
+          payload: {
+            listens: [
+              {
+                listened_at: 1710504000,
+                track_metadata: {
+                  track_name: longTitle,
+                  artist_name: longArtist,
+                },
+              },
+            ],
+          },
+        })
+      }
+      throw new Error('unexpected URL ' + url)
+    })
+
+    const response = await stack.api(
+      makeRequest('/api/listening/listenbrainz', { cookie: sessionCookie }),
+    )
+    assert.equal(response.status, 200)
+
+    const events = await listeningEventRepo.findEventsByWindow(
+      account.id,
+      'listenbrainz',
+      new Date(0),
+      new Date('2099-01-01T00:00:00.000Z'),
+    )
+    console.log('DEBUG EVENTS LENGTH:', events.length, 'EVENT KEY:', events[0]?.eventKey)
+    assert.equal(events.length, 1)
+    assert.ok(events[0].eventKey.length <= 128)
+    assert.equal(events[0].eventKey.length, 77)
+    assert.ok(events[0].eventKey.startsWith('listenbrainz:'))
+    assert.equal(events[0].title, longTitle)
+    assert.equal(events[0].artist, longArtist)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
+
+test('repeat plays of the same track at distinct timestamps create distinct listening_events', async () => {
+  const listeningEventRepo = new InMemoryListeningEventRepository()
+  const stack = setup({ listeningEventRepo })
+  const { sessionCookie, account } = await signIn(stack, 'events-repeat')
+
+  stack.setHandler(async (url) => {
+    if (url.startsWith('https://api.spotify.com/v1/me/player/recently-played')) {
+      return json({
+        items: [
+          {
+            played_at: '2026-03-15T12:00:00.000Z',
+            track: {
+              id: 'sp-repeat-1',
+              name: 'Repeat Song',
+              artists: [{ name: 'Repeat Artist' }],
+            },
+          },
+          {
+            played_at: '2026-03-15T10:00:00.000Z',
+            track: {
+              id: 'sp-repeat-1',
+              name: 'Repeat Song',
+              artists: [{ name: 'Repeat Artist' }],
+            },
+          },
+        ],
+      })
+    }
+    throw new Error('unexpected URL ' + url)
+  })
+
+  const spotifyRes = await stack.api(
+    makeRequest('/api/listening/spotify', { cookie: sessionCookie }),
+  )
+  assert.equal(spotifyRes.status, 200)
+  const spotifyEvents = await listeningEventRepo.findEventsByWindow(
+    account.id,
+    'spotify',
+    new Date(0),
+    new Date('2099-01-01T00:00:00.000Z'),
+  )
+  assert.equal(spotifyEvents.length, 2)
+  assert.deepEqual(
+    spotifyEvents.map((event) => event.eventKey),
+    [
+      'spotify:sp-repeat-1:2026-03-15T10:00:00.000Z',
+      'spotify:sp-repeat-1:2026-03-15T12:00:00.000Z',
+    ],
+  )
+})
+
+test('party current track play writes durable listening_events', async () => {
+  const listeningEventRepo = new InMemoryListeningEventRepository()
+  const stack = setup({ listeningEventRepo })
+  const { sessionCookie, account } = await signIn(stack, 'events-play')
+  const room = await createRoom(stack, sessionCookie, { dj: 'Roxy', current: realTrack() })
+
+  const changeRes = await stack.api(
+    makeRequest('/api/party/current', {
+      method: 'POST',
+      cookie: sessionCookie,
+      hostKey: room.host,
+      token: room.guest,
+      body: { dj: 'Roxy', current: nightTrack() },
+    }),
+  )
+  assert.equal(changeRes.status, 200)
+
+  const events = await listeningEventRepo.findEventsByWindow(
+    account.id,
+    'encore',
+    new Date(0),
+    new Date('2099-01-01T00:00:00.000Z'),
+  )
+  assert.equal(events.length, 1)
+  assert.equal(events[0].trackId, 'sp-night-1')
+  assert.equal(events[0].title, 'Two Past Midnight')
+  assert.equal(events[0].artist, 'Juniper Signal')
+  assert.ok(events[0].eventKey.startsWith('encore:sp-night-1:'))
 })
 
 test('health is public and all app routes require a registered account', async () => {
@@ -873,8 +1262,14 @@ function listeningHandler(
       return json({
         payload: {
           listens: [
-            { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
-            { track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' } },
+            {
+              listened_at: 1710500400,
+              track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+            },
+            {
+              listened_at: 1710500400,
+              track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' },
+            },
           ],
         },
       })
@@ -886,6 +1281,7 @@ function listeningHandler(
         return json({
           items: [
             {
+              played_at: '2026-03-15T10:00:00.000Z',
               track: {
                 id: 'sp-track',
                 name: 'Spotify Song',
@@ -945,8 +1341,18 @@ test('MetaBrainz OAuth connection, consent states, recent listens and disconnect
     provider: 'listenbrainz',
     usage: 'ai_eligible',
     items: [
-      { id: 'lb-1', title: 'Red Lights', artist: 'The Afterhours' },
-      { id: 'lb-2', title: 'Low Orbit', artist: 'Astral Club' },
+      {
+        id: 'lb-1',
+        title: 'Red Lights',
+        artist: 'The Afterhours',
+        playedAt: '2024-03-15T11:00:00.000Z',
+      },
+      {
+        id: 'lb-2',
+        title: 'Low Orbit',
+        artist: 'Astral Club',
+        playedAt: '2024-03-15T11:00:00.000Z',
+      },
     ],
   })
 
@@ -1163,7 +1569,14 @@ test('Spotify recent data is display-only and handles expiry and failure', async
   assert.deepEqual(await recent.json(), {
     provider: 'spotify',
     usage: 'display_only',
-    items: [{ id: 'sp-track', title: 'Spotify Song', artist: 'Spotify Artist' }],
+    items: [
+      {
+        id: 'sp-track',
+        title: 'Spotify Song',
+        artist: 'Spotify Artist',
+        playedAt: '2026-03-15T10:00:00.000Z',
+      },
+    ],
   })
 
   stack.setHandler(listeningHandler('spotify-fail'))
@@ -1297,8 +1710,14 @@ test('recommendation validates and returns grounded model output', async () => {
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Sun Room', artist_name: 'Mira Lane' } },
-              { track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' } },
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Sun Room', artist_name: 'Mira Lane' },
+              },
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' },
+              },
             ],
           },
         })
@@ -1382,6 +1801,7 @@ test('recommendation integrates custom DJ prompt, genre continuity, and real-son
           payload: {
             listens: [
               {
+                listened_at: 1710500400,
                 track_metadata: { track_name: 'Since U Been Gone', artist_name: 'Kelly Clarkson' },
               },
             ],
@@ -1466,6 +1886,7 @@ test('recommendation resolves real-song proposal to Spotify URI or falls back on
           payload: {
             listens: [
               {
+                listened_at: 1710500400,
                 track_metadata: { track_name: 'Since U Been Gone', artist_name: 'Kelly Clarkson' },
               },
             ],
@@ -1544,7 +1965,10 @@ test('recommendation falls back cleanly when Spotify Search fails to resolve rea
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+              },
             ],
           },
         })
@@ -2021,6 +2445,7 @@ test('scope leak: model inputs exclude imported Spotify listening_items', async 
         return json({
           items: [
             {
+              played_at: '2026-03-15T10:00:00.000Z',
               track: {
                 id: 'sp-confidential-1',
                 name: spotifyTrackTitle,
@@ -2034,7 +2459,10 @@ test('scope leak: model inputs exclude imported Spotify listening_items', async 
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+              },
             ],
           },
         })
@@ -2125,7 +2553,10 @@ test('invalid model output falls back and stale revisions discard model output',
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+              },
             ],
           },
         })
@@ -2170,7 +2601,10 @@ test('invalid model output falls back and stale revisions discard model output',
       return json({
         payload: {
           listens: [
-            { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+            {
+              listened_at: 1710500400,
+              track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+            },
           ],
         },
       })
@@ -2706,7 +3140,10 @@ test('recommendation: true positive credit match returns model recommendation wi
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+              },
             ],
           },
         })
@@ -2778,7 +3215,10 @@ test('recommendation: false positive credit claim (Sun Room claiming artist matc
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+              },
             ],
           },
         })
@@ -2840,7 +3280,10 @@ test('recommendation: no unverified claims reach the API response when real-song
         return json({
           payload: {
             listens: [
-              { track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' } },
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
+              },
             ],
           },
         })
