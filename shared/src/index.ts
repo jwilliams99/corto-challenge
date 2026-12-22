@@ -13,6 +13,8 @@ export const PROVIDER_TIMEOUT_MS = 10000
 export const OPENROUTER_TIMEOUT_MS = 15000
 // Web Playback SDK token exchange is rate-limited per account per minute (MU0b).
 export const PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE = 12
+// Spotify track identifiers are bounded to this length in every contract that carries one (P1.1).
+export const MAX_SPOTIFY_TRACK_ID_LENGTH = 64
 export const GENRE_CONTINUITY_PROMPT =
   'Maintain genre and musical continuity with the currently playing track and room vibe. Propose real songs that seamlessly fit the mood and energy while respecting listeners’ permitted listening tastes.'
 
@@ -29,7 +31,7 @@ export type Preview = z.infer<typeof previewSchema>
 // provider policy keeps display data, AI evidence and playable audio separate.
 export const roomTrackSchema = z
   .object({
-    id: z.string().min(1).max(64),
+    id: z.string().min(1).max(MAX_SPOTIFY_TRACK_ID_LENGTH),
     provider: z.literal('spotify'),
     uri: z.string().regex(/^spotify:track:[A-Za-z0-9_-]+$/),
     title: z.string().min(1).max(255),
@@ -67,6 +69,11 @@ export const changeSchema = z.object({ track: roomTrackSchema }).strict()
 export const changeSchemaWithRevision = changeSchema
   .extend({ revision: z.number().int().nonnegative().optional() })
   .strict()
+  // A queued track must name the Spotify track it identifies. URIs are never built from ids.
+  .refine(({ track }) => track.uri === `spotify:track:${track.id}`, {
+    message: 'Track URI must name the same Spotify track as its id',
+    path: ['track', 'uri'],
+  })
 export const updateCurrentSchema = z
   .object({
     dj: djNameSchema,
@@ -88,6 +95,18 @@ export const partySchema = z
   })
   .strict()
 export type Party = z.infer<typeof partySchema>
+
+// P1.1 host queue removal: the track identifier and the expected revision are bounded before any
+// repository call. The revision is a decimal query value, so it is parsed explicitly.
+export const queueTrackIdSchema = z
+  .string()
+  .min(1)
+  .max(MAX_SPOTIFY_TRACK_ID_LENGTH)
+  .regex(/^[A-Za-z0-9_-]+$/)
+export const queueRemoveRevisionSchema = z
+  .string()
+  .regex(/^\d{1,9}$/)
+  .transform(Number)
 
 export const listeningItemSchema = z.object({
   id: z.string().min(1).max(40),
@@ -351,7 +370,9 @@ export type MutedTrack = z.infer<typeof mutedTrackSchema>
 // dj_track_events pattern. The actor class is always derived server-side from
 // the session and the room role; clients never assert it, so the emission
 // input schema is strict and carries no actor, account or room fields.
-export const playbackEventKinds = [
+// Browser-emitted playback kinds. The removal kind is server-derived (P1.1) and never accepted
+// from a client.
+const clientPlaybackEventKinds = [
   'play',
   'pause',
   'resume',
@@ -362,6 +383,7 @@ export const playbackEventKinds = [
   'accept',
   'skip-suggestion',
 ] as const
+export const playbackEventKinds = [...clientPlaybackEventKinds, 'queue-remove'] as const
 export type PlaybackEventKind = (typeof playbackEventKinds)[number]
 export const playbackActorClasses = ['host', 'guest', 'dj'] as const
 export type PlaybackActorClass = (typeof playbackActorClasses)[number]
@@ -369,7 +391,7 @@ export const PLAYBACK_EVENT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 export const MAX_PLAYBACK_EVENTS_PER_PAGE = 100
 export const playbackEventInputSchema = z
   .object({
-    kind: z.enum(playbackEventKinds),
+    kind: z.enum(clientPlaybackEventKinds),
     trackId: z.string().min(1).max(128),
   })
   .strict()

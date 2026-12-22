@@ -3451,7 +3451,7 @@ test('recommendation: true positive credit match returns model recommendation wi
   // Seed a candidate track that legitimately matches 'The Afterhours'
   const afterhoursCandidate = realTrack({
     id: 'sp-afterhours-1',
-    uri: 'spotify:track:spafterhours1',
+    uri: 'spotify:track:sp-afterhours-1',
     title: 'Two Past Midnight',
     artist: 'The Afterhours',
     genre: 'indie dance',
@@ -3858,11 +3858,11 @@ test('POST /api/insights connection candidates stay scoped to the requested room
   // Room 1: Track A (current) + Track B (related artist credit).
   const room1Keys = await createRoom(stack, sessionCookie, {
     dj: 'Roxy',
-    current: realTrack({ id: 'sp-room1-a', uri: 'spotify:track:sproom1a', title: 'Room One A' }),
+    current: realTrack({ id: 'sp-room1-a', uri: 'spotify:track:sp-room1-a', title: 'Room One A' }),
   })
   const room1Linked = nightTrack({
     id: 'sp-room1-b',
-    uri: 'spotify:track:sproom1b',
+    uri: 'spotify:track:sp-room1-b',
     title: 'Room One B',
     artist: 'The Afterhours',
     genre: 'house',
@@ -3890,7 +3890,7 @@ test('POST /api/insights connection candidates stay scoped to the requested room
     dj: 'Luna',
     current: realTrack({
       id: 'sp-room2-c',
-      uri: 'spotify:track:sproom2c',
+      uri: 'spotify:track:sp-room2-c',
       title: 'Room Two C',
       artist: 'The Afterhours',
       genre: 'indie dance',
@@ -3898,7 +3898,7 @@ test('POST /api/insights connection candidates stay scoped to the requested room
   })
   const room2Linked = nightTrack({
     id: 'sp-room2-d',
-    uri: 'spotify:track:sproom2d',
+    uri: 'spotify:track:sp-room2-d',
     title: 'Room Two D',
     artist: 'The Afterhours',
     genre: 'house',
@@ -4169,7 +4169,7 @@ test('POST /api/party/consensus ranks shared taste without mutating the queue', 
       body: {
         track: realTrack({
           id: 'sp-night-1',
-          uri: 'spotify:track:spnight1',
+          uri: 'spotify:track:sp-night-1',
           title: 'Two Past Midnight',
           artist: 'The Afterhours',
           genre: 'house',

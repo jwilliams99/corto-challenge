@@ -40,6 +40,8 @@ import {
   playSpotifyInputSchema,
   playerTokenResponseSchema,
   partySharingInputSchema,
+  queueRemoveRevisionSchema,
+  queueTrackIdSchema,
   roomConsensusSchema,
   type Evidence,
   type MusicalDna,
@@ -343,6 +345,18 @@ async function classifyPlayFailure(res: Response): Promise<PlaybackFailureReason
     return /scope/i.test(body) ? 'insufficient_scope' : 'premium_required'
   }
   return 'upstream_error'
+}
+
+// P1.1: a queue track identifier is decoded from the path and bounded before any repository call.
+function parseQueueTrackId(raw: string): string | null {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(raw)
+  } catch {
+    return null
+  }
+  const parsed = queueTrackIdSchema.safeParse(decoded)
+  return parsed.success ? parsed.data : null
 }
 
 // One short-lived in-memory store per server. Invites are guest capabilities.
@@ -1449,6 +1463,32 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         kind: acceptedRecommendation ? 'accept' : 'play',
       })
       return Response.json(await partyState(room))
+    }
+    // P1.1: host-only queue removal under the room lock. The guard runs before parsing. The
+    // removal event is recorded server-side only, and only after a committed removal.
+    const queueRemoveMatch = path.match(/^\/api\/party\/requests\/([^/]+)$/)
+    if (queueRemoveMatch && req.method === 'DELETE') {
+      if (!isHost) return error(403, 'Host access required')
+      const trackId = parseQueueTrackId(queueRemoveMatch[1])
+      const revision = queueRemoveRevisionSchema.safeParse(url.searchParams.get('revision'))
+      if (!trackId || !revision.success) return error(400, 'Invalid queue removal')
+      try {
+        const result = await queueRepo.removeTrack(room.id, trackId, revision.data)
+        if (!result.removed) return error(404, 'Track is not in this queue')
+        await playbackEventRepo.recordEvent({
+          roomId: room.id,
+          accountId: account.id,
+          actorClass,
+          trackId,
+          kind: 'queue-remove',
+        })
+        return Response.json(await partyState({ ...room, revision: result.revision }))
+      } catch (err: unknown) {
+        if ((err as Error & { statusCode?: number }).statusCode === 409) {
+          return error(409, 'Queue revision conflict')
+        }
+        throw err
+      }
     }
     if (req.method === 'POST' && path === '/api/party/requests') {
       const parsed = changeSchemaWithRevision.safeParse(await readJson(req))
