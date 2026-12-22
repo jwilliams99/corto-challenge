@@ -21,7 +21,7 @@ Jason Williams authorised replacement PRs from latest main on 22 December 2026. 
 
 ### MU0 🔎 Under Review — plan only
 
-Branch plan/pr-recovery/phase-0-MU0-plan. Publish this scope in docs/ai-planning/pr_recovery.md. Verify the diff is documentation only, run npm run check and independently review the boundaries and approvals. No behavioural red or browser test applies to this phase.
+[PR #288](https://github.com/jwilliams99/corto-challenge/pull/288) on plan/pr-recovery/phase-0-MU0-plan. Publish this scope in docs/ai-planning/pr_recovery.md. Verify the diff is documentation only, run npm run check and independently review the boundaries and approvals. No behavioural red or browser test applies to this phase.
 
 ## Phase 1 🔵 Not Started
 
