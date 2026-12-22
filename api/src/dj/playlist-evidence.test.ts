@@ -35,7 +35,7 @@ function realTrack(overrides: Record<string, unknown> = {}) {
   return {
     id: 'sp-red-1',
     provider: 'spotify',
-    uri: 'spotify:track:spred1',
+    uri: 'spotify:track:sp-red-1',
     title: 'Red Lights',
     artist: 'The Afterhours',
     previewUrl: null,
@@ -49,7 +49,7 @@ function candidateTrack(overrides: Record<string, unknown> = {}) {
   return {
     id: 'sp-afterhours-2',
     provider: 'spotify',
-    uri: 'spotify:track:spafterhours2',
+    uri: 'spotify:track:sp-afterhours-2',
     title: 'Two Past Midnight',
     artist: 'The Afterhours',
     previewUrl: null,

@@ -19,7 +19,7 @@ function mockHostAuth(user = { id: 'host-1', name: 'Host User' }): Auth {
 const realTrack = {
   id: 'sp-red-1',
   provider: 'spotify',
-  uri: 'spotify:track:spred1',
+  uri: 'spotify:track:sp-red-1',
   title: 'Red Lights',
   artist: 'The Afterhours',
   previewUrl: null,
@@ -30,7 +30,7 @@ const realTrack = {
 const sunTrack = {
   ...realTrack,
   id: 'sp-sun-1',
-  uri: 'spotify:track:spsun1',
+  uri: 'spotify:track:sp-sun-1',
   title: 'Sun Room',
   artist: 'Mira Lane',
   genre: 'disco',
@@ -39,7 +39,7 @@ const sunTrack = {
 const metalTrack = {
   ...realTrack,
   id: 'sp-metal-1',
-  uri: 'spotify:track:spmetal1',
+  uri: 'spotify:track:sp-metal-1',
   title: 'Run to the Hills',
   artist: 'Iron Maiden',
   genre: 'heavy metal',

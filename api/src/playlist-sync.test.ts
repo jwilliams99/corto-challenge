@@ -146,7 +146,7 @@ function makeRequest(path: string, options: RequestOptions = {}) {
 const realTrack = (overrides: Record<string, unknown> = {}) => ({
   id: 'sp-red-1',
   provider: 'spotify',
-  uri: 'spotify:track:spred1',
+  uri: 'spotify:track:sp-red-1',
   title: 'Red Lights',
   artist: 'The Afterhours',
   previewUrl: null,
@@ -158,7 +158,7 @@ const realTrack = (overrides: Record<string, unknown> = {}) => ({
 const sunTrack = (overrides: Record<string, unknown> = {}) =>
   realTrack({
     id: 'sp-sun-1',
-    uri: 'spotify:track:spsun1',
+    uri: 'spotify:track:sp-sun-1',
     title: 'Sun Room',
     artist: 'Mira Lane',
     genre: 'disco',

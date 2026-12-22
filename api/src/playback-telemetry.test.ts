@@ -26,7 +26,7 @@ const guest: TestAccount = { id: 'guest-1', name: 'Party Guest' }
 const realTrack = (overrides: Record<string, unknown> = {}) => ({
   id: 'sp-red-1',
   provider: 'spotify',
-  uri: 'spotify:track:spred1',
+  uri: 'spotify:track:sp-red-1',
   title: 'Red Lights',
   artist: 'The Afterhours',
   previewUrl: null,
@@ -37,7 +37,7 @@ const realTrack = (overrides: Record<string, unknown> = {}) => ({
 const sunTrack = (overrides: Record<string, unknown> = {}) =>
   realTrack({
     id: 'sp-sun-1',
-    uri: 'spotify:track:spsun1',
+    uri: 'spotify:track:sp-sun-1',
     title: 'Sun Room',
     artist: 'Mira Lane',
     genre: 'disco',
@@ -46,7 +46,7 @@ const sunTrack = (overrides: Record<string, unknown> = {}) =>
 const nightTrack = (overrides: Record<string, unknown> = {}) =>
   realTrack({
     id: 'sp-night-1',
-    uri: 'spotify:track:spnight1',
+    uri: 'spotify:track:sp-night-1',
     title: 'Two Past Midnight',
     artist: 'Juniper Signal',
     genre: 'house',
@@ -55,7 +55,7 @@ const nightTrack = (overrides: Record<string, unknown> = {}) =>
 const metalTrack = (overrides: Record<string, unknown> = {}) =>
   realTrack({
     id: 'sp-metal-1',
-    uri: 'spotify:track:spmetal1',
+    uri: 'spotify:track:sp-metal-1',
     title: 'Run to the Hills',
     artist: 'Iron Maiden',
     genre: 'heavy metal',
