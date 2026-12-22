@@ -893,6 +893,100 @@ test('QueueRepository and RoomRepository concurrency: concurrent duplicate adds 
   }
 })
 
+test('QueueRepository removes a queued track under the room lock, bumps the revision once and rejects stale revisions', async () => {
+  const db = getDb()
+  const accountRepo = new KnexAccountRepository(db)
+  const roomRepo = new KnexRoomRepository(db)
+  const queueRepo = new KnexQueueRepository(db)
+
+  try {
+    const account = await repoCreateAccount(accountRepo, 'sp-rm-user', 'Removal User')
+    const room = await roomRepo.create({
+      id: 'room-rm-' + Date.now(),
+      ownerId: account.id,
+      hostKey: 'hk-rm',
+      guestKey: 'gk-rm',
+      dj: 'Roxy',
+      currentTrack: 'sp-red-1',
+      expiresAt: Date.now() + 3600000,
+    })
+    assert.equal((await queueRepo.addTrack(room.id, 'sp-sun-1', account.id)).revision, 2)
+
+    assert.deepEqual(await queueRepo.removeTrack(room.id, 'sp-sun-1', 2), {
+      removed: true,
+      revision: 3,
+      requests: [],
+    })
+    await assert.rejects(
+      queueRepo.removeTrack(room.id, 'sp-sun-1', 2),
+      (error: unknown) => (error as { statusCode?: number }).statusCode === 409,
+    )
+    assert.deepEqual(await queueRepo.removeTrack(room.id, 'sp-sun-1', 3), {
+      removed: false,
+      revision: 3,
+      requests: [],
+    })
+    const roomInDb = await db('rooms').where({ id: room.id }).first()
+    assert.equal(Number(roomInDb.revision), 3)
+  } finally {
+    const acc = await db('accounts').where({ spotify_id: 'sp-rm-user' }).first()
+    if (acc) {
+      await db('rooms').where({ owner_id: acc.id }).delete()
+      await db('accounts').where({ id: acc.id }).delete()
+    }
+    await closeDb()
+  }
+})
+
+test('concurrent QueueRepository removals with the same revision remove once and conflict once', async () => {
+  const db = getDb()
+  const accountRepo = new KnexAccountRepository(db)
+  const roomRepo = new KnexRoomRepository(db)
+  const queueRepo = new KnexQueueRepository(db)
+
+  try {
+    const account = await repoCreateAccount(accountRepo, 'sp-rm-conc-user', 'Removal Race User')
+    const room = await roomRepo.create({
+      id: 'room-rm-conc-' + Date.now(),
+      ownerId: account.id,
+      hostKey: 'hk-rm-conc',
+      guestKey: 'gk-rm-conc',
+      dj: 'Roxy',
+      currentTrack: 'sp-red-1',
+      revision: 1,
+      expiresAt: Date.now() + 3600000,
+    })
+    await queueRepo.addTrack(room.id, 'sp-sun-1', account.id)
+    await queueRepo.addTrack(room.id, 'sp-night-1', account.id)
+
+    const results = await Promise.allSettled([
+      queueRepo.removeTrack(room.id, 'sp-sun-1', 3),
+      queueRepo.removeTrack(room.id, 'sp-sun-1', 3),
+    ])
+    const fulfilled = results.filter((result) => result.status === 'fulfilled')
+    const rejected = results.filter((result) => result.status === 'rejected')
+    assert.equal(fulfilled.length, 1, 'exactly one concurrent removal must succeed')
+    assert.equal(rejected.length, 1, 'the competing removal must conflict')
+    assert.equal((rejected[0] as PromiseRejectedResult).reason.statusCode, 409)
+    const removedFlags = fulfilled.map(
+      (result) => (result as PromiseFulfilledResult<{ removed: boolean }>).value.removed,
+    )
+    assert.deepEqual(removedFlags, [true])
+
+    const rows = await db('queue_items').where({ room_id: room.id, track_id: 'sp-sun-1' })
+    assert.equal(rows.length, 0)
+    const roomInDb = await db('rooms').where({ id: room.id }).first()
+    assert.equal(Number(roomInDb.revision), 4)
+  } finally {
+    const acc = await db('accounts').where({ spotify_id: 'sp-rm-conc-user' }).first()
+    if (acc) {
+      await db('rooms').where({ owner_id: acc.id }).delete()
+      await db('accounts').where({ id: acc.id }).delete()
+    }
+    await closeDb()
+  }
+})
+
 test('DjRepository creates up to 3 custom DJs, allows renaming, and rejects 4th DJ with limit error in PostgreSQL', async () => {
   const db = getDb()
   const accountRepo = new KnexAccountRepository(db)

@@ -35,6 +35,8 @@ import {
   partySharingInputSchema,
   consensusCandidateSchema,
   roomConsensusSchema,
+  playbackEventInputSchema,
+  playbackEventKinds,
 } from './index.ts'
 
 const resolvedTrack = {
@@ -179,6 +181,28 @@ test('party schema carries resolved track metadata beside queue IDs', () => {
     }).success,
     false,
     'party id is required',
+  )
+})
+
+test('queue requests must name the same Spotify track in the URI and the track id', () => {
+  assert.equal(changeSchemaWithRevision.safeParse({ track: resolvedTrack }).success, true)
+  assert.equal(
+    changeSchemaWithRevision.safeParse({
+      track: { ...resolvedTrack, uri: 'spotify:track:other-1' },
+    }).success,
+    false,
+  )
+})
+
+test('the removal kind is stored as playback telemetry but never accepted from the browser', () => {
+  assert.ok((playbackEventKinds as readonly string[]).includes('queue-remove'))
+  assert.equal(
+    playbackEventInputSchema.safeParse({ kind: 'queue-remove', trackId: 'sp-123' }).success,
+    false,
+  )
+  assert.equal(
+    playbackEventInputSchema.safeParse({ kind: 'skip', trackId: 'sp-123' }).success,
+    true,
   )
 })
 

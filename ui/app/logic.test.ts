@@ -17,8 +17,10 @@ import {
   nextTrack,
   playlistSyncMessage,
   playlistTrackToRoomTrack,
+  recentPlayActionLabel,
   recommendationEvidenceLabel,
   recommendationSourceLabel,
+  removeRequestLabel,
   spotifyTrackUrl,
 } from './logic.ts'
 
@@ -107,6 +109,18 @@ test('nextTrack plays the first queued request track', () => {
   assert.equal(nextTrack(tracks)?.id, 'sp-red-1')
   assert.equal(nextTrack([tracks[1], tracks[0]])?.id, 'sp-sun-1')
   assert.equal(nextTrack([]), undefined)
+})
+
+test('recent play actions start a party outside a room and queue inside one', () => {
+  assert.equal(recentPlayActionLabel({ inRoom: false, busy: false }), 'Start party')
+  assert.equal(recentPlayActionLabel({ inRoom: false, busy: true }), 'Starting party…')
+  assert.equal(recentPlayActionLabel({ inRoom: true, busy: false }), 'Queue track')
+  assert.equal(recentPlayActionLabel({ inRoom: true, busy: true }), 'Queuing…')
+})
+
+test('the host removal control reads Remove and reports progress while busy', () => {
+  assert.equal(removeRequestLabel(false), 'Remove')
+  assert.equal(removeRequestLabel(true), 'Removing…')
 })
 
 test('spotifyTrackUrl derives the attribution link from a resolved track URI', () => {

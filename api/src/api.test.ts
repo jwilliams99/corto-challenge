@@ -9,6 +9,10 @@ import {
   InMemoryListeningEventRepository,
   type ListeningEventRepository,
 } from './repositories/listening-event-repository.ts'
+import {
+  InMemoryPlaybackEventRepository,
+  type PlaybackEventRepository,
+} from './repositories/playback-event-repository.ts'
 import { json } from './test-utils.ts'
 
 const base = 'https://app.test'
@@ -33,6 +37,7 @@ function setup(
     }
     playerTokenBuckets?: Map<string, PlayerTokenBucket>
     listeningEventRepo?: ListeningEventRepository
+    playbackEventRepo?: PlaybackEventRepository
     accountRepo?: AccountRepository
   } = {},
 ) {
@@ -85,6 +90,7 @@ function setup(
     return handler(url, init)
   }) as typeof fetch
   const listeningEventRepo = options.listeningEventRepo ?? new InMemoryListeningEventRepository()
+  const playbackEventRepo = options.playbackEventRepo ?? new InMemoryPlaybackEventRepository()
   const api = createApi(auth, {
     clock: () => now,
     fetcher: apiFetcher,
@@ -96,11 +102,13 @@ function setup(
     },
     playerTokenBuckets: options.playerTokenBuckets,
     listeningEventRepo,
+    playbackEventRepo,
   })
   return {
     api,
     auth,
     listeningEventRepo,
+    playbackEventRepo,
     advance(ms: number) {
       now += ms
     },
@@ -172,7 +180,7 @@ function makeRequest(path: string, options: RequestOptions = {}) {
 const realTrack = (overrides: Record<string, unknown> = {}) => ({
   id: 'sp-red-1',
   provider: 'spotify',
-  uri: 'spotify:track:spred1',
+  uri: 'spotify:track:sp-red-1',
   title: 'Red Lights',
   artist: 'The Afterhours',
   previewUrl: null,
@@ -184,7 +192,7 @@ const realTrack = (overrides: Record<string, unknown> = {}) => ({
 const sunTrack = (overrides: Record<string, unknown> = {}) =>
   realTrack({
     id: 'sp-sun-1',
-    uri: 'spotify:track:spsun1',
+    uri: 'spotify:track:sp-sun-1',
     title: 'Sun Room',
     artist: 'Mira Lane',
     genre: 'disco',
@@ -194,7 +202,7 @@ const sunTrack = (overrides: Record<string, unknown> = {}) =>
 const nightTrack = (overrides: Record<string, unknown> = {}) =>
   realTrack({
     id: 'sp-night-1',
-    uri: 'spotify:track:spnight1',
+    uri: 'spotify:track:sp-night-1',
     title: 'Two Past Midnight',
     artist: 'Juniper Signal',
     genre: 'house',
@@ -204,7 +212,7 @@ const nightTrack = (overrides: Record<string, unknown> = {}) =>
 const metalTrack = (overrides: Record<string, unknown> = {}) =>
   realTrack({
     id: 'sp-metal-1',
-    uri: 'spotify:track:spmetal1',
+    uri: 'spotify:track:sp-metal-1',
     title: 'Run to the Hills',
     artist: 'Iron Maiden',
     genre: 'heavy metal',
@@ -1028,6 +1036,275 @@ test('host and guest party flow tracks revisions and suppresses duplicates', asy
     makeRequest('/api/party', { cookie: guest.sessionCookie, token: keys.guest }),
   )
   assert.equal(afterClose.status, 404)
+})
+
+// Phase 1 (P1.1): host-only queue removal, server-side telemetry and bounded track identifiers.
+async function queueTrack(stack: Stack, cookie: string, token: string, track: unknown) {
+  const response = await stack.api(
+    makeRequest('/api/party/requests', { method: 'POST', cookie, token, body: { track } }),
+  )
+  assert.equal(response.status, 200)
+  return (await response.json()) as { id: string; requests: string[]; revision: number }
+}
+
+async function readParty(stack: Stack, cookie: string, token: string) {
+  const response = await stack.api(makeRequest('/api/party', { cookie, token }))
+  assert.equal(response.status, 200)
+  return (await response.json()) as { id: string; requests: string[]; revision: number }
+}
+
+async function removalEvents(stack: Stack, accountId: string, roomId: string) {
+  const events = await stack.playbackEventRepo.findByAccount(accountId, 100)
+  return events.filter((event) => String(event.kind) === 'queue-remove' && event.roomId === roomId)
+}
+
+test('host removal takes the current revision, bumps it once and records one server-side event', async () => {
+  const stack = setup()
+  const owner = await signIn(stack, 'owner-remove')
+  const guest = await signIn(stack, 'guest-remove')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  const before = await queueTrack(stack, guest.sessionCookie, keys.guest, sunTrack())
+  assert.deepEqual(before.requests, ['sp-sun-1'])
+
+  const removed = await stack.api(
+    makeRequest(`/api/party/requests/sp-sun-1?revision=${before.revision}`, {
+      method: 'DELETE',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+    }),
+  )
+  assert.equal(removed.status, 200)
+  const after = await removed.json()
+  assert.deepEqual(after.requests, [])
+  assert.deepEqual(after.requestTracks, [])
+  assert.equal(after.revision, before.revision + 1)
+
+  const events = await removalEvents(stack, owner.account.id, before.id)
+  assert.equal(events.length, 1)
+  assert.equal(events[0].trackId, 'sp-sun-1')
+  assert.equal(events[0].actorClass, 'host')
+})
+
+test('guest removal is refused with 403 and changes neither the queue nor the telemetry', async () => {
+  const stack = setup()
+  const owner = await signIn(stack, 'owner-guest-remove')
+  const guest = await signIn(stack, 'guest-guest-remove')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  const queued = await queueTrack(stack, guest.sessionCookie, keys.guest, sunTrack())
+
+  const attempt = await stack.api(
+    makeRequest(`/api/party/requests/sp-sun-1?revision=${queued.revision}`, {
+      method: 'DELETE',
+      cookie: guest.sessionCookie,
+      token: keys.guest,
+    }),
+  )
+  assert.equal(attempt.status, 403)
+  assert.deepEqual(await attempt.json(), { error: 'Host access required' })
+
+  const party = await readParty(stack, guest.sessionCookie, keys.guest)
+  assert.deepEqual(party.requests, ['sp-sun-1'])
+  assert.equal(party.revision, queued.revision)
+  assert.deepEqual(await removalEvents(stack, owner.account.id, party.id), [])
+})
+
+test('an outsider without an invitation gets the same 404 as a missing room', async () => {
+  const stack = setup()
+  const owner = await signIn(stack, 'owner-outsider-remove')
+  const guest = await signIn(stack, 'guest-outsider-remove')
+  const outsider = await signIn(stack, 'outsider-remove')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  const queued = await queueTrack(stack, guest.sessionCookie, keys.guest, sunTrack())
+
+  const attempt = await stack.api(
+    makeRequest(`/api/party/requests/sp-sun-1?revision=${queued.revision}`, {
+      method: 'DELETE',
+      cookie: outsider.sessionCookie,
+    }),
+  )
+  assert.equal(attempt.status, 404)
+
+  const party = await readParty(stack, guest.sessionCookie, keys.guest)
+  assert.deepEqual(party.requests, ['sp-sun-1'])
+  assert.deepEqual(await removalEvents(stack, owner.account.id, party.id), [])
+})
+
+test('removal needs a revision and refuses a stale revision without changing the queue', async () => {
+  const stack = setup()
+  const owner = await signIn(stack, 'owner-revision-remove')
+  const guest = await signIn(stack, 'guest-revision-remove')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  const queued = await queueTrack(stack, guest.sessionCookie, keys.guest, sunTrack())
+  const host = { cookie: owner.sessionCookie, token: keys.guest, hostKey: keys.host }
+
+  const withoutRevision = await stack.api(
+    makeRequest('/api/party/requests/sp-sun-1', { method: 'DELETE', ...host }),
+  )
+  assert.equal(withoutRevision.status, 400)
+
+  const stale = await stack.api(
+    makeRequest(`/api/party/requests/sp-sun-1?revision=${queued.revision - 1}`, {
+      method: 'DELETE',
+      ...host,
+    }),
+  )
+  assert.equal(stale.status, 409)
+  assert.deepEqual(await stale.json(), { error: 'Queue revision conflict' })
+
+  const party = await readParty(stack, guest.sessionCookie, keys.guest)
+  assert.deepEqual(party.requests, ['sp-sun-1'])
+  assert.equal(party.revision, queued.revision)
+  assert.deepEqual(await removalEvents(stack, owner.account.id, party.id), [])
+})
+
+test('removing a track that is not queued returns 404 and records no event', async () => {
+  const stack = setup()
+  const owner = await signIn(stack, 'owner-absent-remove')
+  const guest = await signIn(stack, 'guest-absent-remove')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  const queued = await queueTrack(stack, guest.sessionCookie, keys.guest, sunTrack())
+  const host = { cookie: owner.sessionCookie, token: keys.guest, hostKey: keys.host }
+
+  const absent = await stack.api(
+    makeRequest(`/api/party/requests/sp-missing-1?revision=${queued.revision}`, {
+      method: 'DELETE',
+      ...host,
+    }),
+  )
+  assert.equal(absent.status, 404)
+
+  const party = await readParty(stack, guest.sessionCookie, keys.guest)
+  assert.deepEqual(party.requests, ['sp-sun-1'])
+  assert.deepEqual(await removalEvents(stack, owner.account.id, party.id), [])
+})
+
+test('removal bounds track identifiers to 64 characters of the Spotify alphabet', async () => {
+  const stack = setup()
+  const owner = await signIn(stack, 'owner-identifier-remove')
+  const guest = await signIn(stack, 'guest-identifier-remove')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  const queued = await queueTrack(stack, guest.sessionCookie, keys.guest, sunTrack())
+  const host = { cookie: owner.sessionCookie, token: keys.guest, hostKey: keys.host }
+
+  for (const trackId of ['a'.repeat(65), 'bad.id']) {
+    const malformed = await stack.api(
+      makeRequest(`/api/party/requests/${trackId}?revision=${queued.revision}`, {
+        method: 'DELETE',
+        ...host,
+      }),
+    )
+    assert.equal(malformed.status, 400, trackId)
+  }
+
+  const boundary = await stack.api(
+    makeRequest(`/api/party/requests/${'a'.repeat(64)}?revision=${queued.revision}`, {
+      method: 'DELETE',
+      ...host,
+    }),
+  )
+  assert.equal(boundary.status, 404)
+
+  const party = await readParty(stack, guest.sessionCookie, keys.guest)
+  assert.deepEqual(party.requests, ['sp-sun-1'])
+  assert.deepEqual(await removalEvents(stack, owner.account.id, party.id), [])
+})
+
+test('browser telemetry cannot record a queue removal', async () => {
+  const stack = setup()
+  const owner = await signIn(stack, 'owner-forged-remove')
+  const guest = await signIn(stack, 'guest-forged-remove')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  const queued = await queueTrack(stack, guest.sessionCookie, keys.guest, sunTrack())
+
+  const forged = await stack.api(
+    makeRequest('/api/party/playback/events', {
+      method: 'POST',
+      cookie: owner.sessionCookie,
+      token: keys.guest,
+      hostKey: keys.host,
+      body: { kind: 'queue-remove', trackId: 'sp-sun-1' },
+    }),
+  )
+  assert.equal(forged.status, 400)
+  assert.deepEqual(await removalEvents(stack, owner.account.id, queued.id), [])
+})
+
+test('queue requests reject a track whose URI names a different Spotify track', async () => {
+  const stack = setup()
+  const owner = await signIn(stack, 'owner-uri-request')
+  const guest = await signIn(stack, 'guest-uri-request')
+  const keys = await createRoom(stack, owner.sessionCookie)
+
+  const rejected = await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: guest.sessionCookie,
+      token: keys.guest,
+      body: { track: sunTrack({ uri: 'spotify:track:other-1' }) },
+    }),
+  )
+  assert.equal(rejected.status, 400)
+
+  const party = await readParty(stack, guest.sessionCookie, keys.guest)
+  assert.deepEqual(party.requests, [])
+  assert.equal(party.revision, 1)
+})
+
+test('queue requests carry only the selected track, so listening history fields are rejected', async () => {
+  const stack = setup()
+  const owner = await signIn(stack, 'owner-history-request')
+  const guest = await signIn(stack, 'guest-history-request')
+  const keys = await createRoom(stack, owner.sessionCookie)
+
+  const rejected = await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: guest.sessionCookie,
+      token: keys.guest,
+      body: {
+        track: sunTrack(),
+        recentPlays: [
+          {
+            id: 'demo-sp-1',
+            title: 'Solar Echoes',
+            artist: 'Nigel Stanford',
+            playedAt: '2026-12-21T10:00:00.000Z',
+          },
+        ],
+      },
+    }),
+  )
+  assert.equal(rejected.status, 400)
+
+  const party = await readParty(stack, guest.sessionCookie, keys.guest)
+  assert.deepEqual(party.requests, [])
+  assert.equal(party.revision, 1)
+})
+
+test('a host cannot remove a track from another room queue', async () => {
+  const stack = setup()
+  const ownerA = await signIn(stack, 'owner-cross-room-a')
+  const ownerB = await signIn(stack, 'owner-cross-room-b')
+  const keysA = await createRoom(stack, ownerA.sessionCookie)
+  const keysB = await createRoom(stack, ownerB.sessionCookie, { dj: 'Luna', current: nightTrack() })
+  const queuedA = await queueTrack(stack, ownerA.sessionCookie, keysA.guest, sunTrack())
+  const partyB = await readParty(stack, ownerB.sessionCookie, keysB.guest)
+
+  const attempt = await stack.api(
+    makeRequest(`/api/party/requests/sp-sun-1?revision=${partyB.revision}`, {
+      method: 'DELETE',
+      cookie: ownerB.sessionCookie,
+      token: keysB.guest,
+      hostKey: keysB.host,
+    }),
+  )
+  assert.equal(attempt.status, 404)
+
+  const partyA = await readParty(stack, ownerA.sessionCookie, keysA.guest)
+  assert.deepEqual(partyA.requests, ['sp-sun-1'])
+  assert.equal(partyA.revision, queuedA.revision)
+  assert.deepEqual(await removalEvents(stack, ownerB.account.id, partyB.id), [])
 })
 
 test('party input validation rejects invalid bodies and content types', async () => {
