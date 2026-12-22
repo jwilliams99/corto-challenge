@@ -1,5 +1,6 @@
 # ALB Security Group: Inbound HTTP (80) & HTTPS (443) strictly from Cloudflare Edge CIDRs
 resource "aws_security_group" "alb" {
+  count       = var.runtime_enabled ? 1 : 0
   name        = "${var.project_name}-${var.environment}-alb-sg"
   description = "Security group for Application Load Balancer restricted to Cloudflare edge"
   vpc_id      = var.vpc_id
@@ -39,51 +40,37 @@ resource "aws_security_group" "app" {
   description = "Security group for ECS Fargate application service"
   vpc_id      = var.vpc_id
 
-  ingress {
-    description     = "Inbound from ALB on application port"
-    from_port       = var.app_port
-    to_port         = var.app_port
-    protocol        = "tcp"
-    security_groups = [aws_security_group.alb.id]
+  dynamic "ingress" {
+    for_each = aws_security_group.alb
+    content {
+      description     = "Inbound from ALB on application port"
+      from_port       = var.app_port
+      to_port         = var.app_port
+      protocol        = "tcp"
+      security_groups = [ingress.value.id]
+    }
   }
 
-  # Strict Egress Filtering: Denies reverse shells and arbitrary C2 connections
+  # HTTP/2 only. Global region1 and region2 destinations from
+  # https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/
+  dynamic "egress" {
+    for_each = var.reviewer_tunnel ? [true] : []
+    content {
+      description = "Cloudflare Tunnel HTTP2"
+      protocol    = "tcp"
+      from_port   = 7844
+      to_port     = 7844
+      cidr_blocks = concat(
+        [for octet in [7, 27, 37, 47, 57, 67, 77, 107, 167, 227] : "198.41.192.${octet}/32"],
+        [for octet in [13, 23, 33, 43, 53, 63, 73, 113, 193, 233] : "198.41.200.${octet}/32"]
+      )
+    }
+  }
+
   egress {
     description = "Outbound HTTPS (Spotify API, OpenRouter, MusicBrainz, AWS APIs, Cloudflare)"
     from_port   = 443
     to_port     = 443
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  egress {
-    description = "Outbound Cloudflare Tunnel QUIC protocol"
-    from_port   = 7844
-    to_port     = 7844
-    protocol    = "udp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  egress {
-    description = "Outbound Cloudflare Tunnel TCP fallback"
-    from_port   = 7844
-    to_port     = 7844
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  egress {
-    description = "Outbound DNS resolution over UDP"
-    from_port   = 53
-    to_port     = 53
-    protocol    = "udp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  egress {
-    description = "Outbound DNS resolution over TCP"
-    from_port   = 53
-    to_port     = 53
     protocol    = "tcp"
     cidr_blocks = ["0.0.0.0/0"]
   }
@@ -113,6 +100,14 @@ resource "aws_security_group" "postgres" {
     to_port         = 5432
     protocol        = "tcp"
     security_groups = [aws_security_group.app.id]
+  }
+
+  egress {
+    description = "Image pulls, secret injection and logging"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
   }
 
   egress {

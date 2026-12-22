@@ -44,11 +44,11 @@ resource "aws_lb_listener" "http" {
   protocol          = "HTTP"
 
   default_action {
-    type             = var.certificate_arn != "" ? "redirect" : (var.origin_secret_header != "" ? "fixed-response" : "forward")
-    target_group_arn = var.certificate_arn == "" && var.origin_secret_header == "" ? aws_lb_target_group.app.arn : null
+    type             = var.https_enabled ? "redirect" : (var.origin_secret_header != "" ? "fixed-response" : "forward")
+    target_group_arn = !var.https_enabled && var.origin_secret_header == "" ? aws_lb_target_group.app.arn : null
 
     dynamic "redirect" {
-      for_each = var.certificate_arn != "" ? [1] : []
+      for_each = var.https_enabled ? [1] : []
       content {
         port        = "443"
         protocol    = "HTTPS"
@@ -57,7 +57,7 @@ resource "aws_lb_listener" "http" {
     }
 
     dynamic "fixed_response" {
-      for_each = var.certificate_arn == "" && var.origin_secret_header != "" ? [1] : []
+      for_each = !var.https_enabled && var.origin_secret_header != "" ? [1] : []
       content {
         content_type = "text/plain"
         message_body = "403 Forbidden: Invalid Origin Secret"
@@ -70,7 +70,7 @@ resource "aws_lb_listener" "http" {
 # HTTPS Listener on port 443: Modern TLS 1.3 termination with ACM certificate
 # Enforces origin secret header validation when configured (fail-closed 403 on mismatch)
 resource "aws_lb_listener" "https" {
-  count             = var.certificate_arn != "" ? 1 : 0
+  count             = var.https_enabled ? 1 : 0
   load_balancer_arn = aws_lb.main.arn
   port              = 443
   protocol          = "HTTPS"
@@ -94,7 +94,7 @@ resource "aws_lb_listener" "https" {
 
 # Listener rule allowing traffic on HTTPS port 443 only when valid X-Encore-Origin-Secret header is present
 resource "aws_lb_listener_rule" "allow_valid_origin_https" {
-  count        = var.certificate_arn != "" && var.origin_secret_header != "" ? 1 : 0
+  count        = var.https_enabled && var.origin_secret_header != "" ? 1 : 0
   listener_arn = aws_lb_listener.https[0].arn
   priority     = 10
 
@@ -113,7 +113,7 @@ resource "aws_lb_listener_rule" "allow_valid_origin_https" {
 
 # Fallback listener rule allowing traffic on HTTP port 80 when certificate is not present
 resource "aws_lb_listener_rule" "allow_valid_origin_http" {
-  count        = var.certificate_arn == "" && var.origin_secret_header != "" ? 1 : 0
+  count        = !var.https_enabled && var.origin_secret_header != "" ? 1 : 0
   listener_arn = aws_lb_listener.http.arn
   priority     = 10
 

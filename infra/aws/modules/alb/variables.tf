@@ -30,6 +30,11 @@ variable "origin_secret_header" {
   description = "Expected value of X-Encore-Origin-Secret header from Cloudflare"
 }
 
+variable "https_enabled" {
+  type        = bool
+  description = "Plan listener topology independently of the pending ACM certificate ARN"
+}
+
 variable "certificate_arn" {
   type        = string
   default     = ""

@@ -47,3 +47,14 @@ variable "alb_ingress_cidr_blocks" {
   ]
   description = "Allowed CIDR blocks for ALB ingress (defaults to Cloudflare edge IP ranges)"
 }
+
+variable "runtime_enabled" {
+  type        = bool
+  description = "Include runtime resources only in a separately approved rollout"
+}
+
+variable "reviewer_tunnel" {
+  type        = bool
+  default     = false
+  description = "Permit the dedicated HTTP/2 connector to reach Cloudflare"
+}
