@@ -25,6 +25,7 @@ The [Developer Policy](https://developer.spotify.com/policy) III.13–14 and [De
 ## Issue evidence and dependencies
 
 - #264 and #266 are closed. Preserve persisted-track projection and failed-send fallback from #270 (02166b5), recording and artist matching from #273 (b6910dc) and addressed requests from #278 (1c0e49a). These merged changes do not establish the remaining fixes.
+- [Encore UI](encore_ui.md) UI1 precedes the #251 replacement and covers existing presentation only. Preserve P1.1 → P2.1 → P3.1 → P4.1 → P5.1 → P6.1 → P7.1. P4.1 supplies durable suggestions, P5.1 owns revision-checked DJ selection and P6.1 owns continuity. The approved visual direction does not authorise new opener generation, automatic two-pick queueing or permission changes.
 - After the #251 replacement, P2.1 protects both model inputs (#268) before P3.1 expands eligible history (#265, compare #281). Verify consent canaries, chronological retrieval and trigger identity.
 - P4.1 adds durable suggestions and atomic host acceptance (#267) before P5.1 reconciles remaining revision, personality and transport changes (#269). Verify migration, reconnect, concurrency and rollback.
 - P6.1 covers #276 (compare #280) and the PostgreSQL browser fixture. P7.1 checks authenticated integrated journeys and provider restrictions. All remain blocked by the preceding recovery gates.
@@ -63,3 +64,25 @@ The [Developer Policy](https://developer.spotify.com/policy) III.13–14 and [De
 - Requires re-approval: yes
 - Re-approved by: Jason Williams for fixture scope
 - Re-approved date: 2026-12-22 12:31 Australia/Sydney
+
+### 2026-12-22 13:34 Australia/Sydney
+
+- Recorded by: Codex UI0 coordinator
+- Deviation: Insert UI0 documentation and UI1 presentation before P1.1.
+- Reason: Deliver the approved visual direction across current screens earlier.
+- Impact: Queue work waits for UI1. Existing recovery order, permissions and functional scope remain intact.
+- Remedy: Refresh the queue baseline after UI1 merges and compare all screens again at P7.1.
+- Requires re-approval: yes
+- Re-approved by: Jason Williams
+- Re-approved date: 2026-12-22 13:34 Australia/Sydney
+
+### 2026-12-22 13:35 Australia/Sydney
+
+- Recorded by: Codex UI0 coordinator
+- Deviation: Allow isolated local UI1 work before UI0 merges, only after a different-model independent reviewer posts a verdict on the current UI0 head with no unresolved plan defects.
+- Reason: CI is paused while the project stabilises locally.
+- Impact: Only the local UI1 start changes. Queue work remains paused. Missing CI, #291 and outstanding approvals still block merge.
+- Remedy: Coordinate with the queue owner and refresh pre-implementation gates on fresh main. Keep UI1 local. Before any UI1 push or PR, require UI0 merge, refresh from merged main and rerun all checks including browser tests. Retain every merge gate. No workflow dispatch or deployment.
+- Requires re-approval: yes
+- Re-approved by: Jason Williams
+- Re-approved date: 2026-12-22 13:35 Australia/Sydney
