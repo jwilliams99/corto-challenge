@@ -12,6 +12,7 @@ import {
   type RoomTrack,
   type ResolvedSpotifyTrack,
   type ConnectionStatus,
+  type ListeningItem,
   type ListeningResponse,
   type Recommendation,
   type UserProfile,
@@ -59,6 +60,8 @@ import {
   nextTrack,
   recommendationEvidenceLabel,
   recommendationSourceLabel,
+  recentPlayActionLabel,
+  removeRequestLabel,
   spotifyTrackUrl,
 } from './logic'
 
@@ -136,6 +139,8 @@ export default function Home() {
   const [requestTitle, setRequestTitle] = useState('')
   const [requestArtist, setRequestArtist] = useState('')
   const [requestBusy, setRequestBusy] = useState(false)
+  const [removingTrackId, setRemovingTrackId] = useState<string | null>(null)
+  const [recentBusyId, setRecentBusyId] = useState<string | null>(null)
   const [keys, setKeys] = useState<Keys>()
   const [party, update] = useState<Party>()
   const keysRef = useRef<Keys | undefined>(undefined)
@@ -699,6 +704,58 @@ export default function Home() {
       tell('Request unavailable. Check your invitation.')
     } finally {
       setRequestBusy(false)
+    }
+  }
+
+  // P1.1 host removal. The current revision is sent so a stale queue is refused by the API. The
+  // control is rendered for the host only, so guests never reach this handler.
+  async function removeQueuedTrack(track: RoomTrack) {
+    const activeKeys = keysRef.current
+    const current = partyRef.current
+    if (!activeKeys?.host || !current) return
+    setRemovingTrackId(track.id)
+    try {
+      const updated = await call<Party>(
+        `party/requests/${encodeURIComponent(track.id)}?revision=${current.revision}`,
+        activeKeys,
+        undefined,
+        'DELETE',
+      )
+      update(updated)
+      partyRef.current = updated
+      tell(`Removed ${track.title} from the queue.`)
+    } catch (err: unknown) {
+      tell((err as Error).message || 'Could not remove that track.')
+    } finally {
+      setRemovingTrackId(null)
+    }
+  }
+
+  // Recent plays stay display-only until the user acts. Only the selected item's title and artist
+  // are resolved, through the existing Spotify contract. Outside a room the action starts a party;
+  // inside one it queues the resolved track, which guests may also do.
+  async function actOnRecentPlay(item: ListeningItem) {
+    setRecentBusyId(item.id)
+    try {
+      const track = await resolveTrack(item.title, item.artist)
+      if (!track) return
+      const activeKeys = keysRef.current
+      if (activeKeys) {
+        const updated = await call<Party>('party/requests', activeKeys, { track })
+        update(updated)
+        partyRef.current = updated
+        tell(`Added ${track.title} to the Encore queue.`)
+        return
+      }
+      const room = await call<Keys>('party', undefined, { dj: selectedDj, current: track })
+      setKeys(room)
+      keysRef.current = room
+      share(location.origin + '/#invite=' + room.guest)
+      tell(`Party started with ${track.title}. Select the invite link below to share it.`)
+    } catch {
+      tell('Unable to use that recent play. Please try again.')
+    } finally {
+      setRecentBusyId(null)
     }
   }
 
@@ -1366,12 +1423,29 @@ export default function Home() {
               ) : spotifyRecent ? (
                 spotifyRecent.items.length ? (
                   <ul className="listen-list">
-                    {spotifyRecent.items.map((item) => (
-                      <li key={item.id}>
-                        <span>{item.title}</span>
-                        <small>{item.artist}</small>
-                      </li>
-                    ))}
+                    {spotifyRecent.items.map((item) => {
+                      const actionLabel = recentPlayActionLabel({
+                        inRoom: !!keys,
+                        busy: recentBusyId === item.id,
+                      })
+                      return (
+                        <li key={item.id} className="recent-play">
+                          <div className="recent-play-text">
+                            <span>{item.title}</span>
+                            <small>{item.artist}</small>
+                          </div>
+                          <button
+                            type="button"
+                            className="pill recent-play-action"
+                            aria-label={`${actionLabel}: ${item.title}`}
+                            disabled={recentBusyId !== null}
+                            onClick={() => void actOnRecentPlay(item)}
+                          >
+                            {actionLabel}
+                          </button>
+                        </li>
+                      )
+                    })}
                   </ul>
                 ) : (
                   <p>No recent plays found.</p>
@@ -2004,21 +2078,33 @@ export default function Home() {
                 </div>
               )}
               {requestTracks.map((track, i) => (
-                <button
-                  key={track.id}
-                  className="track"
-                  disabled={guest}
-                  onClick={() => !guest && change(track)}
-                >
-                  <small>0{i + 1}</small>
-                  <span>
-                    {track.title}
-                    <small>{track.artist}</small>
-                  </span>
-                  <small className="style">Spotify</small>
-                  {track.genre && <small className="style">{track.genre}</small>}
-                  <b>{guest ? 'Requested' : 'Play next ↗'}</b>
-                </button>
+                <div key={track.id} className="track-row">
+                  <button
+                    className="track"
+                    disabled={guest}
+                    onClick={() => !guest && change(track)}
+                  >
+                    <small>0{i + 1}</small>
+                    <span>
+                      {track.title}
+                      <small>{track.artist}</small>
+                    </span>
+                    <small className="style">Spotify</small>
+                    {track.genre && <small className="style">{track.genre}</small>}
+                    <b>{guest ? 'Requested' : 'Play next ↗'}</b>
+                  </button>
+                  {keys?.host && (
+                    <button
+                      type="button"
+                      className="pill remove-track"
+                      aria-label={`Remove ${track.title} from the queue`}
+                      disabled={removingTrackId === track.id}
+                      onClick={() => void removeQueuedTrack(track)}
+                    >
+                      {removeRequestLabel(removingTrackId === track.id)}
+                    </button>
+                  )}
+                </div>
               ))}
             </section>
           </div>

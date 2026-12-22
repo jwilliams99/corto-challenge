@@ -122,6 +122,18 @@ export function playlistTrackToRoomTrack(track: PlaylistTrack): RoomTrack {
   }
 }
 
+// Recent plays stay display-only until the user acts. Outside a room the action starts a party;
+// inside one it queues the selected track.
+export function recentPlayActionLabel(state: { inRoom: boolean; busy: boolean }): string {
+  if (state.inRoom) return state.busy ? 'Queuing…' : 'Queue track'
+  return state.busy ? 'Starting party…' : 'Start party'
+}
+
+// The host removal control. Guests never see it.
+export function removeRequestLabel(busy: boolean): string {
+  return busy ? 'Removing…' : 'Remove'
+}
+
 export function playlistSyncMessage(count: number): string {
   if (count === 0) return 'No playlists found on your Spotify account.'
   return `Synced ${count} playlist${count === 1 ? '' : 's'} from Spotify.`

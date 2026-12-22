@@ -533,6 +533,18 @@ small {
   text-align: right;
   font-size: 14px;
 }
+.track-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.track-row .track {
+  flex: 1;
+  min-width: 0;
+}
+.track-row .remove-track {
+  flex-shrink: 0;
+}
 .future {
   background: #ff7754;
   padding: 12% 7%;
@@ -887,6 +899,16 @@ small {
 }
 .listen-list span {
   font-weight: 700;
+}
+.recent-play-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.recent-play-action {
+  flex-shrink: 0;
+  align-self: center;
 }
 .listen-check {
   display: flex;

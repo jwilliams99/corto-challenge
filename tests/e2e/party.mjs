@@ -49,6 +49,19 @@ const apiFetcher = async (input, init) => {
           played_at: '2026-03-15T12:00:00.000Z',
           track: { id: 'sp-1', name: 'Spotify Song', artists: [{ name: 'Spotify Artist' }] },
         },
+        // P1.1: resolvable recent plays for the queue controls journey.
+        {
+          played_at: '2026-03-15T11:30:00.000Z',
+          track: {
+            id: 'sp-road-1',
+            name: 'Open Highway',
+            artists: [{ name: 'The Cartographers' }],
+          },
+        },
+        {
+          played_at: '2026-03-15T11:00:00.000Z',
+          track: { id: 'sp-sun-1', name: 'Sun Room', artists: [{ name: 'Mira Lane' }] },
+        },
       ],
     })
   }
@@ -543,6 +556,30 @@ function countHostSkips(events, trackId) {
   return events.filter(
     (event) => event.kind === 'skip' && event.actorClass === 'host' && event.trackId === trackId,
   ).length
+}
+
+// P1.1: a recent play keeps its title styled, the artist beneath it and the action on the right,
+// and the action stays inside the viewport on both desktop and mobile widths.
+async function assertRecentPlayLayout(page, title) {
+  const row = page.locator('li.recent-play', { hasText: title })
+  const textBox = await row.locator('.recent-play-text').boundingBox()
+  const titleBox = await row.locator('.recent-play-text span').boundingBox()
+  const artistBox = await row.locator('.recent-play-text small').boundingBox()
+  const actionBox = await row.locator('.recent-play-action').boundingBox()
+  assert.ok(textBox && titleBox && artistBox && actionBox, `recent play ${title} must render fully`)
+  assert.ok(artistBox.y >= titleBox.y + titleBox.height - 1, `artist must sit beneath ${title}`)
+  assert.ok(actionBox.x >= textBox.x + textBox.width - 1, `action must sit right of ${title}`)
+  const viewport = page.viewportSize()
+  assert.ok(
+    actionBox.x + actionBox.width <= viewport.width + 1,
+    `action must stay in view for ${title}`,
+  )
+  const titleWeight = Number(
+    await row
+      .locator('.recent-play-text span')
+      .evaluate((element) => getComputedStyle(element).fontWeight),
+  )
+  assert.ok(titleWeight >= 600, `the title keeps its emphasised styling for ${title}`)
 }
 
 try {
@@ -1096,6 +1133,81 @@ try {
     'demo mode must never load the Web Playback SDK',
   )
 
+  // P1.1 queue controls. Recent plays start a party or queue the selected track, a guest's request
+  // is removed only by the host, and an unresolvable recent play starts nothing.
+  const queueHostContext = await browser.newContext({ viewport: { width: 1200, height: 900 } })
+  await mockSpotify(queueHostContext, 'queue-host')
+  await queueHostContext.addInitScript(installMockSpeechSynthesis)
+  await queueHostContext.addInitScript(installMockSpotifySdk)
+  const queueHostPage = await queueHostContext.newPage()
+  await queueHostPage.goto(base + '/')
+  await queueHostPage.getByRole('link', { name: /Continue with Spotify/ }).click()
+  await queueHostPage.getByRole('button', { name: 'Listening room', exact: true }).waitFor()
+  await queueHostPage.locator('nav').getByRole('button', { name: 'Listening', exact: true }).click()
+  await queueHostPage.locator('.listen-list').getByText('Open Highway').waitFor()
+  await assertRecentPlayLayout(queueHostPage, 'Open Highway')
+  await queueHostPage.getByRole('button', { name: 'Start party: Spotify Song' }).click()
+  await queueHostPage
+    .getByText('Could not confirm a Spotify recording. Check the title, artist and version.')
+    .waitFor()
+  assert.equal(await queueHostPage.getByText(/Party started/).count(), 0)
+  await queueHostPage.getByRole('button', { name: 'Start party: Open Highway' }).click()
+  await queueHostPage.getByText(/Party started with Open Highway/).waitFor()
+  await queueHostPage
+    .locator('nav')
+    .getByRole('button', { name: 'Listening room', exact: true })
+    .click()
+  await queueHostPage.locator('.hero h1').getByText('Open Highway').waitFor()
+
+  await queueHostPage.getByRole('button', { name: /Copy invite|Invite friends/ }).click()
+  const queueInviteValue = await queueHostPage.locator('.invite input').inputValue()
+  const queueInvite = new URL(queueInviteValue).hash.replace(/^#invite=/, '')
+  assert.match(queueInvite, /^[\w-]{32}$/)
+
+  const queueGuestContext = await browser.newContext({ viewport: { width: 390, height: 844 } })
+  await mockSpotify(queueGuestContext, 'queue-guest')
+  const queueGuestPage = await queueGuestContext.newPage()
+  await queueGuestPage.goto(`${base}/#invite=${queueInvite}`)
+  await queueGuestPage.getByRole('link', { name: /Continue with Spotify/ }).click()
+  await queueGuestPage.getByText('Make a request').waitFor()
+  await queueGuestPage.locator('.hero h1').getByText('Open Highway').waitFor()
+  assert.equal(await queueGuestPage.getByRole('button', { name: /^Remove / }).count(), 0)
+
+  // A guest request is removed only by the host, and the removal reaches both views.
+  await queueGuestPage.getByLabel('Request title').fill('Red Lights')
+  await queueGuestPage.getByLabel('Request artist').fill('The Afterhours')
+  await queueGuestPage.getByRole('button', { name: 'Request +' }).click()
+  await queueGuestPage.getByText('Request sent to the host.').waitFor()
+  await queueHostPage.locator('.queue').getByText('Red Lights').waitFor()
+  await queueHostPage.getByRole('button', { name: 'Remove Red Lights from the queue' }).click()
+  await queueHostPage.getByText('Removed Red Lights from the queue.').waitFor()
+  await queueHostPage.locator('.queue').getByText('Red Lights').waitFor({ state: 'detached' })
+  await queueGuestPage.locator('.queue').getByText('Red Lights').waitFor({ state: 'detached' })
+
+  // The guest's recent play queues on the mobile layout, which must not overflow.
+  await queueGuestPage
+    .locator('nav')
+    .getByRole('button', { name: 'Listening', exact: true })
+    .click()
+  await queueGuestPage.locator('.listen-list').getByText('Sun Room').waitFor()
+  await assertRecentPlayLayout(queueGuestPage, 'Sun Room')
+  const overflow = await queueGuestPage.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  )
+  assert.ok(overflow <= 1, `the mobile Listening view must not overflow, got ${overflow}px`)
+  await queueGuestPage.getByRole('button', { name: 'Queue track: Sun Room' }).click()
+  await queueGuestPage.getByText('Added Sun Room to the Encore queue.').waitFor()
+  await queueHostPage.locator('.queue').getByText('Sun Room').waitFor()
+
+  // The host removes the guest's recent-play request; the guest's queue follows.
+  await queueHostPage.getByRole('button', { name: 'Remove Sun Room from the queue' }).click()
+  await queueHostPage.getByText('Removed Sun Room from the queue.').waitFor()
+  await queueGuestPage
+    .locator('nav')
+    .getByRole('button', { name: 'Listening room', exact: true })
+    .click()
+  await queueGuestPage.locator('.queue').getByText('Sun Room').waitFor({ state: 'detached' })
+
   console.log(
     'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, host and guest transport controls with actor-attributed telemetry, verified guest preview clips, honest preview degradation, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, evaluator demo mode, find another connection, multi-participant room consensus, interactive room chat pane with mentions, typing indicator, action cards and socket-drop recovery',
   )
@@ -1105,6 +1217,8 @@ try {
     deniedContext.close(),
     scopedContext.close(),
     demoContext.close(),
+    queueHostContext.close(),
+    queueGuestContext.close(),
   ])
 } finally {
   await browser.close()
