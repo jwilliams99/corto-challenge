@@ -6,7 +6,13 @@ Mirrors: None
 
 # Conversational DJ remediation · #263
 
-These dates refer to the recovery coordination baseline only. The [original DJ record](https://github.com/jwilliams99/corto-challenge/blob/1b84112/docs/ai-planning/dj-p0.md) recorded implementation approval by Jason Williams on 22 December 2026 (Australia/Sydney) from base 34b7645 without an exact approval time. No historical time is inferred. The [canonical recovery plan](pr_recovery.md) governs all remaining steps, statuses, branches, validation and merge boundaries. Revised canonical phase approval remains pending.
+These dates refer to the recovery coordination baseline only. The [original DJ record](https://github.com/jwilliams99/corto-challenge/blob/1b84112/docs/ai-planning/dj-p0.md) recorded implementation approval by Jason Williams on 22 December 2026 (Australia/Sydney) from base 34b7645 without an exact approval time. No historical time is inferred. The [canonical recovery plan](pr_recovery.md) governs all remaining steps, statuses, branches, validation and merge boundaries. Revised recovery plan approval is recorded below; individual phase approvals and all other stated gates remain required before implementation.
+
+## Revised recovery plan approval
+
+Recording date: 2026-12-22 Australia/Sydney. This is the recording date, not an asserted approval date; the exact approval time is not independently available.
+
+Jason Williams replied “approved” in chat to the explicit request to approve the revised recovery plan presented at PR #288 head `ab93f3c1906364fbbe80c6622647614a671f4583`. This is plan approval only: it does not authorise merging PR #288, deployment, CI changes, PR closure, branch deletion or waiving or bypassing any gate. Prior approvals and deviations retain their recorded scope.
 
 ## Pre-implementation gates
 

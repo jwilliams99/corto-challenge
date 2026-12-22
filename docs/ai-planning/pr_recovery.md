@@ -6,7 +6,13 @@ Mirrors: None
 
 # PR recovery
 
-Jason Williams approved the original recovery draft above on 22 December 2026. The deviations below record subsequent authority for sequencing, audits, plan correction and specific scope. **Canonical phase approval is pending.** Only phase 0 documentation may proceed. Require explicit owner approval of this revised plan and its phase gates before implementation. No merge, deployment, CI change, rewrite, closure or branch deletion is authorised here.
+Jason Williams approved the original recovery draft above on 22 December 2026. The deviations below record subsequent authority for sequencing, audits, plan correction and specific scope. Revised recovery plan approval is recorded below; individual phase approvals and all other stated gates remain required before implementation. Only phase 0 documentation may proceed. No merge, deployment, CI change, rewrite, closure or branch deletion is authorised here.
+
+## Revised recovery plan approval
+
+Recording date: 2026-12-22 Australia/Sydney. This is the recording date, not an asserted approval date; the exact approval time is not independently available.
+
+Jason Williams replied “approved” in chat to the explicit request to approve the revised recovery plan presented at PR #288 head `ab93f3c1906364fbbe80c6622647614a671f4583`. This is plan approval only: it does not authorise merging PR #288, deployment, CI changes, PR closure, branch deletion or waiving or bypassing any gate. Prior approvals and deviations retain their recorded scope.
 
 ## Pre-implementation gates
 
@@ -47,7 +53,7 @@ MU0 changes public Markdown only. Exclude private material and scan the diff. Fo
 
 ### Validation boundary
 
-Verify both plans agree, each step has evidence fields and no implementation entered the diff. CI, independent review and owner approval remain outstanding for the revision.
+Verify both plans agree, each step has evidence fields and no implementation entered the diff. CI, independent review and fresh owner merge approval remain required for the revision.
 
 ### Merge boundary
 
