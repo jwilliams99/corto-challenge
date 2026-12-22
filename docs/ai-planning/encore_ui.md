@@ -60,10 +60,10 @@ Require CI_GATES including formatting, lint, types, duplication, tests, coverage
 ### Implementation steps
 
 - Step: U0.1 · UI0 · phase-0-UI0-plan
-- Status: ⏳ In Progress
+- Status: 🔎 Under Review
 - Implementation action: Publish the approved draft at docs/ai-planning/encore_ui.md with the companion amendments and a durable, sanitised design reference. Record the confirmed insertion before queue work and preserve the relative recovery order.
 - Verification action: Compare both planning records, scope, approval chronology, #284 and issue evidence. Scan public documentation for private material.
-- Evidence: Both phases approved above. Verified #284 remains open on #280 and #237 and #238 remain open. Static references linked above. Pending PR, local verification, CI, independent review, owner merge approval and merge SHA.
+- Evidence: Both phases approved above. Verified #284 remains open on #280 and #237 and #238 remain open. Static references linked above. [PR #292](https://github.com/jwilliams99/corto-challenge/pull/292) opened at 5ceea6b. Local npm ci and npm run check passed with isolated PostgreSQL, 369 tests and a successful build. Gitleaks and TruffleHog found no matches in the change. CI paused, #291 open. Pending independent review, all remote gates, owner merge approval and merge SHA.
 
 ### Validation boundary
 
