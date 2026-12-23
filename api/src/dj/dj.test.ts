@@ -1080,3 +1080,46 @@ test('unresolved suggestions ask for clarification without announcing a differen
   assert.equal(reply?.actionCard, undefined)
   assert.match(reply?.text ?? '', /version/i)
 })
+
+test('DJ receives twenty recent human turns with the trigger exactly once', async () => {
+  let body = ''
+  const engine = createConversationalDjEngine({
+    openRouter: { apiKey: 'k', model: 'm' },
+    fetcher: (async (_, options) => {
+      body = String(options?.body)
+      return chat('ok')
+    }) as typeof fetch,
+  })
+  const message: DjChatMessage = {
+    id: 'trigger',
+    roomId: 'r',
+    sender: 'human',
+    senderId: 'a',
+    senderName: 'Guest',
+    text: '@Roxy follow up',
+    mentions: ['Roxy'],
+    createdAt: new Date().toISOString(),
+  }
+  const history = Array.from({ length: 100 }, (_, i) => ({
+    ...message,
+    id: String(i),
+    text: 'turn ' + i,
+  }))
+  await engine.handleMessage({
+    message,
+    djName: 'Roxy',
+    humansPresent: 1,
+    chatHistory: [
+      ...history,
+      { ...message, id: 'foreign', roomId: 'other' },
+      { ...message, id: 'bot', sender: 'dj' },
+      message,
+    ],
+  })
+  const payload = JSON.parse(JSON.parse(body).messages[1].content)
+  assert.deepEqual(
+    payload.recentChat.map((m: DjChatMessage) => m.text),
+    history.slice(-20).map((m) => m.text),
+  )
+  assert.equal(payload.userMessage.text, message.text)
+})

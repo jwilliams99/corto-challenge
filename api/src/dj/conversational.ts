@@ -3,6 +3,7 @@ import {
   DJ_INFERENCE_RATE_LIMIT_PER_ROOM_PER_MINUTE,
   DJ_INFERENCE_RATE_LIMIT_PER_USER_PER_MINUTE,
   GENRE_CONTINUITY_PROMPT,
+  MAX_DJ_CONTEXT_MESSAGES,
   MAX_OPERATOR_PROMPT_LENGTH,
   MAX_PLAYLIST_EVIDENCE_SIGNALS,
   OPENROUTER_TIMEOUT_MS,
@@ -334,14 +335,16 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
       // A prior suggestion can reappear as a DJ reply, candidate or current track.
       // Keep those catalogue surfaces local even after the host accepts the card.
       recentChat: (input.chatHistory ?? [])
-        .filter((m) => m.sender === 'human' && !directRequest(m.text, input.djName))
-        .slice(-5)
+        .filter(
+          (m) =>
+            m.sender === 'human' &&
+            m.roomId === input.message.roomId &&
+            m.id !== input.message.id &&
+            !directRequest(m.text, input.djName),
+        )
+        .slice(-MAX_DJ_CONTEXT_MESSAGES)
         .map((m) => ({ sender: m.sender, text: m.text })),
-      userMessage: {
-        senderId: input.message.senderId,
-        senderName: input.message.senderName,
-        text: input.message.text,
-      },
+      userMessage: { text: input.message.text },
     }
 
     let response: Response

@@ -282,6 +282,7 @@ test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in 
     )
     await invitationRepo.recordMembership(roomB.id, hostB.id, 'host')
 
+    await verifyRecent(repo, roomA.id, hostA.id)
     // Insert messages
     await repo.create(
       makeMessage({
@@ -446,3 +447,44 @@ test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in 
     await closeDb()
   }
 })
+
+async function verifyRecent(
+  repo: InMemoryChatMessageRepository | KnexChatMessageRepository,
+  roomId: string,
+  senderId: string,
+) {
+  const ids = Array.from({ length: 100 }, (_, i) => 'history-' + String(i).padStart(2, '0'))
+  const now = Date.now()
+  for (const [i, id] of ids.entries())
+    await repo.create(
+      makeMessage({
+        id,
+        roomId,
+        senderId,
+        createdAt: new Date(now + Math.floor(i / 3)).toISOString(),
+      }),
+    )
+  await repo.deleteMessage(ids[98], senderId)
+  const latest = await repo.findByRoom(roomId, { limit: 20 })
+  assert.deepEqual(
+    latest.map((m) => m.id),
+    [...ids.slice(79, 98), ids[99]],
+  )
+  await repo.create(
+    makeMessage({
+      id: 'dj-last',
+      roomId,
+      sender: 'dj',
+      createdAt: new Date(now + 100).toISOString(),
+    }),
+  )
+  assert.deepEqual(
+    (await repo.findByRoom(roomId, { limit: 2, humanOnly: true, excludeId: ids[99] })).map(
+      (m) => m.id,
+    ),
+    ids.slice(96, 98),
+  )
+  await repo.deleteByRoom(roomId)
+}
+test('memory selects newest window with stable timestamp ties', async () =>
+  verifyRecent(new InMemoryChatMessageRepository(), 'history', 'host'))
