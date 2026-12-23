@@ -6,6 +6,7 @@ output "vpc_id" {
 output "public_subnet_ids" {
   value       = aws_subnet.public[*].id
   description = "IDs of public subnets"
+  depends_on  = [aws_route_table_association.public]
 }
 
 output "private_subnet_ids" {
@@ -14,6 +15,6 @@ output "private_subnet_ids" {
 }
 
 output "nat_gateway_ip" {
-  value       = aws_eip.nat.public_ip
+  value       = one(aws_eip.nat[*].public_ip)
   description = "Public IP of the NAT Gateway"
 }

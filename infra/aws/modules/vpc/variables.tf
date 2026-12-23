@@ -27,3 +27,14 @@ variable "availability_zones" {
   type        = list(string)
   description = "List of availability zones"
 }
+
+variable "runtime_enabled" {
+  type        = bool
+  description = "Include runtime resources only in a separately approved rollout"
+}
+
+variable "demo_enabled" {
+  type        = bool
+  description = "Outbound-only task subnets, without NAT"
+  default     = false
+}

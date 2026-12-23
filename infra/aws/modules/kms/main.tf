@@ -8,7 +8,7 @@ resource "aws_kms_key" "main" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid    = "EnableRootPermissions"
         Effect = "Allow"
@@ -17,8 +17,7 @@ resource "aws_kms_key" "main" {
         }
         Action   = "kms:*"
         Resource = "*"
-      },
-      {
+        }], var.runtime_enabled ? [{
         Sid    = "AllowCloudWatchLogs"
         Effect = "Allow"
         Principal = {
@@ -32,8 +31,13 @@ resource "aws_kms_key" "main" {
           "kms:Describe*"
         ]
         Resource = "*"
+        Condition = {
+          ArnEquals = {
+            "kms:EncryptionContext:aws:logs:arn" = [for name in ["app", "postgres"] : "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:/ecs/${var.project_name}-${var.environment}-${name}"]
+          }
+        }
       }
-    ]
+    ] : [])
   })
 
   tags = {

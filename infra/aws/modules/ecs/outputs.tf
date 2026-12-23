@@ -9,11 +9,11 @@ output "cluster_name" {
 }
 
 output "app_task_definition_arn" {
-  value       = aws_ecs_task_definition.app.arn
+  value       = local.app_task_arn
   description = "ECS Task Definition ARN for Encore App"
 }
 
 output "postgres_task_definition_arn" {
-  value       = aws_ecs_task_definition.postgres.arn
+  value       = one(aws_ecs_task_definition.demo_postgres[*].arn)
   description = "ECS Task Definition ARN for PostgreSQL"
 }
