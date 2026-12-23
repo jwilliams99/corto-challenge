@@ -89,7 +89,9 @@ export function ChatPane({ roomId, djName, keys, callApi, onPartyUpdated }: Chat
       url,
       djName,
       onMessage: (msg) => {
-        setMessages((prev) => mergeChatMessages(prev, [msg]))
+        if (!msg.dj || msg.dj === djName) {
+          setMessages((prev) => mergeChatMessages(prev, [msg]))
+        }
       },
       onPresence: (count) => {
         setHumansPresent(count)
@@ -114,7 +116,19 @@ export function ChatPane({ roomId, djName, keys, callApi, onPartyUpdated }: Chat
   // Keep active DJ name updated on the client for mention parsing and addressing
   useEffect(() => {
     clientRef.current?.setDjName(djName)
-  }, [djName])
+    if (!roomId) return
+    let active = true
+    callApi<{ messages: DjChatMessage[] }>(`party/messages?dj=${encodeURIComponent(djName)}`, keys)
+      .then((data) => {
+        if (active && Array.isArray(data.messages)) {
+          setMessages(data.messages)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [roomId, djName, keys])
 
   // Auto-scroll to bottom as new messages arrive or typing changes
   useEffect(() => {

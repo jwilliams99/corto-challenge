@@ -512,7 +512,8 @@ test('migration 0007 expands custom_djs.prompt to accommodate 4000 characters re
     assert.equal(inserted.prompt.length, 4000)
 
     // Rollback of 0007 truncates and alters back to varchar(1000);
-    // 0008–0011 applied after it, so roll those back first
+    // 0008–0012 applied after it, so roll those back first
+    await testDb.migrate.down()
     await testDb.migrate.down()
     await testDb.migrate.down()
     await testDb.migrate.down()
@@ -877,6 +878,35 @@ test('migration 0011 creates listening_events table reversibly', async () => {
     assert.equal(await testDb.schema.hasTable('listening_events'), false)
     await testDb.migrate.latest()
     assert.equal(await testDb.schema.hasTable('listening_events'), true)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
+
+test('migration 0012 adds dj column to queue_items and chat_messages reversibly', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0012_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+
+  const testDb = createDb({
+    ...createDbConfig(),
+    searchPath: [schemaName],
+  })
+
+  try {
+    await testDb.migrate.latest()
+    assert.equal(await testDb.schema.hasColumn('queue_items', 'dj'), true)
+    assert.equal(await testDb.schema.hasColumn('chat_messages', 'dj'), true)
+
+    await testDb.migrate.rollback()
+    assert.equal(await testDb.schema.hasColumn('queue_items', 'dj'), false)
+    assert.equal(await testDb.schema.hasColumn('chat_messages', 'dj'), false)
+
+    await testDb.migrate.latest()
+    assert.equal(await testDb.schema.hasColumn('queue_items', 'dj'), true)
+    assert.equal(await testDb.schema.hasColumn('chat_messages', 'dj'), true)
   } finally {
     await testDb.destroy()
     await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)

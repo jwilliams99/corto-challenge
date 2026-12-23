@@ -1,0 +1,269 @@
+// Poll for evidence of uninterrupted progress. A reset after a pause or seek is ambiguous.
+export const PLAYBACK_POLL_MS = 750
+const sampleWindow = 3000
+const jitter = 500
+const minimumProgressMs = 2 * PLAYBACK_POLL_MS
+export const RESET_WINDOW_MS = 2 * PLAYBACK_POLL_MS
+const minimumResetMs = 250
+type ResetSignal =
+  | 'reset-early'
+  | 'reset-insufficient'
+  | 'reset-confirmed'
+  | 'reset-timeout'
+  | 'reset-duration'
+  | 'reset-history'
+  | 'reset-duration-pending'
+  | 'reset-duration-confirmed'
+export function completion(uri: string, report?: (signal: ResetSignal) => void) {
+  let samples = 0
+  let since = 0
+  let firstPosition = 0
+  let pendingHistory = false
+  let resetAt: number | undefined
+  let last: { at: number; position: number; duration: number; previous?: string } | undefined
+  // The SDK may hold position at duration and change duration on the first
+  // paused zero. Neither observation may move the predicted end.
+  let anchor: { expected: number; duration: number; previous?: string } | undefined
+  let revised: { duration: number; at: number; history: boolean } | undefined
+  let armed = false,
+    done = false
+  return (raw: unknown, at = performance.now(), via: 'event' | 'poll' = 'event') => {
+    const state = raw as {
+      track_window?: { current_track?: { uri?: string }; previous_tracks?: Array<{ uri?: string }> }
+      paused: boolean
+      duration: number
+      position: number
+    } | null
+    const prev = last
+    last = undefined
+    const boundary = anchor
+    anchor = undefined
+    const pending = revised
+    revised = undefined
+    if (
+      done ||
+      state?.track_window?.current_track?.uri !== uri ||
+      !state ||
+      !Number.isFinite(state.position) ||
+      !Number.isFinite(state.duration) ||
+      state.duration <= 0 ||
+      state.position < 0 ||
+      state.position > state.duration
+    ) {
+      armed = false
+      pendingHistory = false
+      resetAt = undefined
+      return false
+    }
+    const { position, duration, paused } = state
+    const history = state.track_window?.previous_tracks
+    const previous = Array.isArray(history) ? history.at(-1)?.uri : undefined
+    if (
+      boundary &&
+      paused === true &&
+      position === 0 &&
+      (pending || (resetAt === undefined && duration !== boundary.duration))
+    ) {
+      // Once a revised reset begins, only its original pair of durations
+      // may appear. A new history entry may arrive but cannot disappear.
+      armed = false
+      pendingHistory = false
+      resetAt = undefined
+      const first = pending?.at ?? at
+      const history = previous === uri && boundary.previous !== uri
+      if (pending && duration !== pending.duration && duration !== boundary.duration) {
+        report?.('reset-duration')
+        return false
+      }
+      if (!history && (previous !== boundary.previous || pending?.history)) {
+        report?.('reset-history')
+        return false
+      }
+      if (first < boundary.expected - minimumResetMs) {
+        report?.('reset-early')
+        return false
+      }
+      if (first > boundary.expected + sampleWindow || at - first > RESET_WINDOW_MS) {
+        report?.('reset-timeout')
+        return false
+      }
+      if (pending && via === 'poll' && at >= boundary.expected && at - first >= minimumResetMs) {
+        done = true
+        report?.('reset-duration-confirmed')
+        return true
+      }
+      if (!pending) report?.('reset-duration-pending')
+      anchor = boundary
+      revised = { duration: pending?.duration ?? duration, at: first, history }
+      return false
+    }
+    if (paused === false) {
+      const interrupted = resetAt !== undefined || pending !== undefined
+      pendingHistory = false
+      resetAt = undefined
+      const plateau =
+        !interrupted &&
+        boundary &&
+        duration === boundary.duration &&
+        position === duration &&
+        at >= boundary.expected - minimumResetMs &&
+        at <= boundary.expected + sampleWindow &&
+        previous === boundary.previous
+      // SDK events and state polls can report the same instant.
+      if (
+        !interrupted &&
+        prev &&
+        prev.position === position &&
+        prev.duration === duration &&
+        at - prev.at <= PLAYBACK_POLL_MS + jitter
+      ) {
+        anchor = boundary
+        last = prev
+        return false
+      }
+      last = { at, position, duration, previous }
+      armed =
+        !interrupted &&
+        !!prev &&
+        prev.duration === duration &&
+        position > prev.position &&
+        Math.abs(position - prev.position - (at - prev.at)) <= jitter
+      if (armed && prev && at > prev.at && at - prev.at <= PLAYBACK_POLL_MS + jitter) samples++
+      else {
+        samples = 1
+        since = at
+        firstPosition = position
+      }
+      if (plateau) anchor = boundary
+      else if (
+        armed &&
+        samples >= 3 &&
+        at - since >= minimumProgressMs &&
+        duration - position <= PLAYBACK_POLL_MS + jitter &&
+        Math.abs(position - firstPosition - (at - since)) <= jitter
+      ) {
+        anchor = { expected: at + duration - position, duration, previous }
+      }
+      return false
+    }
+    // A fresh history transition at the expected boundary can corroborate
+    // a reset when the SDK did not report the final playing position.
+    const movedToHistory =
+      prev &&
+      previous === uri &&
+      prev.previous !== uri &&
+      duration - prev.position <= PLAYBACK_POLL_MS + jitter &&
+      at - prev.at >= duration - prev.position
+    const freshEarlyHistory =
+      !!prev &&
+      previous === uri &&
+      prev.previous !== uri &&
+      (pendingHistory || at < prev.at + duration - prev.position)
+    if (pendingHistory && !freshEarlyHistory) {
+      armed = false
+      pendingHistory = false
+      resetAt = undefined
+      report?.('reset-history')
+      return false
+    }
+    // Event duplicates do not confirm completion. Without history, require
+    // sustained progress right up to the boundary, then a separate SDK poll.
+    if (
+      prev &&
+      armed &&
+      paused === true &&
+      position === 0 &&
+      duration === prev.duration &&
+      prev.position < duration &&
+      ((previous === prev.previous && previous !== uri) || freshEarlyHistory)
+    ) {
+      const expected = prev.at + duration - prev.position
+      const near = duration - prev.position <= PLAYBACK_POLL_MS + jitter
+      const progressing =
+        samples >= 3 &&
+        prev.at - since >= minimumProgressMs &&
+        Math.abs(prev.position - firstPosition - (prev.at - since)) <= jitter
+      pendingHistory = freshEarlyHistory
+      if (resetAt === undefined) {
+        resetAt = at
+        if (!near || at < expected - minimumResetMs) report?.('reset-early')
+        else if (!progressing) report?.('reset-insufficient')
+      }
+      // Preserve the original progress evidence up to one shared deadline.
+      // Repeated observations never extend the confirmation window.
+      if (
+        near &&
+        resetAt >= expected - jitter &&
+        resetAt <= expected + PLAYBACK_POLL_MS + jitter &&
+        at - resetAt <= RESET_WINDOW_MS &&
+        at - expected <= RESET_WINDOW_MS + jitter
+      ) {
+        if (
+          via === 'poll' &&
+          progressing &&
+          resetAt >= expected - minimumResetMs &&
+          at >= expected &&
+          at - resetAt >= minimumResetMs
+        ) {
+          done = true
+          report?.('reset-confirmed')
+          return true
+        }
+        last = prev
+        return false
+      }
+    }
+    if (paused === true && position === 0) {
+      if (pendingHistory || (resetAt !== undefined && !movedToHistory)) report?.('reset-timeout')
+      else if (!prev || !armed) report?.('reset-insufficient')
+      else if (duration !== prev.duration) report?.('reset-duration')
+      else if (!movedToHistory && previous !== prev.previous) report?.('reset-history')
+    }
+    done =
+      !pendingHistory &&
+      !!prev &&
+      armed &&
+      paused === true &&
+      duration === prev.duration &&
+      (position === duration ||
+        (position === 0 && (prev.position === duration || !!movedToHistory))) &&
+      duration - prev.position <= sampleWindow &&
+      at - prev.at >= duration - prev.position - jitter &&
+      at - prev.at <= duration - prev.position + PLAYBACK_POLL_MS + jitter
+    armed = false
+    return done
+  }
+}
+
+// Spotify play commands target one device. Never send a newer PUT until the
+// preceding command settles, and re-check ownership just before dispatch.
+export function serialStarts() {
+  let tail = Promise.resolve()
+  return function run<T>(
+    current: () => boolean,
+    start: () => Promise<T>,
+    discard?: (result: T) => Promise<void>,
+  ) {
+    const next = tail.then(async () => {
+      if (!current()) return
+      const result = await start()
+      if (current()) return result
+      await discard?.(result)
+    })
+    tail = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
+  }
+}
+
+export function transportLabel(
+  current: string | null,
+  confirmed: string | null,
+  playing: boolean,
+  paused: boolean,
+) {
+  if (!current || !playing || confirmed !== current) return 'On deck'
+  return paused ? 'Paused' : 'Playing now'
+}

@@ -4,6 +4,7 @@ import {
   MAX_ACTIVE_ROOMS_PER_OWNER,
   MAX_CHAT_MESSAGES_PER_ROOM,
   MAX_CUSTOM_DJS_PER_ACCOUNT,
+  MAX_CUSTOM_DJ_PROMPT_LENGTH,
   MAX_PLAYBACK_EVENTS_PER_PAGE,
   MAX_TOTAL_ACTIVE_ROOMS,
   PARTY_TTL_MS,
@@ -451,7 +452,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   }
   // Party responses carry resolved track metadata alongside the queue IDs.
   const partyState = async (currentRoom: RoomRecord) => {
-    const requests = await queueRepo.getRequests(currentRoom.id)
+    const requests = await queueRepo.getRequests(currentRoom.id, currentRoom.dj)
     const records = await roomTrackRepo.findByRoom(currentRoom.id)
     const byId = new Map(records.map((record) => [record.id, record]))
     const currentRecord = byId.get(currentRoom.currentTrack)
@@ -720,7 +721,12 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (!id && req.method === 'POST') {
         if (!isJson(req)) return error(415, 'Send JSON')
         const parsed = createDjInputSchema.safeParse(await readJson(req))
-        if (!parsed.success) return error(400, 'Invalid DJ details')
+        if (!parsed.success) {
+          const promptError = parsed.error.issues.find((i) => i.path.includes('prompt'))
+          if (promptError)
+            return error(400, `DJ prompt cannot exceed ${MAX_CUSTOM_DJ_PROMPT_LENGTH} characters`)
+          return error(400, 'Invalid DJ details')
+        }
         try {
           const dj = await djRepo.create(account.id, parsed.data)
           return Response.json(dj, { status: 201 })
@@ -743,7 +749,12 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (id && req.method === 'PUT') {
         if (!isJson(req)) return error(415, 'Send JSON')
         const parsed = updateDjInputSchema.safeParse(await readJson(req))
-        if (!parsed.success) return error(400, 'Invalid DJ update')
+        if (!parsed.success) {
+          const promptError = parsed.error.issues.find((i) => i.path.includes('prompt'))
+          if (promptError)
+            return error(400, `DJ prompt cannot exceed ${MAX_CUSTOM_DJ_PROMPT_LENGTH} characters`)
+          return error(400, 'Invalid DJ update')
+        }
         try {
           const updated = await djRepo.update(id, account.id, parsed.data)
           if (!updated) return missing()
@@ -1356,9 +1367,11 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       req.method === 'GET'
     ) {
       await chatMessageRepo.deleteOlderThan(now - CHAT_MESSAGE_RETENTION_MS)
+      const requestedDj = url.searchParams.get('dj') || room.dj
       const messages = await chatMessageRepo.findForMember(room.id, account.id, {
         sinceMs: now - CHAT_MESSAGE_RETENTION_MS,
         limit: MAX_CHAT_MESSAGES_PER_ROOM,
+        dj: requestedDj,
       })
       return Response.json({ messages })
     }
@@ -1413,7 +1426,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (parsed.data.revision !== undefined && parsed.data.revision !== room.revision) {
         return error(409, 'Queue revision conflict')
       }
-      const queuedRequests = await queueRepo.getRequests(room.id)
+      const queuedRequests = await queueRepo.getRequests(room.id, room.dj)
       const updated = await roomRepo.updateCurrentTrack(
         room.id,
         parsed.data.current.id,
@@ -1444,7 +1457,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         source === 'recommendation' ? 'host' : source,
         account.id,
       )
-      await queueRepo.popTrack(room.id, parsed.data.current.id)
+      await queueRepo.popTrack(room.id, parsed.data.current.id, room.dj)
       room = updated
       await trackPlayRepo.recordPlay(
         account.id,
@@ -1489,6 +1502,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           parsed.data.track.id,
           account.id,
           parsed.data.revision,
+          room.dj,
         )
         await playbackEventRepo.recordEvent({
           roomId: room.id,
@@ -1505,9 +1519,51 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         throw err
       }
     }
+    const requestDeleteMatch = path.match(/^\/api\/party\/requests\/([\w-]+)$/)
+    if ((requestDeleteMatch || path === '/api/party/requests') && req.method === 'DELETE') {
+      let trackId = requestDeleteMatch?.[1]
+      if (!trackId) {
+        const body = (await readJson(req).catch(() => ({}))) as { trackId?: string }
+        trackId = body.trackId
+      }
+      if (!trackId) return error(400, 'Track ID required')
+      const result = await queueRepo.removeTrack(room.id, trackId, room.dj)
+      if (result.removed) {
+        await playbackEventRepo.recordEvent({
+          roomId: room.id,
+          accountId: account.id,
+          actorClass,
+          trackId,
+          kind: 'skip-suggestion',
+        })
+      }
+      return Response.json(await partyState({ ...room, revision: result.revision }))
+    }
+    const requestMoveMatch =
+      req.method === 'POST' && path.match(/^\/api\/party\/requests\/([\w-]+)\/move$/)
+    if (requestMoveMatch) {
+      if (!isHost) return error(403, 'Host access required')
+      const trackId = requestMoveMatch[1]
+      const body = (await readJson(req).catch(() => ({}))) as {
+        beforeTrackId?: string | null
+        revision?: number
+      }
+      const beforeTrackId = body.beforeTrackId === undefined ? null : body.beforeTrackId
+      const result = await queueRepo.moveTrack(room.id, trackId, beforeTrackId, undefined, room.dj)
+      if (result.moved) {
+        await playbackEventRepo.recordEvent({
+          roomId: room.id,
+          accountId: account.id,
+          actorClass,
+          trackId,
+          kind: 'queue-move',
+        })
+      }
+      return Response.json(await partyState({ ...room, revision: result.revision }))
+    }
     if (req.method === 'POST' && path === '/api/party/recommendation') {
       if (!isHost) return error(403, 'Host access required')
-      const currentRequests = await queueRepo.getRequests(room.id)
+      const currentRequests = await queueRepo.getRequests(room.id, room.dj)
       const snapshot = {
         dj: room.dj,
         current: room.currentTrack,

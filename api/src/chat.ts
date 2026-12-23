@@ -181,6 +181,7 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
       })
       return
     }
+    const room = await roomRepo.findById(connection.roomId, clock())
     const message = djChatMessageSchema.parse({
       id: randomBytes(16).toString('base64url'),
       roomId: connection.roomId,
@@ -191,6 +192,7 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
       senderName,
       text: frame.data.text,
       mentions: parseChatMentions(frame.data.text),
+      dj: room?.dj ?? undefined,
       createdAt: new Date(clock()).toISOString(),
     })
     if (chatMessageRepo) {
@@ -286,10 +288,12 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
     if (chatMessageRepo) {
       void (async () => {
         try {
+          const room = await roomRepo.findById(roomId, clock())
           const sinceMs = clock() - retentionMs
           const history = await chatMessageRepo.findByRoom(roomId, {
             sinceMs,
             limit: maxMessagesPerRoom,
+            dj: room?.dj ?? undefined,
           })
           for (const msg of history) {
             send(socket, { type: 'message', message: msg })
@@ -352,6 +356,7 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
       text: input.text,
       mentions: parseChatMentions(input.text),
       actionCard: input.actionCard,
+      dj: room.dj,
       createdAt: new Date(clock()).toISOString(),
     })
     if (!parsed.success) {

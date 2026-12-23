@@ -44,7 +44,8 @@ import {
   cancelAnnouncement,
   executeQueueTransition,
 } from './announcements'
-import { type RotationMemory, rotation, trackCompletion } from './continuity'
+import { type RotationMemory, rotation } from './continuity'
+import { completion, PLAYBACK_POLL_MS } from './completion'
 import { ChatPane } from './chat-pane'
 import {
   authMessage,
@@ -62,6 +63,7 @@ import {
   recommendationEvidenceLabel,
   recommendationSourceLabel,
   spotifyTrackUrl,
+  dedupeRecentTracks,
 } from './logic'
 
 type Keys = { guest: string; host?: string }
@@ -69,7 +71,7 @@ type Tab = 'room' | 'listening' | 'profile' | Feature
 type SessionInfo = { authenticated: boolean; user: { id: string; name: string } | null }
 const titles = {
   room: 'Listening room',
-  listening: 'Listening',
+  listening: 'Music',
   profile: 'Profile & DJs',
   concerts: 'Concerts',
   merch: 'Merch',
@@ -162,6 +164,9 @@ export default function Home() {
   const [listenbrainzError, setListenbrainzError] = useState('')
   const [shareForAi, setShareForAi] = useState(false)
   const [listenMessage, setListenMessage] = useState('')
+  const [queueBusyId, setQueueBusyId] = useState<string | null>(null)
+  const [albumArtUrl, setAlbumArtUrl] = useState<string | null>(null)
+  const [draggedIndex, setDraggedIndex] = useState<number | null>(null)
   const [musicalDna, setMusicalDna] = useState<MusicalDna | null>(null)
   const [dnaStatus, setDnaStatus] = useState<
     'idle' | 'loading' | 'ready' | 'consent_required' | 'unavailable' | 'error'
@@ -207,6 +212,7 @@ export default function Home() {
   const [transportReady, setTransportReady] = useState(false)
   const [volume, setVolume] = useState(() => Math.round(DEFAULT_PLAYER_VOLUME * 100))
   const queueGeneration = useRef(0)
+  const playerHandleRef = useRef<SpotifyPlayerHandle | null>(null)
   // MU0b: the host's in-browser Web Playback SDK device, when one is connected.
   const spotifyDeviceId = useRef<string | null>(null)
   const [needsReconsent, setNeedsReconsent] = useState(false)
@@ -267,6 +273,28 @@ export default function Home() {
         if (invite) {
           setKeys({ guest: invite })
           sessionStorage.removeItem('encore-invite')
+        } else {
+          const savedKeys = sessionStorage.getItem('encore-room-keys')
+          if (savedKeys) {
+            try {
+              const parsed = JSON.parse(savedKeys) as Keys
+              setKeys(parsed)
+              keysRef.current = parsed
+            } catch {
+              // Ignore invalid stored room keys
+            }
+          }
+          call<Party>('party')
+            .then((existingRoom) => {
+              update(existingRoom)
+              partyRef.current = existingRoom
+              if (!keysRef.current) {
+                const recovered: Keys = { guest: existingRoom.id, host: existingRoom.id }
+                setKeys(recovered)
+                keysRef.current = recovered
+              }
+            })
+            .catch(() => {})
         }
         call<{ djs: CustomDj[] }>('djs')
           .then((res) => {
@@ -331,11 +359,13 @@ export default function Home() {
         return
       }
       handle = connected
+      playerHandleRef.current = connected
       spotifyDeviceId.current = connected?.deviceId ?? null
     })
     return () => {
       cancelled = true
       handle?.disconnect()
+      playerHandleRef.current = null
       spotifyDeviceId.current = null
     }
   }, [session, keys])
@@ -564,6 +594,7 @@ export default function Home() {
     trackPlaybackStop.current = null
     playbackRef.current = null
     lastPlayedTrackId.current = null
+    setAlbumArtUrl(null)
     volumeTelemetry.cancel()
     setPlaying(false)
     setPaused(false)
@@ -593,11 +624,46 @@ export default function Home() {
     }
     result.onEnded?.(finish)
     if (result.mode === 'spotify-sdk' && result.playing && keysRef.current?.host) {
-      const ended = trackCompletion(track.uri)
-      sdkState.current = (state) => {
-        if (ended(state)) finish()
+      const ended = completion(track.uri)
+      const checkState = (state: unknown) => {
+        if (!state) return
+        const s = state as {
+          paused?: boolean
+          position?: number
+          duration?: number
+          track_window?: {
+            current_track?: { uri?: string; album?: { images?: Array<{ url?: string }> } }
+            previous_tracks?: Array<{ uri?: string }>
+          }
+        }
+        const art = s.track_window?.current_track?.album?.images?.[0]?.url
+        if (art && typeof art === 'string') {
+          setAlbumArtUrl(art)
+        }
+        const prevTracks = s.track_window?.previous_tracks ?? []
+        const movedToNext =
+          s.track_window?.current_track?.uri &&
+          s.track_window.current_track.uri !== track.uri &&
+          prevTracks.some((t) => t?.uri === track.uri)
+        if (movedToNext || ended(state)) {
+          finish()
+        }
       }
-      sdkState.current(initialState.current)
+      sdkState.current = checkState
+      if (initialState.current) checkState(initialState.current)
+
+      const timer = setInterval(() => {
+        if (playbackRef.current !== result) {
+          clearInterval(timer)
+          return
+        }
+        void playerHandleRef.current
+          ?.getCurrentState?.()
+          .then((s) => {
+            if (playbackRef.current === result && s) checkState(s)
+          })
+          .catch(() => {})
+      }, PLAYBACK_POLL_MS)
     }
     lastPlayedTrackId.current = trackId
     trackPlaybackStop.current = result.stop ?? null
@@ -758,6 +824,7 @@ export default function Home() {
       const room = await call<Keys>('party', undefined, { dj: selectedDj, current: track })
       setKeys(room)
       keysRef.current = room
+      sessionStorage.setItem('encore-room-keys', JSON.stringify(room))
       const url = location.origin + '/#invite=' + room.guest
       share(url)
       try {
@@ -799,6 +866,7 @@ export default function Home() {
     stopPlayback()
     try {
       await call('party', keys, undefined, 'DELETE')
+      sessionStorage.removeItem('encore-room-keys')
       setKeys(undefined)
       update(undefined)
       share('')
@@ -813,6 +881,60 @@ export default function Home() {
       tell('Party closed. The link has expired.')
     } catch {
       tell('Could not close the party.')
+    }
+  }
+
+  async function removeQueuedTrack(trackId: string) {
+    if (!keys) return
+    try {
+      const updated = await call<Party>(
+        `party/requests/${encodeURIComponent(trackId)}`,
+        keys,
+        undefined,
+        'DELETE',
+      )
+      update(updated)
+      partyRef.current = updated
+      tell('Removed track from queue.')
+    } catch (err: unknown) {
+      tell((err as Error).message || 'Could not remove track from queue.')
+    }
+  }
+
+  async function handleReorder(fromIndex: number, toIndex: number) {
+    if (!party || !keys) return
+    const fromTrack = party.requestTracks[fromIndex]
+    if (!fromTrack) return
+
+    // Optimistic local update for instant UI response
+    const nextTracks = [...party.requestTracks]
+    const [moved] = nextTracks.splice(fromIndex, 1)
+    nextTracks.splice(toIndex, 0, moved)
+    const optimistic = {
+      ...party,
+      requestTracks: nextTracks,
+      requests: nextTracks.map((t) => t.id),
+    }
+    update(optimistic)
+    partyRef.current = optimistic
+
+    const targetTrack = party.requestTracks[toIndex]
+    const beforeTrackId =
+      toIndex >= fromIndex
+        ? (party.requestTracks[toIndex + 1]?.id ?? null)
+        : (targetTrack?.id ?? null)
+    try {
+      const updated = await call<Party>(
+        `party/requests/${encodeURIComponent(fromTrack.id)}/move`,
+        keys,
+        { beforeTrackId, revision: party.revision },
+        'POST',
+      )
+      update(updated)
+      partyRef.current = updated
+      tell(`Moved ${fromTrack.title}.`)
+    } catch (err: unknown) {
+      tell((err as Error).message || 'Could not reorder queue.')
     }
   }
 
@@ -836,6 +958,59 @@ export default function Home() {
       tell('Request unavailable. Check your invitation.')
     } finally {
       setRequestBusy(false)
+    }
+  }
+
+  function isTrackQueued(item: { id: string; title: string; artist: string }): boolean {
+    if (!party) return false
+    if (party.requests.includes(item.id)) return true
+    return party.requestTracks.some(
+      (t) =>
+        t.id === item.id ||
+        (t.title.toLowerCase() === item.title.toLowerCase() &&
+          t.artist.toLowerCase() === item.artist.toLowerCase()),
+    )
+  }
+
+  async function queueRecentTrack(item: { title: string; artist: string; id: string }) {
+    setQueueBusyId(item.id)
+    try {
+      const track = await resolveTrack(item.title, item.artist)
+      if (!track) return
+      const updated = await call<Party>('party/requests', keys, { track })
+      update(updated)
+      partyRef.current = updated
+      tell(`Queued ${track.title} by ${track.artist}.`)
+    } catch (err: unknown) {
+      tell((err as Error).message || 'Could not queue track. Check your invitation.')
+    } finally {
+      setQueueBusyId(null)
+    }
+  }
+
+  async function unqueueRecentTrack(item: { title: string; artist: string; id: string }) {
+    setQueueBusyId(item.id)
+    try {
+      const matched = party?.requestTracks.find(
+        (t) =>
+          t.id === item.id ||
+          (t.title.toLowerCase() === item.title.toLowerCase() &&
+            t.artist.toLowerCase() === item.artist.toLowerCase()),
+      )
+      const trackId = matched?.id ?? item.id
+      const updated = await call<Party>(
+        `party/requests/${encodeURIComponent(trackId)}`,
+        keys,
+        undefined,
+        'DELETE',
+      )
+      update(updated)
+      partyRef.current = updated
+      tell(`Removed ${item.title} from queue.`)
+    } catch (err: unknown) {
+      tell((err as Error).message || 'Could not remove track from queue.')
+    } finally {
+      setQueueBusyId(null)
     }
   }
 
@@ -1030,6 +1205,10 @@ export default function Home() {
       setDjMessage('Please provide a DJ name.')
       return
     }
+    if (newDjPrompt.length > MAX_CUSTOM_DJ_PROMPT_LENGTH) {
+      setDjMessage(`DJ prompt must be ${MAX_CUSTOM_DJ_PROMPT_LENGTH} characters or less.`)
+      return
+    }
     setCreatingDj(true)
     setDjMessage('')
     try {
@@ -1057,6 +1236,10 @@ export default function Home() {
   async function updateDj(id: string) {
     if (!editDjName.trim()) {
       setDjMessage('Please provide a DJ name.')
+      return
+    }
+    if (editDjPrompt.length > MAX_CUSTOM_DJ_PROMPT_LENGTH) {
+      setDjMessage(`DJ prompt must be ${MAX_CUSTOM_DJ_PROMPT_LENGTH} characters or less.`)
       return
     }
     setUpdatingDj(true)
@@ -1106,6 +1289,7 @@ export default function Home() {
       setTab('room')
       return
     }
+    setSelectedDj(name)
     const roomTrack = partyRef.current?.currentTrack ?? null
     if (activeKeys?.host && roomTrack) {
       try {
@@ -1120,7 +1304,6 @@ export default function Home() {
         tell('Could not update room DJ.')
       }
     } else {
-      setSelectedDj(name)
       tell(`${name} selected. Seed an opener to start the party.`)
     }
     setTab('room')
@@ -1138,6 +1321,7 @@ export default function Home() {
       setIsAnnouncing(false)
       setIsQueuing(false)
       setSession('signed-out')
+      sessionStorage.removeItem('encore-room-keys')
       setUser(null)
       setKeys(undefined)
       update(undefined)
@@ -1166,6 +1350,7 @@ export default function Home() {
   }
 
   const next = nextTrack(requestTracks)
+  const activeAlbumArt = albumArtUrl ?? currentTrack?.albumArtUrl ?? null
 
   if (session !== 'signed-in')
     return (
@@ -1376,7 +1561,8 @@ export default function Home() {
                               />
                             </label>
                             <label>
-                              Persona Instructions
+                              Persona Instructions ({editDjPrompt.length}/
+                              {MAX_CUSTOM_DJ_PROMPT_LENGTH})
                               <textarea
                                 aria-label="Edit DJ Prompt"
                                 value={editDjPrompt}
@@ -1455,7 +1641,8 @@ export default function Home() {
                       />
                     </label>
                     <label>
-                      Persona instructions / prompt
+                      Persona instructions / prompt ({newDjPrompt.length}/
+                      {MAX_CUSTOM_DJ_PROMPT_LENGTH})
                       <textarea
                         placeholder="e.g. Announce each song with aggressive energy and interesting metal facts."
                         value={newDjPrompt}
@@ -1485,7 +1672,7 @@ export default function Home() {
         <section className="listening">
           <div className="listening-head">
             <span className="eyebrow">Connected data</span>
-            <h1>Listening</h1>
+            <h1>Music</h1>
             <p>
               Spotify recent plays are for your eyes only and are never sent to a model.
               ListenBrainz listens can be shared as evidence only when you opt in.
@@ -1493,7 +1680,7 @@ export default function Home() {
           </div>
           <div className="listen-grid">
             <article className="listen-card">
-              <h3>Spotify · Display only</h3>
+              <h3>Spotify · Recent tracks</h3>
               <small>
                 Requires Spotify sign-in. Spotify content is never sent to the model or marked
                 AI-eligible.
@@ -1503,12 +1690,32 @@ export default function Home() {
               ) : spotifyRecent ? (
                 spotifyRecent.items.length ? (
                   <ul className="listen-list">
-                    {spotifyRecent.items.map((item) => (
-                      <li key={item.id}>
-                        <span>{item.title}</span>
-                        <small>{item.artist}</small>
-                      </li>
-                    ))}
+                    {dedupeRecentTracks(spotifyRecent.items).map((item) => {
+                      const queued = isTrackQueued(item)
+                      return (
+                        <li key={item.id}>
+                          <div className="listen-track-info">
+                            <span>{item.title}</span>
+                            <small>{item.artist}</small>
+                          </div>
+                          <button
+                            className={queued ? 'pill queue-badge active' : 'pill'}
+                            disabled={queueBusyId === item.id}
+                            onClick={() =>
+                              queued ? unqueueRecentTrack(item) : queueRecentTrack(item)
+                            }
+                          >
+                            {queueBusyId === item.id
+                              ? queued
+                                ? 'Removing…'
+                                : 'Queuing…'
+                              : queued
+                                ? '− Queue'
+                                : '＋ Queue'}
+                          </button>
+                        </li>
+                      )
+                    })}
                   </ul>
                 ) : (
                   <p>No recent plays found.</p>
@@ -1685,9 +1892,15 @@ export default function Home() {
               {currentTrack ? (
                 <section className="hero">
                   <div className="art large" aria-hidden="true">
-                    <div />
-                    <i />
-                    <small>SPOTIFY</small>
+                    {activeAlbumArt ? (
+                      <img src={activeAlbumArt} alt="" className="album-art" />
+                    ) : (
+                      <>
+                        <div />
+                        <i />
+                        <small>SPOTIFY</small>
+                      </>
+                    )}
                   </div>
                   <div className="now">
                     <span className="eyebrow">
@@ -2160,21 +2373,63 @@ export default function Home() {
                 <p role="status">{rotationStatus}</p>
               )}
               {requestTracks.map((track, i) => (
-                <button
+                <div
                   key={track.id}
-                  className="track"
-                  disabled={guest}
+                  className={`track ${draggedIndex === i ? 'dragging' : ''}`}
+                  draggable={!guest}
+                  onDragStart={(e) => {
+                    if (guest) return
+                    e.dataTransfer.setData('text/plain', String(i))
+                    setDraggedIndex(i)
+                  }}
+                  onDragOver={(e) => {
+                    if (guest) return
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = 'move'
+                  }}
+                  onDrop={(e) => {
+                    if (guest) return
+                    e.preventDefault()
+                    const fromIdx = Number(e.dataTransfer.getData('text/plain'))
+                    if (!Number.isNaN(fromIdx) && fromIdx !== i) {
+                      void handleReorder(fromIdx, i)
+                    }
+                    setDraggedIndex(null)
+                  }}
+                  onDragEnd={() => setDraggedIndex(null)}
                   onClick={() => !guest && change(track)}
                 >
+                  {!guest && (
+                    <i
+                      className="drag-handle"
+                      aria-hidden="true"
+                      title="Drag to reorder"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      ⋮⋮
+                    </i>
+                  )}
                   <small>0{i + 1}</small>
                   <span>
                     {track.title}
                     <small>{track.artist}</small>
                   </span>
-                  <small className="style">Spotify</small>
+                  {!guest && (
+                    <button
+                      type="button"
+                      className="pill queue-remove-btn"
+                      title="Remove from queue"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void removeQueuedTrack(track.id)
+                      }}
+                    >
+                      Remove
+                    </button>
+                  )}
                   {track.genre && <small className="style">{track.genre}</small>}
                   <b>{guest ? 'Requested' : 'Play next ↗'}</b>
-                </button>
+                </div>
               ))}
             </section>
           </div>

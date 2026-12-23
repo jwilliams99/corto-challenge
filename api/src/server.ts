@@ -156,6 +156,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
         artist: resolved.artist,
         previewUrl: resolved.previewUrl,
         durationMs: resolved.durationMs,
+        albumArtUrl: resolved.albumArtUrl,
       }
     } catch {
       return null

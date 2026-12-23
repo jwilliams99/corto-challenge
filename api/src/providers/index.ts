@@ -90,6 +90,7 @@ export type ResolvedSpotifyTrack = {
   artist: string
   previewUrl: string | null
   durationMs: number
+  albumArtUrl?: string | null
 }
 
 const spotifySearchSchema = z.object({
@@ -102,6 +103,11 @@ const spotifySearchSchema = z.object({
         uri: z.string().min(1),
         name: z.string().min(1),
         artists: z.array(z.object({ name: z.string().min(1) })).min(1),
+        album: z
+          .object({
+            images: z.array(z.object({ url: z.string() })).optional(),
+          })
+          .optional(),
         preview_url: z.string().nullable().optional(),
         duration_ms: z.number().nonnegative(),
       }),
@@ -195,6 +201,7 @@ export async function resolveSpotifyTrack(
       artist: item.artists[0].name.trim().slice(0, 200),
       previewUrl: item.preview_url ?? null,
       durationMs: item.duration_ms,
+      albumArtUrl: item.album?.images?.[0]?.url ?? null,
     }
   } catch (err) {
     console.error('Spotify track resolve error:', err)

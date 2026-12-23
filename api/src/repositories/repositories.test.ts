@@ -817,6 +817,57 @@ test('QueueRepository adds tracks, suppresses duplicates, pops tracks, and clear
   }
 })
 
+test('QueueRepository scopes requests by DJ and supports removeTrack with revision bump', async () => {
+  const db = getDb()
+  const accountRepo = new KnexAccountRepository(db)
+  const roomRepo = new KnexRoomRepository(db)
+  const queueRepo = new KnexQueueRepository(db)
+
+  try {
+    const account = await repoCreateAccount(accountRepo, 'sp-dj-queue-user', 'DJ Queue User')
+    const room = await roomRepo.create({
+      id: 'room-djq-' + Date.now(),
+      ownerId: account.id,
+      hostKey: 'hk-djq',
+      guestKey: 'gk-djq',
+      dj: 'Roxy',
+      currentTrack: 'sp-seed-1',
+      revision: 1,
+      expiresAt: Date.now() + 3600000,
+    })
+
+    // Add track for Roxy
+    await queueRepo.addTrack(room.id, 'sp-roxy-1', account.id, undefined, 'Roxy')
+    // Add track for Iron Tyrant
+    await queueRepo.addTrack(room.id, 'sp-iron-1', account.id, undefined, 'The Iron Tyrant')
+
+    // Scoped reads return only that DJ's queue
+    const roxyQueue = await queueRepo.getRequests(room.id, 'Roxy')
+    assert.deepEqual(roxyQueue, ['sp-roxy-1'])
+
+    const ironQueue = await queueRepo.getRequests(room.id, 'The Iron Tyrant')
+    assert.deepEqual(ironQueue, ['sp-iron-1'])
+
+    // Remove track for Iron Tyrant
+    const removed = await queueRepo.removeTrack(room.id, 'sp-iron-1', 'The Iron Tyrant')
+    assert.equal(removed.removed, true)
+    assert.deepEqual(removed.requests, [])
+
+    const afterRemove = await queueRepo.getRequests(room.id, 'The Iron Tyrant')
+    assert.deepEqual(afterRemove, [])
+
+    // Roxy queue remains intact
+    assert.deepEqual(await queueRepo.getRequests(room.id, 'Roxy'), ['sp-roxy-1'])
+  } finally {
+    const acc = await db('accounts').where({ spotify_id: 'sp-dj-queue-user' }).first()
+    if (acc) {
+      await db('rooms').where({ owner_id: acc.id }).delete()
+      await db('accounts').where({ id: acc.id }).delete()
+    }
+    await closeDb()
+  }
+})
+
 test('QueueRepository and RoomRepository concurrency: concurrent duplicate adds suppress duplicates with single revision bump, concurrent distinct adds order sequentially, and concurrent revision updates reject conflicts', async () => {
   const db = getDb()
   const accountRepo = new KnexAccountRepository(db)

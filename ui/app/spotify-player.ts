@@ -78,6 +78,7 @@ type SdkPlayer = {
   pause: () => Promise<void>
   resume: () => Promise<void>
   setVolume: (volume: number) => Promise<void>
+  getCurrentState?: () => Promise<unknown>
 }
 
 export type SpotifyPlayerHandle = {
@@ -85,6 +86,7 @@ export type SpotifyPlayerHandle = {
   pause: () => Promise<void>
   resume: () => Promise<void>
   setVolume: (volume: number) => Promise<void>
+  getCurrentState?: () => Promise<unknown>
   disconnect: () => void
 }
 
@@ -178,6 +180,7 @@ export async function connectSpotifyPlayer(
         pause: () => player.pause(),
         resume: () => player.resume(),
         setVolume: (volume) => player.setVolume(volume),
+        getCurrentState: () => player.getCurrentState?.() ?? Promise.resolve(null),
         disconnect: () => dispose(player),
       }
       activePlayer = player

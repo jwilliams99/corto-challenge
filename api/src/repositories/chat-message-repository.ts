@@ -12,12 +12,12 @@ export interface ChatMessageRepository {
   create(message: DjChatMessage): Promise<DjChatMessage>
   findByRoom(
     roomId: string,
-    options?: { sinceMs?: number; limit?: number },
+    options?: { sinceMs?: number; limit?: number; dj?: string },
   ): Promise<DjChatMessage[]>
   findForMember(
     roomId: string,
     accountId: string,
-    options?: { sinceMs?: number; limit?: number },
+    options?: { sinceMs?: number; limit?: number; dj?: string },
   ): Promise<DjChatMessage[]>
   findById(id: string, includeDeleted?: boolean): Promise<DjChatMessage | null>
   /**
@@ -70,6 +70,7 @@ function mapChatMessageRow(row: Record<string, unknown>): DjChatMessage {
     senderName: String(row.sender_name),
     text: String(row.text),
     mentions,
+    ...(row.dj ? { dj: String(row.dj) } : {}),
     createdAt:
       row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
   }
@@ -99,6 +100,7 @@ export class KnexChatMessageRepository implements ChatMessageRepository {
         sender_name: message.senderName,
         text: sanitizedText,
         mentions: JSON.stringify(message.mentions || []),
+        dj: message.dj ?? null,
         created_at: message.createdAt ? new Date(message.createdAt) : this.db.fn.now(),
       })
       .onConflict('id')
@@ -110,7 +112,7 @@ export class KnexChatMessageRepository implements ChatMessageRepository {
 
   async findByRoom(
     roomId: string,
-    options?: { sinceMs?: number; limit?: number },
+    options?: { sinceMs?: number; limit?: number; dj?: string },
   ): Promise<DjChatMessage[]> {
     let query = this.db('chat_messages')
       .where({ room_id: roomId })
@@ -120,6 +122,9 @@ export class KnexChatMessageRepository implements ChatMessageRepository {
 
     if (options?.sinceMs !== undefined) {
       query = query.andWhere('created_at', '>=', new Date(options.sinceMs))
+    }
+    if (options?.dj !== undefined) {
+      query = query.andWhere((b) => b.where({ dj: options.dj }).orWhereNull('dj'))
     }
     const limit = options?.limit ?? MAX_CHAT_MESSAGES_PER_ROOM
     query = query.limit(limit)
@@ -131,7 +136,7 @@ export class KnexChatMessageRepository implements ChatMessageRepository {
   async findForMember(
     roomId: string,
     accountId: string,
-    options?: { sinceMs?: number; limit?: number },
+    options?: { sinceMs?: number; limit?: number; dj?: string },
   ): Promise<DjChatMessage[]> {
     // Membership check: the account must be the room owner or a recorded member
     const memberRow = await this.db('rooms')
@@ -244,17 +249,19 @@ export class InMemoryChatMessageRepository implements ChatMessageRepository {
 
   async findByRoom(
     roomId: string,
-    options?: { sinceMs?: number; limit?: number },
+    options?: { sinceMs?: number; limit?: number; dj?: string },
   ): Promise<DjChatMessage[]> {
     const sinceMs = options?.sinceMs
     const limit = options?.limit ?? MAX_CHAT_MESSAGES_PER_ROOM
+    const dj = options?.dj
 
     return this.messages
       .filter(
         (m) =>
           m.roomId === roomId &&
           !m.deletedAt &&
-          (sinceMs === undefined || Date.parse(m.createdAt) >= sinceMs),
+          (sinceMs === undefined || Date.parse(m.createdAt) >= sinceMs) &&
+          (dj === undefined || m.dj === undefined || m.dj === null || m.dj === dj),
       )
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
       .slice(0, limit)
@@ -267,7 +274,7 @@ export class InMemoryChatMessageRepository implements ChatMessageRepository {
   async findForMember(
     roomId: string,
     accountId: string,
-    options?: { sinceMs?: number; limit?: number },
+    options?: { sinceMs?: number; limit?: number; dj?: string },
   ): Promise<DjChatMessage[]> {
     if (this.roomRepo) {
       const room = await this.roomRepo.findById(roomId)
