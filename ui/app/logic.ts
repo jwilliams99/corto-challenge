@@ -1,4 +1,10 @@
-import type { ConnectionStatus, PlaylistTrack, RoomTrack, CustomDj } from '@encore/contracts'
+import type {
+  ConnectionStatus,
+  PlaylistTrack,
+  RoomTrack,
+  CustomDj,
+  ListeningItem,
+} from '@encore/contracts'
 import { MAX_CUSTOM_DJS_PER_ACCOUNT, presetDjs } from '@encore/contracts'
 
 const authMessages: Record<string, string> = {
@@ -125,4 +131,17 @@ export function playlistTrackToRoomTrack(track: PlaylistTrack): RoomTrack {
 export function playlistSyncMessage(count: number): string {
   if (count === 0) return 'No playlists found on your Spotify account.'
   return `Synced ${count} playlist${count === 1 ? '' : 's'} from Spotify.`
+}
+
+export function dedupeRecentTracks(items: readonly ListeningItem[]): ListeningItem[] {
+  const seen = new Set<string>()
+  const result: ListeningItem[] = []
+  for (const item of items) {
+    const key = (item.title + '::' + item.artist).toLowerCase()
+    if (!seen.has(key)) {
+      seen.add(key)
+      result.push(item)
+    }
+  }
+  return result
 }

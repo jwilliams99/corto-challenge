@@ -28,7 +28,7 @@ const contentSecurityPolicy = [
   "script-src 'self' 'unsafe-inline' https://sdk.scdn.co",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self'",
-  "img-src 'self' data:",
+  "img-src 'self' data: https://i.scdn.co https://*.scdn.co https://*.spotifycdn.com",
   "connect-src 'self'",
   "media-src 'self' blob: https://p.scdn.co",
   'frame-src https://sdk.scdn.co',

@@ -37,6 +37,7 @@ export const roomTrackSchema = z
     previewUrl: z.string().url().nullable().optional(),
     durationMs: z.number().int().nonnegative().optional(),
     genre: z.string().min(1).max(64).nullable().optional(),
+    albumArtUrl: z.string().url().nullable().optional(),
   })
   .strict()
 export type RoomTrack = z.infer<typeof roomTrackSchema>
@@ -62,6 +63,23 @@ export const presetDjs = [
 export type PresetDj = (typeof presetDjs)[number]
 
 export const djNameSchema = z.string().trim().min(1).max(64)
+
+// A null target appends. Preserve the input reference when the position is unchanged.
+export function moveRequest(
+  ids: string[],
+  trackId: string,
+  beforeTrackId: string | null,
+): string[] | null {
+  const from = ids.indexOf(trackId)
+  const before = beforeTrackId === null ? ids.length : ids.indexOf(beforeTrackId)
+  if (from < 0 || before < 0 || from === before) return null
+  const to = before > from ? before - 1 : before
+  if (from === to) return ids
+  const next = ids.slice()
+  next.splice(from, 1)
+  next.splice(to, 0, trackId)
+  return next
+}
 export const roomSchema = z.object({ dj: djNameSchema, current: roomTrackSchema }).strict()
 export const changeSchema = z.object({ track: roomTrackSchema }).strict()
 export const changeSchemaWithRevision = changeSchema
@@ -162,6 +180,7 @@ export const resolvedSpotifyTrackSchema = z.object({
   artist: z.string().min(1).max(255),
   previewUrl: z.string().url().nullable().optional(),
   durationMs: z.number().int().nonnegative().optional(),
+  albumArtUrl: z.string().url().nullable().optional(),
 })
 export type ResolvedSpotifyTrack = z.infer<typeof resolvedSpotifyTrackSchema>
 
@@ -361,6 +380,7 @@ export const playbackEventKinds = [
   'request',
   'accept',
   'skip-suggestion',
+  'queue-move',
 ] as const
 export type PlaybackEventKind = (typeof playbackEventKinds)[number]
 export const playbackActorClasses = ['host', 'guest', 'dj'] as const
@@ -442,6 +462,7 @@ export const djChatMessageSchema = z
     text: z.string().min(1).max(MAX_CHAT_MESSAGE_LENGTH),
     mentions: z.array(z.string().min(1).max(64)).max(MAX_CHAT_MENTIONS),
     actionCard: djChatActionCardSchema.optional(),
+    dj: z.string().min(1).max(64).optional(),
     createdAt: z.string(),
   })
   .strict()

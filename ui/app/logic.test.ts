@@ -20,6 +20,7 @@ import {
   recommendationEvidenceLabel,
   recommendationSourceLabel,
   spotifyTrackUrl,
+  dedupeRecentTracks,
 } from './logic.ts'
 
 // Resolved real-track fixtures (MU0a): rooms carry playable Spotify tracks.
@@ -215,7 +216,31 @@ test('playlist tracks map into the real-track contract for room and queue seedin
 })
 
 test('playlist sync message reports honest bounded counts', () => {
-  assert.equal(playlistSyncMessage(1), 'Synced 1 playlist from Spotify.')
-  assert.equal(playlistSyncMessage(2), 'Synced 2 playlists from Spotify.')
   assert.equal(playlistSyncMessage(0), 'No playlists found on your Spotify account.')
+  assert.equal(playlistSyncMessage(1), 'Synced 1 playlist from Spotify.')
+  assert.equal(playlistSyncMessage(5), 'Synced 5 playlists from Spotify.')
+})
+
+test('dedupeRecentTracks removes duplicate tracks by title and artist, preserving newest order', () => {
+  const items = [
+    { id: '1', title: 'Enter Sandman - Remastered 2021', artist: 'Metallica' },
+    { id: '2', title: 'Last Resort', artist: 'Papa Roach' },
+    { id: '3', title: 'Enter Sandman - Remastered 2021', artist: 'Metallica' },
+    { id: '4', title: 'Chop Suey!', artist: 'System Of A Down' },
+    { id: '5', title: 'Bleed It Out', artist: 'Linkin Park' },
+    { id: '6', title: 'Chop Suey!', artist: 'System Of A Down' },
+    { id: '7', title: 'Can You Feel My Heart', artist: 'Bring Me The Horizon' },
+  ]
+  const deduped = dedupeRecentTracks(items)
+  assert.equal(deduped.length, 5)
+  assert.deepEqual(
+    deduped.map((t) => t.title),
+    [
+      'Enter Sandman - Remastered 2021',
+      'Last Resort',
+      'Chop Suey!',
+      'Bleed It Out',
+      'Can You Feel My Heart',
+    ],
+  )
 })

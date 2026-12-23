@@ -577,9 +577,9 @@ try {
   await hostPage.getByText('Your DJs').waitFor()
   await hostPage.getByRole('button', { name: 'Roxy', exact: true }).waitFor()
 
-  await hostPage.locator('nav').getByRole('button', { name: 'Listening', exact: true }).click()
+  await hostPage.locator('nav').getByRole('button', { name: 'Music', exact: true }).click()
   await hostPage.getByText('Spotify Song').waitFor()
-  await hostPage.getByText('Display only').waitFor()
+  await hostPage.getByText('Recent tracks').waitFor()
   await hostPage.getByLabel(/Share my recent listens/).check()
   await hostPage.getByRole('link', { name: 'Connect with MetaBrainz' }).click()
   await hostPage.getByText('ListenBrainz connected with AI sharing on.').waitFor()
@@ -859,7 +859,7 @@ try {
 
   // Phase 8 MU7: guest opts into room taste sharing; host reads consensus and queues.
   // MetaBrainz OAuth redirects away from the invite hash, so rejoin after connecting.
-  await guestPage.locator('nav').getByRole('button', { name: 'Listening', exact: true }).click()
+  await guestPage.locator('nav').getByRole('button', { name: 'Music', exact: true }).click()
   await guestPage.getByLabel(/Share my recent listens/).check()
   await guestPage.getByRole('link', { name: 'Connect with MetaBrainz' }).click()
   await guestPage.getByText('ListenBrainz connected with AI sharing on.').waitFor()
@@ -1083,7 +1083,7 @@ try {
   await demoPage.getByRole('button', { name: /Evaluator demo mode/ }).click()
   await demoPage.getByRole('button', { name: 'Listening room', exact: true }).waitFor()
   await demoPage.getByText('Evaluator Demo').waitFor()
-  await demoPage.locator('nav').getByRole('button', { name: 'Listening', exact: true }).click()
+  await demoPage.locator('nav').getByRole('button', { name: 'Music', exact: true }).click()
   await demoPage.getByText('Solar Echoes').waitFor()
   await demoPage.getByText('Connected as').getByText('evaluator-demo').waitFor()
   await demoPage.getByText('AI sharing on').waitFor()

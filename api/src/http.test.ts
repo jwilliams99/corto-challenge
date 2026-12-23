@@ -40,7 +40,7 @@ test('http adapter serves static files, security headers and API requests', asyn
     assert.equal(home.headers.get('cache-control'), 'no-store')
     assert.equal(
       home.headers.get('content-security-policy'),
-      "default-src 'self'; script-src 'self' 'unsafe-inline' https://sdk.scdn.co; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; media-src 'self' blob: https://p.scdn.co; frame-src https://sdk.scdn.co; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+      "default-src 'self'; script-src 'self' 'unsafe-inline' https://sdk.scdn.co; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://i.scdn.co https://*.scdn.co https://*.spotifycdn.com; connect-src 'self'; media-src 'self' blob: https://p.scdn.co; frame-src https://sdk.scdn.co; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
       'the SDK script, its embedded-player iframe and the preview-clip media host must be allowed while the parent page stays same-origin only (MU0b remediation; issue #163)',
     )
     assert.equal(

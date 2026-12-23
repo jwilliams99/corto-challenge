@@ -2901,6 +2901,121 @@ test('queue mutations reject stale revisions with 409 Conflict and suppress conc
   assert.equal(validBody.revision, 3)
 })
 
+test('DELETE /api/party/requests/:trackId removes track from queue and emits skip-suggestion telemetry', async () => {
+  const stack = setup()
+  const host = await signIn(stack, 'delete-host')
+  const room = await createRoom(stack, host.sessionCookie)
+
+  // Queue two tracks
+  await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: room.guest,
+      body: { track: sunTrack() },
+    }),
+  )
+  await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: room.guest,
+      body: { track: nightTrack() },
+    }),
+  )
+
+  const state1 = await (
+    await stack.api(makeRequest('/api/party', { cookie: host.sessionCookie, token: room.guest }))
+  ).json()
+  assert.deepEqual(state1.requests, ['sp-sun-1', 'sp-night-1'])
+
+  // Delete first track from queue
+  const delRes = await stack.api(
+    makeRequest('/api/party/requests/sp-sun-1', {
+      method: 'DELETE',
+      cookie: host.sessionCookie,
+      token: room.guest,
+    }),
+  )
+  assert.equal(delRes.status, 200)
+  const state2 = await delRes.json()
+  assert.deepEqual(state2.requests, ['sp-night-1'])
+
+  // Verify telemetry recorded
+  const telemetryRes = await stack.api(
+    makeRequest('/api/playback/events', { cookie: host.sessionCookie }),
+  )
+  assert.equal(telemetryRes.status, 200)
+  const events = (
+    (await telemetryRes.json()) as { events: Array<{ kind: string; trackId: string }> }
+  ).events
+  assert.ok(events.some((e) => e.kind === 'skip-suggestion' && e.trackId === 'sp-sun-1'))
+})
+
+test('queue and chat are scoped to active DJ persona', async () => {
+  const stack = setup()
+  const host = await signIn(stack, 'dj-scope-host')
+  const room = await createRoom(stack, host.sessionCookie, { dj: 'Roxy', current: realTrack() })
+
+  // Add track for Roxy
+  await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: room.guest,
+      body: { track: sunTrack() },
+    }),
+  )
+  const roxyState = await (
+    await stack.api(makeRequest('/api/party', { cookie: host.sessionCookie, token: room.guest }))
+  ).json()
+  assert.deepEqual(roxyState.requests, ['sp-sun-1'])
+
+  // Switch DJ to The Iron Tyrant
+  await stack.api(
+    makeRequest('/api/party/current', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: room.guest,
+      body: { current: realTrack(), dj: 'The Iron Tyrant', revision: roxyState.revision },
+    }),
+  )
+
+  const ironState = await (
+    await stack.api(makeRequest('/api/party', { cookie: host.sessionCookie, token: room.guest }))
+  ).json()
+  assert.equal(ironState.dj, 'The Iron Tyrant')
+  assert.deepEqual(ironState.requests, []) // Iron Tyrant queue starts empty
+
+  // Queue track for Iron Tyrant
+  await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: room.guest,
+      body: { track: metalTrack() },
+    }),
+  )
+  const ironUpdated = await (
+    await stack.api(makeRequest('/api/party', { cookie: host.sessionCookie, token: room.guest }))
+  ).json()
+  assert.deepEqual(ironUpdated.requests, ['sp-metal-1'])
+
+  // Switch back to Roxy
+  await stack.api(
+    makeRequest('/api/party/current', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: room.guest,
+      body: { current: realTrack(), dj: 'Roxy', revision: ironUpdated.revision },
+    }),
+  )
+  const roxyRestored = await (
+    await stack.api(makeRequest('/api/party', { cookie: host.sessionCookie, token: room.guest }))
+  ).json()
+  assert.deepEqual(roxyRestored.requests, ['sp-sun-1'])
+})
+
 test('first-time login seeds one editable custom DJ and PUT updates name and prompt', async () => {
   const stack = setup()
   const user = await signIn(stack, 'first-time-dj-user')
