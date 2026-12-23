@@ -14,6 +14,10 @@ Recording date: 2026-12-22 Australia/Sydney. This is the recording date, not an 
 
 Jason Williams replied “approved” in chat to the explicit request to approve the revised recovery plan presented at PR #288 head `ab93f3c1906364fbbe80c6622647614a671f4583`. This is plan approval only: it does not authorise merging PR #288, deployment, CI changes, PR closure, branch deletion or waiving or bypassing any gate. Prior approvals and deviations retain their recorded scope.
 
+## Current sequence
+
+Jason Williams approved the desktop and mobile DJ opener designs on 2026-12-22 13:27 Australia/Sydney. Following #288, [Encore UI](encore_ui.md) UI0 and UI1 precede P1.1. UI1 styles all current screens including existing room controls. Only presentation moves forward. Retain #284, #237 and #238 for functional reconciliation. Defer new controls, state and server behaviour to their approved owners. Resume P1.1 through P7.1 in the recorded order on updated main. See the deviations below for the local-only start exception.
+
 ## Pre-implementation gates
 
 ### Prior art and reuse
@@ -46,10 +50,10 @@ MU0 changes public Markdown only. Exclude private material and scan the diff. Fo
 ### Implementation steps
 
 - Step: P0.1 · MU0 · phase-0-MU0-plan
-- Status: 🔎 Under Review
+- Status: ⛔ Blocked on outstanding gate evidence after merge
 - Implementation action: Reconcile both plans, scope, approvals, dependencies, security and evidence in [PR #288](https://github.com/jwilliams99/corto-challenge/pull/288).
 - Verification action: Inspect chronology and documentation-only diff, scan, run npm run check and obtain fresh review. Behavioural red and browser suites do not apply to Markdown.
-- Evidence: Original ec185c5 and PR link 96ddac4. The [earlier verdict](https://github.com/jwilliams99/corto-challenge/pull/288#issuecomment-7931212173) covers 96ddac4 only. Revised head evidence pending on #288.
+- Evidence: Original ec185c5 and PR link 96ddac4. The [earlier verdict](https://github.com/jwilliams99/corto-challenge/pull/288#issuecomment-7931212173) covers 96ddac4 only. Head 81d30c4 merged as fb62a77 with an [owner comment](https://github.com/jwilliams99/corto-challenge/pull/288#issuecomment-7934176480). The [blocking review](https://github.com/jwilliams99/corto-challenge/pull/288#issuecomment-7933280332) covers ab93f3c. No fresh independent approval observed for the merged head. #291 remains open. Completion cannot be certified.
 
 ### Validation boundary
 
@@ -57,7 +61,7 @@ Verify both plans agree, each step has evidence fields and no implementation ent
 
 ### Merge boundary
 
-Merge #288 only through the common gates. Record the approved canonical scope before launching queue work.
+The #288 merge did not establish satisfaction of the common gates. Record the approved canonical scope before launching queue work.
 
 ## Phase 1 — queue controls
 
@@ -68,9 +72,9 @@ Merge #288 only through the common gates. Record the approved canonical scope be
 ### Implementation steps
 
 - Step: P1.1 · queue · phase-1-queue
-- Status: ⛔ Blocked pending #288 merge and phase approval
+- Status: ⛔ Blocked pending UI1 merge, refreshed queue baseline and phase approval
 - Implementation action: Replace #251 (f2b84ee) from current main. Address #257, #258, #259, #286 and #287. Preserve the architecture PDF, #253 panel removal and Open Highway guest journey. Extend the Listening page to start a party outside a room or queue only the selected valid recent play inside one. Keep title styling, artist underneath and action right. Validate bounded Spotify IDs (maximum 64) and URI consistency without inventing URIs. Require current revision and room lock for host removal in api/src/repositories/queue-repository.ts. Emit removal telemetry server-side only.
-- Verification action: Exercise API and repository races, stale upserts, duplicate no-ops, malformed and missing tracks, guest and outsider denial, cross-room attempts and forged browser events. Assert one removal event on success and none on rejection. Test guest requests, both selection paths, busy states, wrapping and alignment on desktop and mobile. Inspect both model requests for private history.
+- Verification action: Exercise API and repository races, stale upserts, duplicate no-ops, malformed and missing tracks, guest and outsider denial, cross-room attempts and forged browser events. Assert one removal event on success and none on rejection. Test guest requests, both selection paths, busy states, wrapping and alignment on desktop and mobile. Inspect both model requests for private history. Reuse the UI1 row treatment and verify all new controls in both layouts.
 - Evidence: Pending replacement PR, red and green commits, checks and review. #251 remains open with historical findings.
 
 ### Validation boundary
@@ -202,7 +206,7 @@ Merge dedicated continuity PR including test fixture and reconcile #276. No auto
 - Step: P7.1 · acceptance · read-only detached main
 - Status: ⛔ Blocked pending continuity merge and phase approval
 - Implementation action: Exercise the integrated build at exact merged main with separate authenticated host and invited guest browsers, isolated PostgreSQL and mocked providers. Record demonstration limitations.
-- Verification action: Run common suites and verify chat, suggestion, acceptance, reconnect, playback, follow-up, competing mutations and recovery. Distinguish any separately authorised live test from mocks. Review streaming and assistant restrictions and account eligibility before live use.
+- Verification action: Run common suites and verify chat, suggestion, acceptance, reconnect, playback, follow-up, competing mutations and recovery. Distinguish any separately authorised live test from mocks. Review streaming and assistant restrictions and account eligibility before live use. Compare all screens against the UI1 references in this read-only pass.
 - Evidence: Pending main SHA, commands, results, security and CI gaps, provider limitations and handover.
 
 ### Validation boundary
@@ -215,7 +219,7 @@ Read-only acceptance has no implementation branch or merge. Require separate app
 
 ## Deferred room work
 
-Preserve #284 (4913527), #237 and #238 outside this sequence. Retain the approved room design, Profile & DJs management, navigation, accessibility, chat merge, draft and typing behaviour, WebP serving and queue integration criteria. Reconcile DJ selection with phase 5 before rescheduling. The new opener mock awaits separate approval.
+Preserve #284 (4913527), #237 and #238 outside this sequence. Retain the approved room design, Profile & DJs management, navigation, accessibility, chat merge, draft and typing behaviour, WebP serving and queue integration criteria. Reconcile DJ selection with phase 5 before rescheduling. See [Current sequence](#current-sequence) for the approved presentation scope.
 
 ## Deviations
 
@@ -259,3 +263,25 @@ Preserve #284 (4913527), #237 and #238 outside this sequence. Retain the approve
 - Requires re-approval: yes
 - Re-approved by: Jason Williams for fixture scope
 - Re-approved date: 2026-12-22 12:31 Australia/Sydney
+
+### 2026-12-22 13:34 Australia/Sydney
+
+- Recorded by: Codex UI0 coordinator
+- Deviation: Insert UI0 documentation and UI1 presentation before P1.1.
+- Reason: Deliver the approved visual direction across current screens earlier.
+- Impact: Queue work waits for UI1. Existing recovery order, permissions and functional scope remain intact.
+- Remedy: Refresh the queue baseline after UI1 merges and compare all screens again at P7.1.
+- Requires re-approval: yes
+- Re-approved by: Jason Williams
+- Re-approved date: 2026-12-22 13:34 Australia/Sydney
+
+### 2026-12-22 13:35 Australia/Sydney
+
+- Recorded by: Codex UI0 coordinator
+- Deviation: Allow isolated local UI1 work before UI0 merges, only after a different-model independent reviewer posts a verdict on the current UI0 head with no unresolved plan defects.
+- Reason: CI is paused while the project stabilises locally.
+- Impact: Only the local UI1 start changes. Queue work remains paused. Missing CI, #291 and outstanding approvals still block merge.
+- Remedy: Coordinate with the queue owner and refresh pre-implementation gates on fresh main. Keep UI1 local. Before any UI1 push or PR, require UI0 merge, refresh from merged main and rerun all checks including browser tests. Retain every merge gate. No workflow dispatch or deployment.
+- Requires re-approval: yes
+- Re-approved by: Jason Williams
+- Re-approved date: 2026-12-22 13:35 Australia/Sydney
