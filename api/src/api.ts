@@ -32,6 +32,8 @@ import {
   presetDjs,
   recommendationSchema,
   roomSchema,
+  roomTrackSchema,
+  rotationInputSchema,
   updateCurrentSchema,
   updateDjInputSchema,
   djTrackEventSchema,
@@ -76,6 +78,7 @@ import {
   listenbrainzRecent,
   providerPolicy,
   resolveSpotifyTrack,
+  searchRotation,
   SpotifyInsufficientScopeError,
   spotifyPlaylists,
   spotifyRecent,
@@ -1379,6 +1382,28 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     ) {
       const deleted = await chatMessageRepo.deleteByAccountInRoom(room.id, account.id)
       return Response.json({ deleted })
+    }
+    if (req.method === 'POST' && path === '/api/party/rotation') {
+      if (!isHost) return error(403, 'Host access required')
+      const input = rotationInputSchema.safeParse(await readJson(req))
+      if (!input.success) return error(400, 'Invalid rotation')
+      if (isDemoAccount(account)) return Response.json({ track: null })
+      const token = await auth.accessToken(req)
+      if (!token) return error(502, 'Spotify access unavailable')
+      const muted = await mutedTrackRepo.findActiveMuted(account.id, now)
+      const excluded = new Set([room.currentTrack, ...muted.map((t) => t.trackId)])
+      try {
+        const result = await searchRotation(
+          token,
+          input.data.genre,
+          input.data.offset,
+          excluded,
+          fetcher,
+        )
+        return Response.json({ track: result ? roomTrackSchema.parse(result) : null })
+      } catch {
+        return error(502, 'Genre search unavailable')
+      }
     }
     if (req.method === 'POST' && path === '/api/party/current') {
       if (!isHost) return error(403, 'Host access required')

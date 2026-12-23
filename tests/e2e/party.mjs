@@ -38,6 +38,7 @@ const authFetcher = async (input, init) => {
 }
 
 let modelBody = ''
+let rotationAvailable = false
 let lastPlayUrl = ''
 let demoTokenRefusals = 0
 const apiFetcher = async (input, init) => {
@@ -112,6 +113,22 @@ const apiFetcher = async (input, init) => {
   }
   if (url.startsWith('https://api.spotify.com/v1/search')) {
     const q = new URL(url).searchParams.get('q') ?? ''
+    if (q.startsWith('genre:'))
+      return json({
+        tracks: {
+          items: rotationAvailable
+            ? [
+                {
+                  id: 'continuity',
+                  uri: 'spotify:track:continuity',
+                  name: 'Continuity',
+                  artists: [{ name: 'Band' }],
+                  duration_ms: 180000,
+                },
+              ]
+            : [],
+        },
+      })
     if (q.includes('Red Lights')) {
       return json({
         tracks: {
@@ -481,7 +498,8 @@ async function mockSpotify(context, code, outcome = 'approve') {
 // (CSP media-src now allow-lists https://p.scdn.co — issue #163).
 function silentWav() {
   const sampleRate = 8000
-  const data = Buffer.alloc(1600)
+  // Match a 30-second preview so natural completion follows the control checks.
+  const data = Buffer.alloc(sampleRate * 2 * 30)
   const header = Buffer.alloc(44)
   header.write('RIFF', 0)
   header.writeUInt32LE(36 + data.length, 4)
@@ -755,7 +773,7 @@ try {
   // Phase 8 MU3: find another connection from the current room track without
   // mutating the queue. Next connection excludes the visited linkKey.
   const heroBeforeConnection = await hostPage.locator('.hero h1').innerText()
-  const queueBeforeConnection = await hostPage.locator('.queue').innerText()
+  const queueBeforeConnection = await hostPage.locator('.queue .track').allTextContents()
   await hostPage.getByRole('button', { name: 'Find another connection' }).click()
   await hostPage.locator('.connection-card').waitFor()
   await hostPage.locator('.connection-card h3').getByText('Red Lights').waitFor()
@@ -777,8 +795,8 @@ try {
     heroBeforeConnection,
     'viewing a connection must not change the current room track',
   )
-  assert.equal(
-    await hostPage.locator('.queue').innerText(),
+  assert.deepEqual(
+    await hostPage.locator('.queue .track').allTextContents(),
     queueBeforeConnection,
     'viewing a connection must not mutate the room queue',
   )
@@ -994,6 +1012,22 @@ try {
   await hostPage.getByText(/0 \/ 3 DJ slots used/).waitFor()
   await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
   await hostPage.locator('.hero h1').getByText('Open Highway').waitFor()
+
+  // A queued listener request takes precedence. After natural completion the
+  // next DJ pick should already be queued while the new song is still playing.
+  rotationAvailable = true
+  await hostPage.evaluate(() => {
+    const player = window.__encorePlayer
+    const state = {
+      duration: 205000,
+      track_window: { current_track: { uri: 'spotify:track:sp-road-1' } },
+    }
+    player.emit('player_state_changed', { ...state, paused: false, position: 204900 })
+    player.emit('player_state_changed', { ...state, paused: true, position: 0 })
+  })
+  await hostPage.locator('.hero h1').getByText('Sun Room').waitFor({ timeout: 5000 })
+  await hostPage.locator('.queue .track').getByText('Continuity').waitFor({ timeout: 5000 })
+  await guestPage.locator('.hero h1').getByText('Sun Room').waitFor()
 
   // MU0b: a pre-scope-expansion session gets honest labelling and a re-consent prompt,
   // and room exit disposes the SDK device cleanly.

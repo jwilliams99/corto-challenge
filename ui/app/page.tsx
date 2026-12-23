@@ -2,6 +2,7 @@
 import { useEffect, useState, useRef } from 'react'
 import {
   features,
+  rotationGenres as genres,
   previewSchema,
   presetDjs,
   MAX_CUSTOM_DJS_PER_ACCOUNT,
@@ -43,6 +44,7 @@ import {
   cancelAnnouncement,
   executeQueueTransition,
 } from './announcements'
+import { type RotationMemory, rotation, trackCompletion } from './continuity'
 import { ChatPane } from './chat-pane'
 import {
   authMessage,
@@ -226,7 +228,22 @@ export default function Home() {
     if (!activeKeys || !target) return
     void emitPlaybackEvent(activeKeys, kind, target)
   }
+  const [rotationStatus, setRotationStatus] = useState('')
+  // The SDK can report playing before the HTTP play request resolves.
+  const initialState = useRef<unknown>(null)
+  const playbackGeneration = useRef(0)
+  const sdkState = useRef<((value: unknown) => void) | null>(null)
+  const preparing = useRef<Promise<void> | null>(null)
+  const cursors = useRef(new Map<string, RotationMemory>())
+  const [preferences, setPreferences] = useState<Record<string, string>>({})
   const activeDj = party?.dj ?? selectedDj
+  const personalDj = customDjs.find((d) => d.name === activeDj)
+  const preferenceKey = JSON.stringify([user?.id, personalDj?.id ?? activeDj])
+  const style =
+    preferences[preferenceKey] ||
+    personalDj?.style ||
+    presetDjs.find((d) => d.dj === activeDj)?.style ||
+    'dance'
   const currentTrack = party?.currentTrack ?? null
   const requestTracks = party?.requestTracks ?? []
   const recommendedTrack = recommendation?.track
@@ -279,7 +296,9 @@ export default function Home() {
       try {
         const room = await call<Party>('party', { guest: keys!.guest })
         if (!active) return
-        update(room)
+        update((previous) =>
+          previous?.id === room.id && previous.revision > room.revision ? previous : room,
+        )
       } catch {
         if (active) tell('Party unavailable. The invitation may have expired.')
       }
@@ -300,7 +319,13 @@ export default function Home() {
     if (session !== 'signed-in' || !keys?.host) return
     let handle: SpotifyPlayerHandle | null = null
     let cancelled = false
-    void connectSpotifyPlayer().then((connected) => {
+    void connectSpotifyPlayer({
+      onStateChange: (state) => {
+        if (cancelled) return
+        if (sdkState.current) sdkState.current(state)
+        else initialState.current = state
+      },
+    }).then((connected) => {
       if (cancelled) {
         connected?.disconnect()
         return
@@ -442,7 +467,99 @@ export default function Home() {
     }
   }, [session, tab])
 
+  // Prepare only an empty queue, keeping an existing member request first.
+  useEffect(() => {
+    const session = playbackRef.current
+    if (
+      !keys?.host ||
+      !party ||
+      !playing ||
+      !session?.pause ||
+      party.requests.length ||
+      party.current !== lastPlayedTrackId.current
+    )
+      return
+    let cancelled = false
+    const room = party
+    setRotationStatus('Preparing the next song…')
+    const active = () =>
+      !cancelled &&
+      playbackRef.current === session &&
+      partyRef.current?.revision === room.revision &&
+      keysRef.current === keys
+    const prepare = async () => {
+      const pick = rotation(style, cursors.current.get(preferenceKey))
+      const { track } = await call<{ track: RoomTrack | null }>('party/rotation', keys, pick)
+      if (!active()) return
+      if (track && track.id !== room.current) {
+        const queued = await call<Party>('party/requests', keys, { track, revision: room.revision })
+        if (active()) {
+          cursors.current.set(preferenceKey, pick)
+          partyRef.current = queued
+          update(queued)
+        }
+        return
+      }
+      if (active())
+        setRotationStatus('No matching DJ pick was available. Add a request to keep music playing.')
+    }
+    preparing.current = prepare().catch(() => {
+      if (active()) setRotationStatus('Could not prepare the next song. Check the queue.')
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [keys, party?.id, party?.revision, playing, style, preferenceKey])
+
+  async function advance(session: PlaybackResult, trackId: string) {
+    const roomKeys = keysRef.current
+    const generation = queueGeneration.current
+    const active = () =>
+      playbackRef.current === session &&
+      roomKeys === keysRef.current &&
+      generation === queueGeneration.current
+    if (!active()) return
+    if (!roomKeys?.host) {
+      stopPlayback()
+      setPlaybackStatus('Preview finished.')
+      return
+    }
+    try {
+      await preparing.current
+      if (!active()) return
+      const room = await call<Party>('party', roomKeys)
+      if (!active()) return
+      const next = room.requestTracks[0]
+      if (room.current !== trackId || !next || next.id !== room.requests[0]) {
+        stopPlayback()
+        setPlaybackStatus('Playback finished. Check the queue.')
+        return
+      }
+      const updated = await call<Party>('party/current', roomKeys, {
+        dj: room.dj,
+        current: next,
+        revision: room.revision,
+      })
+      if (!active()) return
+      if (updated.current !== next.id || !updated.currentTrack)
+        throw new Error('Unexpected current track')
+      partyRef.current = updated
+      update(updated)
+      setRecommendation(undefined)
+      await playTrack(updated.currentTrack, false)
+    } catch {
+      if (active()) {
+        stopPlayback()
+        setPlaybackStatus('Could not advance. Check the room and press Play.')
+      }
+    }
+  }
+
   function stopPlayback() {
+    playbackGeneration.current++
+    initialState.current = null
+    sdkState.current = null
+    preparing.current = null
     trackPlaybackStop.current?.()
     trackPlaybackStop.current = null
     playbackRef.current = null
@@ -465,8 +582,23 @@ export default function Home() {
 
   // Wires the transport state for an active playback session. Only sessions
   // exposing pause/resume/setVolume are controllable — demo playback is not.
-  function applyPlaybackResult(result: PlaybackResult, trackId: string) {
+  function applyPlaybackResult(result: PlaybackResult, track: RoomTrack) {
+    const trackId = track.id
     playbackRef.current = result
+    let completed = false
+    const finish = () => {
+      if (completed || playbackRef.current !== result) return
+      completed = true
+      void advance(result, trackId)
+    }
+    result.onEnded?.(finish)
+    if (result.mode === 'spotify-sdk' && result.playing && keysRef.current?.host) {
+      const ended = trackCompletion(track.uri)
+      sdkState.current = (state) => {
+        if (ended(state)) finish()
+      }
+      sdkState.current(initialState.current)
+    }
     lastPlayedTrackId.current = trackId
     trackPlaybackStop.current = result.stop ?? null
     setPlaying(result.playing)
@@ -485,12 +617,17 @@ export default function Home() {
     stopPlayback()
     setPlaybackStatus('Starting playback…')
     try {
+      const playbackId = playbackGeneration.current
       const result = await initiateTrackPlayback({
         uri: track.uri,
         previewUrl: track.previewUrl,
         deviceId: spotifyDeviceId.current,
       })
-      applyPlaybackResult(result, track.id)
+      if (playbackId !== playbackGeneration.current) {
+        if (!playbackRef.current || result.mode === 'audio-preview') result.stop?.()
+        return
+      }
+      applyPlaybackResult(result, track)
       if (result.playing && emitPlay) emitManipulation('play', track.id)
     } catch {
       setPlaybackStatus('')
@@ -507,7 +644,7 @@ export default function Home() {
     stopPlayback()
     setPlaybackStatus('Starting playback…')
     const result = await initiatePreviewPlayback(track.previewUrl)
-    applyPlaybackResult(result, track.id)
+    applyPlaybackResult(result, track)
     if (result.playing) emitManipulation('play', track.id)
   }
 
@@ -1950,7 +2087,7 @@ export default function Home() {
                               if (result.success && result.playback) {
                                 // Transport state follows the transition; no 'play'
                                 // telemetry here — the server records 'accept'.
-                                applyPlaybackResult(result.playback, recommendedTrack.id)
+                                applyPlaybackResult(result.playback, recommendedTrack)
                               }
                             } finally {
                               setIsAnnouncing(false)
@@ -1972,6 +2109,22 @@ export default function Home() {
                 <h3>{guest ? 'Make a request' : 'Up next'}</h3>
                 <small>{requestTracks.length} tracks</small>
               </div>
+              {!guest && party && (
+                <label>
+                  DJ rotation
+                  <select
+                    value={preferences[preferenceKey] ?? ''}
+                    onChange={(event) =>
+                      setPreferences({ ...preferences, [preferenceKey]: event.target.value })
+                    }
+                  >
+                    <option value="">Follow DJ style</option>
+                    {genres.map((genre) => (
+                      <option key={genre}>{genre}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {guest && party && (
                 <div className="dj-create-form">
                   <label>
@@ -2002,6 +2155,9 @@ export default function Home() {
                     {requestBusy ? 'Resolving…' : 'Request +'}
                   </button>
                 </div>
+              )}
+              {!guest && playing && !requestTracks.length && rotationStatus && (
+                <p role="status">{rotationStatus}</p>
               )}
               {requestTracks.map((track, i) => (
                 <button

@@ -716,3 +716,36 @@ export const roomConsensusSchema = z
   })
   .strict()
 export type RoomConsensus = z.infer<typeof roomConsensusSchema>
+
+export const ROTATION_WINDOW = 100
+export const rotationGenres = [
+  'disco',
+  'metal',
+  'downtempo',
+  'rock',
+  'dance',
+  'pop',
+  'hip hop',
+  'jazz',
+  'soul',
+  'country',
+  'classical',
+  'electronic',
+  'reggae',
+  'indie',
+  'blues',
+  'funk',
+  'punk',
+  'house',
+  'techno',
+] as const
+export const rotationInputSchema = z
+  .object({
+    genre: z.enum(rotationGenres),
+    offset: z
+      .number()
+      .int()
+      .min(0)
+      .max(ROTATION_WINDOW - 1),
+  })
+  .strict()
