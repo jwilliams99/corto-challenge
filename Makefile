@@ -48,6 +48,9 @@ scan-secrets:
 ## scan-duplication: Run jscpd structural duplication scanner
 scan-duplication:
 	@npm run scan:duplication
+
+## help: Display this help message
+help:
 	@printf "  $(CYAN)$(BOLD)🎵 Encore — Local Stack Management$(RESET)\n\n"
 	@printf "  $(BOLD)Usage:$(RESET) make $(GREEN)<command>$(RESET) $(MAGENTA)[service]$(RESET)\n\n"
 	@printf "  $(YELLOW)$(BOLD)🚀 Stack & Service Lifecycle$(RESET)\n"
@@ -203,7 +206,7 @@ status:
 	@printf "$(BOLD)Stack Health & Readiness:$(RESET)\n"
 	@docker compose ps
 	@printf "\n$(BOLD)Application Health Check (/api/health):$(RESET)\n"
-	@curl -fsS http://127.0.0.1:3000/api/health 2>/dev/null && printf "  $(GREEN)✓ Encore HTTP endpoint responding (200 OK)$(RESET)\n" || printf "  $(YELLOW)⚠ Encore HTTP endpoint unreachable or starting up$(RESET)\n"
+	@curl -fsS http://127.0.0.1:3000/api/health 2>/dev/null && printf "  $(GREEN)✓ Encore HTTP endpoint responding (200 OK)$(RESET)\n" || printf "  $(YELLOW)⚠ Encore HTTP endpoint unreachable (container stopped or starting up — run 'make up' to start)$(RESET)\n"
 	@printf "\n$(BOLD)PostgreSQL Readiness:$(RESET)\n"
 	@docker compose exec postgres pg_isready -U encore -d encore 2>/dev/null && printf "  $(GREEN)✓ PostgreSQL accepting connections$(RESET)\n" || printf "  $(YELLOW)⚠ PostgreSQL not accepting connections$(RESET)\n"
 
@@ -232,10 +235,6 @@ clean:
 	@printf "$(CYAN)Cleaning local build caches...$(RESET)\n"
 	@rm -rf ui/.next ui/out
 	@printf "$(GREEN)✓ Clean complete$(RESET)\n"
-
-## check: Run format check, typecheck, unit/integration tests, and build
-check:
-	@npm run check
 
 ## test: Run unit and integration tests
 test:

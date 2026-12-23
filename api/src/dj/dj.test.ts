@@ -1080,3 +1080,48 @@ test('unresolved suggestions ask for clarification without announcing a differen
   assert.equal(reply?.actionCard, undefined)
   assert.match(reply?.text ?? '', /version/i)
 })
+
+test('running_order resolves suggested tracks against Spotify when not already in candidates', async () => {
+  const engine = createConversationalDjEngine({
+    openRouter: { apiKey: 'k', model: 'm' },
+    resolveTrack: async (title, artist) => ({
+      id: 'sp-resolved-1',
+      provider: 'spotify',
+      uri: 'spotify:track:sp-resolved-1',
+      title,
+      artist,
+      durationMs: 200000,
+      previewUrl: null,
+    }),
+    fetcher: async () =>
+      chat(
+        JSON.stringify({
+          reply: 'Here is a fresh selection',
+          adaptation: {
+            type: 'running_order',
+            tracks: [{ title: 'Doomswitch', artist: 'Make Them Suffer' }],
+            reason: 'Heavy metalcore vibe',
+          },
+        }),
+      ),
+  })
+  const reply = await engine.handleMessage({
+    djName: 'Roxy',
+    humansPresent: 1,
+    message: {
+      id: 'question',
+      sender: 'human',
+      roomId: 'room',
+      senderId: 'host',
+      senderName: 'Host',
+      createdAt: new Date().toISOString(),
+      text: '@Roxy give me some UK metalcore',
+      mentions: ['Roxy'],
+    },
+    candidates: [disco],
+    currentTrack: disco,
+  })
+  assert.ok(reply?.actionCard)
+  assert.equal(reply.actionCard.type, 'running_order')
+  assert.equal(reply.actionCard.tracks[0].title, 'Doomswitch')
+})

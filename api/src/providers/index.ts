@@ -135,6 +135,7 @@ export async function resolveSpotifyTrack(
   title: string,
   artist: string,
   fetcher: typeof fetch = fetch,
+  options: { lenient?: boolean } = {},
 ): Promise<ResolvedSpotifyTrack | null> {
   const search = async (q: string) => {
     const query = encodeURIComponent(q)
@@ -175,8 +176,11 @@ export async function resolveSpotifyTrack(
           ambiguous = false
         } else if (score && score === best && track.id !== item?.id) {
           const isrc = item?.external_ids?.isrc
-          if (!isrc || track.external_ids?.isrc !== isrc || track.explicit !== item?.explicit)
-            ambiguous = true
+          if (!isrc || track.external_ids?.isrc !== isrc || track.explicit !== item?.explicit) {
+            if (!options.lenient) {
+              ambiguous = true
+            }
+          }
         }
       }
       if (ambiguous) return null
