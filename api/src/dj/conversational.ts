@@ -428,11 +428,18 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
           if (item.id && candidateMap.has(item.id)) {
             resolvedList.push(candidateMap.get(item.id)!)
           } else if (item.title && item.artist) {
-            const found = (input.candidates ?? []).find(
+            let found = (input.candidates ?? []).find(
               (c) =>
                 c.title.toLowerCase() === item.title!.toLowerCase() &&
                 c.artist.toLowerCase() === item.artist!.toLowerCase(),
             )
+            if (!found && resolveTrack) {
+              try {
+                found = (await resolveTrack(item.title, item.artist)) ?? undefined
+              } catch {
+                found = undefined
+              }
+            }
             if (found) resolvedList.push(found)
           }
         }

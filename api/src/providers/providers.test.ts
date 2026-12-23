@@ -455,3 +455,24 @@ test('opener treats reissues sharing an ISRC as one recording but separates expl
     null,
   )
 })
+
+test('resolveSpotifyTrack with lenient mode resolves multi-edition recordings instead of rejecting as ambiguous', async () => {
+  const clean = {
+    ...recording('Doomswitch', 'Make Them Suffer', 'clean-id'),
+    external_ids: { isrc: 'AUNCC2200059' },
+    explicit: false,
+  }
+  const explicit = {
+    ...recording('Doomswitch', 'Make Them Suffer', 'explicit-id'),
+    external_ids: { isrc: 'AUNCC2200059' },
+    explicit: true,
+  }
+  const res = await resolveSpotifyTrack(
+    'token',
+    'Doomswitch',
+    'Make Them Suffer',
+    async () => json({ tracks: { items: [clean, explicit] } }),
+    { lenient: true },
+  )
+  assert.equal(res?.id, 'clean-id')
+})
