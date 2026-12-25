@@ -8,6 +8,7 @@ This is the **MySubscriptions take-home project**. Phase 1 foundation work is im
 
 1. Sign in with Spotify. Encore opens your most recent listening room or creates an empty one. The player, DJ chat and queue are available before you choose a song.
 2. Chat with the DJ or enter a song title and artist. **Add to queue** saves a request for the selected DJ. If no song is selected, the player shows the first queued song. Press **Play** to start it directly, or use **Next** or **Set opener** to select a song without starting audio. Adding a song, opening the room or reloading it never starts playback.
+   While music plays, the DJ keeps five songs queued (`dj.queueDepth`, from 1 to 20). People's requests always go ahead of the DJ's picks, and when a song ends the next one starts automatically.
 3. Use **Invite friends** to share the room. Guests sign in to request songs and chat. They can play available previews on their own devices; only the host can reorder the queue or change the room track.
 4. In **Music**, inspect display-only Spotify recent plays or connect MetaBrainz and opt in to sharing ListenBrainz listens as DJ evidence. The host can ask for a recommendation. The API checks the proposed track and evidence IDs and falls back to fair rotation when possible.
 5. **Evaluator demo mode** uses sample listening data and simulated playback without third-party credentials.
@@ -87,6 +88,8 @@ The server reads every setting through one validated, read-only interface (`conf
 3. Environment variables. Each setting maps to `ENCORE_` plus its key path in upper snake case; for example, `chat.presenceGraceMs` becomes `ENCORE_CHAT_PRESENCE_GRACE_MS`. The existing names (`HOST`, `PORT`, `POSTGRES_*`, `SPOTIFY_*`, `OPENROUTER_*` and so on) keep working.
 
 Secrets and database settings come from the environment only; the server refuses to start if the file contains them. Unknown keys and invalid values also stop startup, with an error that names the setting and where it came from, but never its value. The startup log lists which file and variables applied. Changes take effect on restart.
+
+`dj.queueDepth` (default 5, at most 20; `ENCORE_DJ_QUEUE_DEPTH`) sets how many songs the DJ keeps queued behind people's requests.
 
 Per-account limits (active rooms, custom DJs, chat, DJ and player-token rates, and playlist evidence) are grouped into tiers. Every account currently uses `defaultTier` (`free`). A tier can tighten a limit but never exceed what the database enforces; for example, `maxCustomDjs` cannot exceed 20. Schema-bound limits such as message, prompt and title lengths, and playlist sizes, are deliberately not configurable: raising one needs a migration, and a test checks every bounded column against its validation limit.
 

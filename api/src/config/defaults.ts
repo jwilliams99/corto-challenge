@@ -1,6 +1,7 @@
 import {
   CHAT_MESSAGE_RETENTION_MS,
   CHAT_RATE_LIMIT_PER_MINUTE,
+  DEFAULT_DJ_QUEUE_DEPTH,
   DJ_INFERENCE_RATE_LIMIT_PER_ROOM_PER_MINUTE,
   DJ_INFERENCE_RATE_LIMIT_PER_USER_PER_MINUTE,
   INVITATION_TTL_MS,
@@ -62,6 +63,7 @@ export function defaultConfig(): EncoreConfig {
       operatorPrompt: '',
       openRouterTimeoutMs: OPENROUTER_TIMEOUT_MS,
       playlistEvidenceEnabled: false,
+      queueDepth: DEFAULT_DJ_QUEUE_DEPTH,
     },
     providers: {
       timeoutMs: PROVIDER_TIMEOUT_MS,

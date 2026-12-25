@@ -22,6 +22,7 @@ import {
   type TrackConnection,
   type PlaybackEventKind,
   type RoomConsensus,
+  DEFAULT_DJ_QUEUE_DEPTH,
 } from '@encore/contracts'
 import {
   connectSpotifyPlayer,
@@ -551,7 +552,10 @@ export default function Home() {
     }
   }, [session, tab])
 
-  // Prepare only an empty queue, keeping an existing member request first.
+  // Keep the DJ's songs queued: while playing, add one DJ pick at a time until
+  // the queue holds the server's queueDepth. Each pick changes the room
+  // revision, which runs this effect again for the next. The server queues
+  // people's requests ahead of DJ picks.
   useEffect(() => {
     const session = playbackRef.current
     if (
@@ -559,7 +563,7 @@ export default function Home() {
       !party ||
       !playing ||
       !session?.pause ||
-      party.requests.length ||
+      party.requests.length >= (party.queueDepth ?? DEFAULT_DJ_QUEUE_DEPTH) ||
       party.current !== lastPlayedTrackId.current
     )
       return
@@ -575,10 +579,11 @@ export default function Home() {
       const pick = rotation(style, cursors.current.get(preferenceKey))
       const { track } = await call<{ track: RoomTrack | null }>('party/rotation', room.id, pick)
       if (!active()) return
-      if (track && track.id !== room.current) {
+      if (track && track.id !== room.current && !room.requests.includes(track.id)) {
         const queued = await call<Party>('party/requests', room.id, {
           track,
           revision: room.revision,
+          djPick: true,
         })
         if (active() && applyRoom(queued)) cursors.current.set(preferenceKey, pick)
         return

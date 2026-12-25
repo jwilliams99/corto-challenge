@@ -36,6 +36,7 @@
 #   operatorPrompt: ''                # platform layer, at most 4000 characters; or ENCORE_OPERATOR_PROMPT
 #   openRouterTimeoutMs: 15000
 #   playlistEvidenceEnabled: false    # global kill-switch; or ENCORE_PLAYLIST_EVIDENCE_ENABLED
+#   queueDepth: 5                     # songs the DJ keeps queued behind requests, 1 to 20
 
 # providers:
 #   timeoutMs: 10000

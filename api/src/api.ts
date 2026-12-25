@@ -458,6 +458,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         .filter((record): record is RoomTrackRecord => !!record)
         .map(toRoomTrack),
       revision: currentRoom.revision,
+      queueDepth: config().dj.queueDepth,
     })
   }
   // Explicit selectors must agree. A malformed or expired invite is not a
@@ -1370,6 +1371,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       const muted = await mutedTrackRepo.findActiveMuted(account.id, now)
       const excluded = new Set(muted.map((t) => t.trackId))
       if (room.currentTrack) excluded.add(room.currentTrack)
+      // The DJ keeps several songs queued; never pick one already waiting.
+      for (const queued of await queueRepo.getRequests(room.id, room.dj)) excluded.add(queued)
       try {
         const result = await searchRotation(
           token,
@@ -1450,12 +1453,15 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (parsed.data.revision !== undefined && parsed.data.revision !== room.revision) {
         return error(409, 'Queue revision conflict')
       }
+      if (parsed.data.djPick && !isHost) return error(403, 'Host access required')
       try {
         await roomTrackRepo.upsert(room.id, parsed.data.track, 'request', account.id)
+        // A DJ pick is nobody's request (added_by null) and queues behind
+        // people's requests; see QueueRepository.addTrack.
         const result = await queueRepo.addTrack(
           room.id,
           parsed.data.track.id,
-          account.id,
+          parsed.data.djPick ? undefined : account.id,
           parsed.data.revision,
           room.dj,
         )

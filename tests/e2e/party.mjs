@@ -52,6 +52,8 @@ async function expectCover(page, url) {
 
 let modelBody = ''
 let rotationAvailable = false
+// A pool of distinct DJ picks, so the host can keep several songs queued.
+let rotationPool = false
 let lastPlayUrl = ''
 let playRequests = 0
 const redCover = 'https://i.scdn.co/image/red'
@@ -129,6 +131,20 @@ const apiFetcher = async (input, init) => {
   }
   if (url.startsWith('https://api.spotify.com/v1/search')) {
     const q = new URL(url).searchParams.get('q') ?? ''
+    if (q.startsWith('genre:') && rotationPool) {
+      const offset = Number(new URL(url).searchParams.get('offset') ?? 0)
+      return json({
+        tracks: {
+          items: [0, 1, 2, 3, 4].map((i) => ({
+            id: `pool-${offset + i}`,
+            uri: `spotify:track:pool-${offset + i}`,
+            name: `DJ Pick ${offset + i}`,
+            artists: [{ name: 'Band' }],
+            duration_ms: 180000,
+          })),
+        },
+      })
+    }
     if (q.startsWith('genre:'))
       return json({
         tracks: {
@@ -1459,6 +1475,7 @@ try {
   assert.match(await upNext.nth(0).innerText(), /You Suffer\s*Napalm Death/)
   assert.match(await upNext.nth(1).innerText(), /You Suffer Pt\. 2/)
   const playsBeforeShortSongs = playRequests
+  rotationPool = true
   const playOf = (uri, timeout) =>
     hostPage.waitForRequest(
       (request) =>
@@ -1489,10 +1506,54 @@ try {
   await hostPage.evaluate((uri) => window.__encorePlayer.playSparse(uri, 4933), youSuffer)
   await secondShort
   await hostPage.locator('.hero h1').getByText('You Suffer Pt. 2').waitFor()
-  // Pt. 2 ends with nothing queued: playback stops cleanly, without replaying.
+
+  // While songs play, the DJ keeps queueDepth songs queued (default 5),
+  // adding one pick at a time behind the host's requests and never repeating
+  // a queued song.
+  const queueLength = () => upNext.count()
+  await hostPage.waitForFunction(
+    () => document.querySelectorAll('.queue .track').length === 5,
+    null,
+    {
+      timeout: 10000,
+    },
+  )
+  await hostPage.waitForTimeout(1000)
+  assert.equal(await queueLength(), 5, 'the DJ stops at the queue depth')
+  const picks = await upNext.allInnerTexts()
+  assert.equal(new Set(picks).size, 5, 'five different DJ picks')
+  assert.ok(picks.every((text) => /DJ Pick/.test(text)))
+  // A listener's request goes ahead of every DJ pick.
+  const requestStatus = await guestPage.evaluate(async (id) => {
+    const response = await fetch(`/api/party/requests?room=${encodeURIComponent(id)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        track: {
+          id: 'sp-red-1',
+          uri: 'spotify:track:sp-red-1',
+          provider: 'spotify',
+          title: 'Red Lights',
+          artist: 'The Afterhours',
+          previewUrl: null,
+          durationMs: 210000,
+        },
+      }),
+    })
+    return response.status
+  }, reordered.id)
+  assert.equal(requestStatus, 200, 'the guest request is accepted')
+  await hostPage.waitForFunction(() => document.querySelectorAll('.queue .track').length === 6)
+  assert.match(await upNext.nth(0).innerText(), /Red Lights/)
+  assert.match(await upNext.nth(1).innerText(), /DJ Pick/)
+  rotationPool = false
+
+  // Pt. 2 ends and the listener's request plays next, ahead of the DJ picks.
+  const redNext = playOf('spotify:track:sp-red-1', 25000)
   await hostPage.evaluate((uri) => window.__encorePlayer.playLive(uri, 14200), youSufferPt2)
-  await hostPage.getByText('Playback finished. Check the queue.').waitFor({ timeout: 25000 })
-  assert.equal(playRequests, playsBeforeShortSongs + 2, 'each short song started exactly once')
+  await redNext
+  await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
+  assert.equal(playRequests, playsBeforeShortSongs + 3, 'each song started exactly once')
 
   // MU0b: a pre-scope-expansion session gets honest labelling and a re-consent prompt,
   // and room exit disposes the SDK device cleanly.
