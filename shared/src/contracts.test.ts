@@ -20,6 +20,9 @@ import {
   playSpotifyInputSchema,
   roomSchema,
   roomTrackSchema,
+  playlistTrackSchema,
+  MAX_TRACK_URI_LENGTH,
+  MAX_PREVIEW_URL_LENGTH,
   updateCurrentSchema,
   updateDjInputSchema,
   usernameSchema,
@@ -86,6 +89,16 @@ test('room track schema accepts resolved real tracks and rejects everything else
   )
   assert.equal(roomTrackSchema.safeParse({ ...resolvedTrack, title: '' }).success, false)
   assert.equal(roomTrackSchema.safeParse({ ...resolvedTrack, id: 'x'.repeat(65) }).success, false)
+  // Track URIs must fit room_tracks.uri (varchar 128) or the write fails with a 500.
+  const uriAt = (length: number) => 'spotify:track:' + 'a'.repeat(length - 'spotify:track:'.length)
+  assert.equal(
+    roomTrackSchema.safeParse({ ...resolvedTrack, uri: uriAt(MAX_TRACK_URI_LENGTH) }).success,
+    true,
+  )
+  assert.equal(
+    roomTrackSchema.safeParse({ ...resolvedTrack, uri: uriAt(MAX_TRACK_URI_LENGTH + 1) }).success,
+    false,
+  )
   assert.equal(
     roomTrackSchema.safeParse({ ...resolvedTrack, genre: 'x'.repeat(65) }).success,
     false,
@@ -712,7 +725,7 @@ test('chat persistence and retention constants are canonical (MU1b)', async () =
 
 test('operator prompt, action card and addressing policy contracts are canonical (MU2)', async () => {
   const shared = await import('./index.ts')
-  assert.equal(shared.MAX_OPERATOR_PROMPT_LENGTH, 2000)
+  assert.equal(shared.MAX_OPERATOR_PROMPT_LENGTH, 4000)
   assert.equal(shared.DJ_INFERENCE_RATE_LIMIT_PER_USER_PER_MINUTE, 5)
   assert.equal(shared.DJ_INFERENCE_RATE_LIMIT_PER_ROOM_PER_MINUTE, 10)
 
@@ -1132,4 +1145,24 @@ test('model proposals require complete recording details or a single unambiguous
   ]) {
     assert.equal(modelProposalSchema.safeParse(value).success, false, JSON.stringify(value))
   }
+})
+
+test('playlist track URIs and preview links are bounded by their storage columns', () => {
+  const track = {
+    id: 'sp-1',
+    uri: 'spotify:track:abc',
+    title: 'Song',
+    artist: 'Artist',
+    previewUrl: 'https://p.scdn.co/mp3-preview/abc',
+  }
+  assert.equal(playlistTrackSchema.safeParse(track).success, true)
+  assert.equal(
+    playlistTrackSchema.safeParse({
+      ...track,
+      uri: 'spotify:track:' + 'a'.repeat(MAX_TRACK_URI_LENGTH),
+    }).success,
+    false,
+  )
+  const longPreview = 'https://p.scdn.co/' + 'a'.repeat(MAX_PREVIEW_URL_LENGTH)
+  assert.equal(playlistTrackSchema.safeParse({ ...track, previewUrl: longPreview }).success, false)
 })

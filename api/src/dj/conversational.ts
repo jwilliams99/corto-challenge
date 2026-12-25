@@ -1,11 +1,8 @@
 import { z } from 'zod'
 import {
-  DJ_INFERENCE_RATE_LIMIT_PER_ROOM_PER_MINUTE,
-  DJ_INFERENCE_RATE_LIMIT_PER_USER_PER_MINUTE,
   GENRE_CONTINUITY_PROMPT,
   MAX_OPERATOR_PROMPT_LENGTH,
   MAX_PLAYLIST_EVIDENCE_SIGNALS,
-  OPENROUTER_TIMEOUT_MS,
   resolveTrackInputSchema,
   roomTrackSchema,
   isDjAddressed,
@@ -18,6 +15,8 @@ import {
 } from '@encore/contracts'
 import { isPlaylistEvidenceEnabled, auditEvidenceCategories } from './playlist-evidence.ts'
 import { fallbackRotation } from './index.ts'
+import { config } from '../config/index.ts'
+import { entitlementsFor } from '../entitlements.ts'
 import type { OpenRouterConfig } from './openrouter.ts'
 import type {
   PlaybackEventRecord,
@@ -31,14 +30,10 @@ export { isDjAddressed, normalizeDjMention }
 
 export type ConversationalDjOptions = {
   openRouter: OpenRouterConfig
-  operatorPrompt?: string
   fetcher?: typeof fetch
   clock?: () => number
-  maxInferencePerUserPerMinute?: number
-  maxInferencePerRoomPerMinute?: number
   resolveTrack?: (title: string, artist: string) => Promise<RoomTrack | null>
   playbackEventRepo?: PlaybackEventRepository
-  playlistEvidenceEnabled?: boolean
 }
 
 export type ConversationalDjInput = {
@@ -52,6 +47,8 @@ export type ConversationalDjInput = {
   currentTrack?: RoomTrack | null
   chatHistory?: readonly DjChatMessage[]
   playlistEvidence?: readonly Evidence[]
+  // The per-room inference budget follows the room owner's entitlements.
+  roomOwnerId?: string
 }
 
 export type ConversationalDjReply = {
@@ -195,20 +192,26 @@ function directRequest(text: string, djName: string) {
 
 export function createConversationalDjEngine(options: ConversationalDjOptions) {
   const { openRouter, resolveTrack } = options
-  const rawOperator = options.operatorPrompt || DEFAULT_OPERATOR_PROMPT
+  // Validated at load against MAX_OPERATOR_PROMPT_LENGTH; the clamp stays as
+  // defence in depth.
+  const rawOperator = config().dj.operatorPrompt || DEFAULT_OPERATOR_PROMPT
   const operatorPrompt = rawOperator.slice(0, MAX_OPERATOR_PROMPT_LENGTH)
   const fetcher = options.fetcher ?? fetch
   const clock = options.clock ?? Date.now
-  const maxUserPerMinute =
-    options.maxInferencePerUserPerMinute ?? DJ_INFERENCE_RATE_LIMIT_PER_USER_PER_MINUTE
-  const maxRoomPerMinute =
-    options.maxInferencePerRoomPerMinute ?? DJ_INFERENCE_RATE_LIMIT_PER_ROOM_PER_MINUTE
 
   type Bucket = { minute: number; count: number }
   const userBuckets = new Map<string, Bucket>()
   const roomBuckets = new Map<string, Bucket>()
 
-  const checkRateLimits = (userId: string, roomId: string): boolean => {
+  const checkRateLimits = async (
+    userId: string,
+    roomId: string,
+    roomOwnerId: string,
+  ): Promise<boolean> => {
+    // Resolve allowances first so the bucket update below stays synchronous.
+    const [user, owner] = await Promise.all([entitlementsFor(userId), entitlementsFor(roomOwnerId)])
+    const maxUserPerMinute = user.djInferencePerUserPerMinute
+    const maxRoomPerMinute = owner.djInferencePerRoomPerMinute
     const minute = Math.floor(clock() / 60000)
 
     const uBucket = userBuckets.get(userId)
@@ -266,7 +269,13 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
     }
 
     // 2. Budget and rate limits
-    if (!checkRateLimits(input.message.senderId, input.message.roomId)) {
+    if (
+      !(await checkRateLimits(
+        input.message.senderId,
+        input.message.roomId,
+        input.roomOwnerId ?? input.message.senderId,
+      ))
+    ) {
       return {
         text: "I'm spinning records as fast as I can! Give me a minute to catch my breath before the next request.",
       }
@@ -309,7 +318,7 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
       djPrompt: input.djPrompt,
     })
 
-    const playlistEnabled = isPlaylistEvidenceEnabled(options.playlistEvidenceEnabled)
+    const playlistEnabled = isPlaylistEvidenceEnabled()
     const validPlaylistEvidence =
       playlistEnabled && input.playlistEvidence && input.playlistEvidence.length > 0
         ? input.playlistEvidence.slice(0, MAX_PLAYLIST_EVIDENCE_SIGNALS)
@@ -361,7 +370,7 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
             { role: 'user', content: JSON.stringify(payload) },
           ],
         }),
-        signal: AbortSignal.timeout(openRouter.timeoutMs ?? OPENROUTER_TIMEOUT_MS),
+        signal: AbortSignal.timeout(openRouter.timeoutMs ?? config().dj.openRouterTimeoutMs),
       })
     } catch {
       return deterministicFallback(

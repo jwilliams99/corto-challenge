@@ -447,6 +447,7 @@ import {
   type DjChatMessage,
 } from '@encore/contracts'
 import { InMemoryPlaybackEventRepository } from '../repositories/playback-event-repository.ts'
+import { resetConfigForTesting, setConfigForTesting } from '../config/index.ts'
 
 test('mention parsing is normalised against arbitrary DJ names', () => {
   // Normalised matching against arbitrary DJ names handles spacing, casing, and punctuation
@@ -678,11 +679,12 @@ test('operator-prompt non-disclosure: unique secret marker never leaks into any 
       }),
     )) as typeof fetch
 
+  setConfigForTesting({ dj: { operatorPrompt: operatorPromptWithCanary } })
   const engine = createConversationalDjEngine({
     openRouter: { apiKey: 'k', model: 'm' },
-    operatorPrompt: operatorPromptWithCanary,
     fetcher: leakyFetcher,
   })
+  resetConfigForTesting()
 
   const humanMsg: DjChatMessage = {
     id: 'msg-1',
@@ -730,7 +732,6 @@ test('override-resistance: hostile persona prompts and chat attempts do not alte
 
   const engine = createConversationalDjEngine({
     openRouter: { apiKey: 'k', model: 'm' },
-    operatorPrompt: DEFAULT_OPERATOR_PROMPT,
     fetcher,
   })
 
@@ -874,7 +875,7 @@ test('adaptation fallback determinism on invalid output, timeout, or service err
   }
 })
 
-test('per-user and per-room inference budgets and rate limits', async () => {
+test('per-user and per-room inference budgets and rate limits', async (t) => {
   let callCount = 0
   const fetcher = (async () => {
     callCount++
@@ -882,12 +883,14 @@ test('per-user and per-room inference budgets and rate limits', async () => {
   }) as typeof fetch
 
   let mockTime = 1000000
+  setConfigForTesting({
+    tiers: { free: { djInferencePerUserPerMinute: 2, djInferencePerRoomPerMinute: 3 } },
+  })
+  t.after(resetConfigForTesting)
   const engine = createConversationalDjEngine({
     openRouter: { apiKey: 'k', model: 'm' },
     fetcher,
     clock: () => mockTime,
-    maxInferencePerUserPerMinute: 2,
-    maxInferencePerRoomPerMinute: 3,
   })
 
   const makeMsg = (userId: string, id: string): DjChatMessage => ({

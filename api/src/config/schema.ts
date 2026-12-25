@@ -1,0 +1,149 @@
+import { z } from 'zod'
+import { MAX_CUSTOM_DJS_PER_ACCOUNT, MAX_OPERATOR_PROMPT_LENGTH } from '@encore/contracts'
+
+// The validated shape of every server setting. Keys are strict: a typo in the
+// YAML file or an unknown section fails validation instead of being ignored.
+
+// Development-only fallback for token encryption; rejected in production.
+export const DEV_FALLBACK_SECRET = 'encore-dev-token-encryption-secret-32b'
+
+// Sections that may only come from the environment, never the YAML file.
+export const ENV_ONLY_SECTIONS = ['secrets', 'database'] as const
+
+const positiveInt = z.number().int().positive()
+const nonNegativeInt = z.number().int().nonnegative()
+const httpUrl = z.url({ protocol: /^https?$/ })
+// Blank strings are normalised away by the loader, so an unset value is ''.
+const optionalSecret = z.string()
+
+export const tierSchema = z
+  .object({
+    maxActiveRooms: positiveInt,
+    // Allowance per account; the database trigger enforces the ceiling.
+    maxCustomDjs: positiveInt.max(MAX_CUSTOM_DJS_PER_ACCOUNT, {
+      message: `must not exceed the database ceiling of ${MAX_CUSTOM_DJS_PER_ACCOUNT}`,
+    }),
+    chatRatePerMinute: positiveInt,
+    djInferencePerUserPerMinute: positiveInt,
+    djInferencePerRoomPerMinute: positiveInt,
+    playerTokenRatePerMinute: positiveInt,
+    features: z.object({ playlistEvidence: z.boolean() }).strict(),
+  })
+  .strict()
+
+export const configSchema = z
+  .object({
+    server: z
+      .object({
+        env: z.string().min(1),
+        host: z.string().min(1),
+        port: z.number().int().min(0).max(65535),
+        logFormat: z.enum(['json', 'pretty']),
+      })
+      .strict(),
+    database: z
+      .object({
+        url: z.string(),
+        host: z.string().min(1),
+        port: z.number().int().min(1).max(65535),
+        user: z.string().min(1),
+        password: z.string(),
+        name: z.string().min(1),
+      })
+      .strict(),
+    secrets: z
+      .object({
+        tokenKey: optionalSecret,
+        openRouterApiKey: optionalSecret,
+        spotifyClientId: optionalSecret,
+        spotifyClientSecret: optionalSecret,
+        metabrainzClientId: optionalSecret,
+        metabrainzClientSecret: optionalSecret,
+      })
+      .strict(),
+    auth: z
+      .object({
+        sessionTtlMs: positiveInt,
+        maxPendingOauthStates: positiveInt,
+      })
+      .strict(),
+    rooms: z
+      .object({
+        invitationTtlMs: positiveInt,
+        maxTotalActive: positiveInt,
+        pendingRecommendationTtlMs: positiveInt,
+        partySharingTtlMs: positiveInt,
+      })
+      .strict(),
+    chat: z
+      .object({
+        presenceGraceMs: nonNegativeInt,
+        retentionMs: positiveInt,
+        maxMessagesPerRoom: positiveInt,
+      })
+      .strict(),
+    dj: z
+      .object({
+        model: z.string(),
+        operatorPrompt: z.string().max(MAX_OPERATOR_PROMPT_LENGTH),
+        openRouterTimeoutMs: positiveInt,
+        // Global kill-switch; a tier must also enable the feature.
+        playlistEvidenceEnabled: z.boolean(),
+      })
+      .strict(),
+    providers: z
+      .object({
+        timeoutMs: positiveInt,
+        spotifyApiBase: httpUrl,
+        spotifyAccountsBase: httpUrl,
+        listenBrainzApiBase: httpUrl,
+      })
+      .strict(),
+    spotify: z.object({ redirectUri: z.string() }).strict(),
+    metabrainz: z.object({ redirectUri: z.string() }).strict(),
+    retention: z
+      .object({
+        playlistMs: positiveInt,
+        playbackEventMs: positiveInt,
+      })
+      .strict(),
+    defaultTier: z.string().min(1),
+    tiers: z.record(z.string().regex(/^[a-z][a-z0-9_]*$/), tierSchema),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (!value.tiers[value.defaultTier]) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['defaultTier'],
+        message: 'must name a tier defined under tiers',
+      })
+    }
+    for (const [name, tier] of Object.entries(value.tiers)) {
+      if (tier.maxActiveRooms > value.rooms.maxTotalActive) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['tiers', name, 'maxActiveRooms'],
+          message: 'must not exceed rooms.maxTotalActive',
+        })
+      }
+    }
+    if (value.server.env === 'production') {
+      if (!value.secrets.tokenKey) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['secrets', 'tokenKey'],
+          message: 'ENCORE_TOKEN_KEY is required in production',
+        })
+      } else if (value.secrets.tokenKey === DEV_FALLBACK_SECRET) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['secrets', 'tokenKey'],
+          message: 'ENCORE_TOKEN_KEY cannot use the placeholder dev secret in production',
+        })
+      }
+    }
+  })
+
+export type EncoreConfig = z.infer<typeof configSchema>
+export type Tier = z.infer<typeof tierSchema>

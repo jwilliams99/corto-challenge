@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { MAX_CUSTOM_DJS_PER_ACCOUNT } from '@encore/contracts'
+import { resetConfigForTesting, setConfigForTesting } from './config/index.ts'
 import { createAuth } from './auth.ts'
 import { createApi, type PlayerTokenBucket } from './api.ts'
 import { createDb, createDbConfig, getDb, closeDb } from './db/connection.ts'
@@ -3348,6 +3349,30 @@ test('first-time login seeds one editable custom DJ and PUT updates name and pro
   assert.equal(afterEdit.total, 1)
   assert.equal(afterEdit.djs[0].name, 'Steel DJ')
   assert.equal(afterEdit.djs[0].prompt, 'Announce each song with aggressive metal facts.')
+})
+
+test('a tier allowance below the ceiling limits custom DJs and is reported as maxAllowed', async (t) => {
+  setConfigForTesting({ tiers: { free: { maxCustomDjs: 2 } } })
+  t.after(resetConfigForTesting)
+  const stack = setup()
+  const user = await signIn(stack, 'tier-dj-user')
+  const list = await stack.api(makeRequest('/api/djs', { cookie: user.sessionCookie }))
+  const listed = (await list.json()) as { total: number; maxAllowed: number }
+  assert.equal(listed.total, 1)
+  assert.equal(listed.maxAllowed, 2)
+
+  const create = (name: string) =>
+    stack.api(
+      makeRequest('/api/djs', {
+        method: 'POST',
+        cookie: user.sessionCookie,
+        body: { name, style: 'Pop' },
+      }),
+    )
+  assert.equal((await create('Second DJ')).status, 201)
+  const refused = await create('Third DJ')
+  assert.equal(refused.status, 400)
+  assert.equal((await refused.json()).error, 'Maximum of 2 custom DJs per account reached')
 })
 
 test('custom DJ endpoints allow CRUD, arbitrary renaming, and enforce the custom DJ ceiling', async () => {

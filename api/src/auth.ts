@@ -16,6 +16,7 @@ import {
   buildStateCookie,
   prunePendingStates,
 } from './oauth.ts'
+import { config } from './config/index.ts'
 
 export type { Account }
 type Pending = { verifier: string; expires: number }
@@ -71,7 +72,7 @@ export function createAuth(options: {
   const {
     clientId,
     redirectUri,
-    authorizeUrl = 'https://accounts.spotify.com/authorize',
+    authorizeUrl = `${config().providers.spotifyAccountsBase}/authorize`,
     fetcher = fetch,
     clock = Date.now,
     onAccountReady,
@@ -114,11 +115,11 @@ export function createAuth(options: {
   }
   async function tokenRequest(body: URLSearchParams): Promise<SpotifyToken | null> {
     try {
-      const response = await fetcher('https://accounts.spotify.com/api/token', {
+      const response = await fetcher(`${config().providers.spotifyAccountsBase}/api/token`, {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body,
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(config().providers.timeoutMs),
       })
       if (!response.ok) return null
       const value = (await response.json()) as Partial<SpotifyToken>
@@ -185,12 +186,12 @@ export function createAuth(options: {
       const key = randomBase64Url()
       await sessionRepo.create(key, {
         accountId: account.id,
-        expires: now + 4 * 60 * 60 * 1000,
+        expires: now + config().auth.sessionTtlMs,
         access: 'demo-access-token',
         refresh: 'demo-refresh-token',
-        tokenExpires: now + 4 * 60 * 60 * 1000,
+        tokenExpires: now + config().auth.sessionTtlMs,
       })
-      const cookieHeader = sessionCookie(key, 4 * 60 * 60)
+      const cookieHeader = sessionCookie(key, Math.floor(config().auth.sessionTtlMs / 1000))
       return redirectResponse('/', [cookieHeader])
     }
     if (
@@ -253,9 +254,9 @@ export function createAuth(options: {
       if (!token?.refresh_token) return redirectResponse('/?auth=failed', [cleared])
       let profile: unknown
       try {
-        const response = await fetcher('https://api.spotify.com/v1/me', {
+        const response = await fetcher(`${config().providers.spotifyApiBase}/v1/me`, {
           headers: { authorization: `Bearer ${token.access_token}` },
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(config().providers.timeoutMs),
         })
         if (response.status === 403) return redirectResponse('/?auth=not-allowed', [cleared])
         if (!response.ok) return redirectResponse('/?auth=failed', [cleared])
@@ -284,12 +285,15 @@ export function createAuth(options: {
       const key = randomBase64Url()
       await sessionRepo.create(key, {
         accountId: account.id,
-        expires: now + 4 * 60 * 60 * 1000,
+        expires: now + config().auth.sessionTtlMs,
         access: token.access_token,
         refresh: token.refresh_token,
         tokenExpires: now + token.expires_in * 1000,
       })
-      return redirectResponse('/', [cleared, sessionCookie(key, 4 * 60 * 60)])
+      return redirectResponse('/', [
+        cleared,
+        sessionCookie(key, Math.floor(config().auth.sessionTtlMs / 1000)),
+      ])
     }
     if (path === '/api/auth/logout' && request.method === 'POST') {
       if (!isTrustedOrigin(request)) return json({ error: 'Untrusted request origin' }, 403)

@@ -1,13 +1,17 @@
 import { z } from 'zod'
 import {
+  MAX_LISTENING_TEXT_LENGTH,
+  MAX_PREVIEW_URL_LENGTH,
+  MAX_TRACK_TEXT_LENGTH,
+  MAX_TRACK_URI_LENGTH,
   MAX_PROVIDER_RECENT_ITEMS,
   MAX_SYNCED_PLAYLISTS,
   MAX_TRACKS_PER_PLAYLIST,
-  PROVIDER_TIMEOUT_MS,
   albumArtUrlSchema,
   listeningItemSchema,
   type ListeningItem,
 } from '@encore/contracts'
+import { config } from '../config/index.ts'
 
 // Policy boundaries: display data, AI-eligible data and playable audio are separate.
 export type ProviderPolicy = {
@@ -27,7 +31,12 @@ export function isPlayableRoomTrack(track: { provider: string }): boolean {
   return track.provider === 'spotify' && providerPolicy.spotifyPlayback.playable
 }
 
-const providerTimeoutMs = PROVIDER_TIMEOUT_MS
+// Read per call so tests and deployments see the configured values.
+const providerTimeoutMs = () => config().providers.timeoutMs
+const isSeedableUri = (uri: string) =>
+  uri.length <= MAX_TRACK_URI_LENGTH && /^spotify:track:[A-Za-z0-9_-]+$/.test(uri)
+const spotifyApi = () => config().providers.spotifyApiBase
+const listenBrainzApi = () => config().providers.listenBrainzApiBase
 const maxItems = MAX_PROVIDER_RECENT_ITEMS
 const maxSyncedPlaylists = MAX_SYNCED_PLAYLISTS
 const maxTracksPerPlaylist = MAX_TRACKS_PER_PLAYLIST
@@ -56,9 +65,9 @@ export async function spotifyRecent(
   accessToken: string,
   fetcher: typeof fetch = fetch,
 ): Promise<ListeningItem[]> {
-  const response = await fetcher('https://api.spotify.com/v1/me/player/recently-played?limit=20', {
+  const response = await fetcher(`${spotifyApi()}/v1/me/player/recently-played?limit=20`, {
     headers: { authorization: `Bearer ${accessToken}` },
-    signal: AbortSignal.timeout(providerTimeoutMs),
+    signal: AbortSignal.timeout(providerTimeoutMs()),
   })
   if (!response.ok) throw new Error('Spotify listening request failed')
   const parsed = spotifyRecentSchema.parse(await response.json())
@@ -74,8 +83,8 @@ export async function spotifyRecent(
     items.push(
       listeningItemSchema.parse({
         id: entry.track.id,
-        title: entry.track.name.trim().slice(0, 200),
-        artist: entry.track.artists[0].name.trim().slice(0, 200),
+        title: entry.track.name.trim().slice(0, MAX_LISTENING_TEXT_LENGTH),
+        artist: entry.track.artists[0].name.trim().slice(0, MAX_LISTENING_TEXT_LENGTH),
         playedAt,
       }),
     )
@@ -149,13 +158,10 @@ export async function resolveSpotifyTrack(
 ): Promise<ResolvedSpotifyTrack | null> {
   const search = async (q: string) => {
     const query = encodeURIComponent(q)
-    const response = await fetcher(
-      `https://api.spotify.com/v1/search?q=${query}&type=track&limit=5`,
-      {
-        headers: { authorization: `Bearer ${accessToken}` },
-        signal: AbortSignal.timeout(providerTimeoutMs),
-      },
-    )
+    const response = await fetcher(`${spotifyApi()}/v1/search?q=${query}&type=track&limit=5`, {
+      headers: { authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(providerTimeoutMs()),
+    })
     if (!response.ok) {
       const errorBody = await response.text().catch(() => '')
       console.error(
@@ -201,8 +207,8 @@ export async function resolveSpotifyTrack(
     return {
       id: item.id,
       uri: item.uri,
-      title: item.name.trim().slice(0, 200),
-      artist: item.artists[0].name.trim().slice(0, 200),
+      title: item.name.trim().slice(0, MAX_LISTENING_TEXT_LENGTH),
+      artist: item.artists[0].name.trim().slice(0, MAX_LISTENING_TEXT_LENGTH),
       previewUrl: item.preview_url ?? null,
       durationMs: item.duration_ms,
       albumArtUrl: albumArt(item),
@@ -270,8 +276,8 @@ export async function spotifyPlaylists(
     if (!response.ok) throw new Error('Spotify playlists request failed')
   }
   const playlistsResponse = await fetcher(
-    `https://api.spotify.com/v1/me/playlists?limit=${maxSyncedPlaylists}`,
-    { headers, signal: AbortSignal.timeout(providerTimeoutMs) },
+    `${spotifyApi()}/v1/me/playlists?limit=${maxSyncedPlaylists}`,
+    { headers, signal: AbortSignal.timeout(providerTimeoutMs()) },
   )
   guard(playlistsResponse)
   const page = spotifyPlaylistsPageSchema.parse(await playlistsResponse.json())
@@ -284,8 +290,8 @@ export async function spotifyPlaylists(
     if (seen.has(item.id)) continue
     seen.add(item.id)
     const tracksResponse = await fetcher(
-      `https://api.spotify.com/v1/playlists/${encodeURIComponent(item.id)}/tracks?limit=${maxTracksPerPlaylist}&fields=${fields}`,
-      { headers, signal: AbortSignal.timeout(providerTimeoutMs) },
+      `${spotifyApi()}/v1/playlists/${encodeURIComponent(item.id)}/tracks?limit=${maxTracksPerPlaylist}&fields=${fields}`,
+      { headers, signal: AbortSignal.timeout(providerTimeoutMs()) },
     )
     guard(tracksResponse)
     const tracksPage = spotifyPlaylistTracksSchema.parse(await tracksResponse.json())
@@ -294,20 +300,22 @@ export async function spotifyPlaylists(
       const track = entry.track
       // Local files and unavailable entries carry no spotify:track URI and are
       // never seedable through the MU0a real-track contract.
-      if (!track || !/^spotify:track:[A-Za-z0-9_-]+$/.test(track.uri)) continue
+      if (!track || !isSeedableUri(track.uri)) continue
+      const previewUrl = track.preview_url ?? null
       tracks.push({
         providerTrackId: track.id,
         uri: track.uri,
-        title: track.name.trim().slice(0, 255),
-        artist: track.artists[0].name.trim().slice(0, 255),
-        previewUrl: track.preview_url ?? null,
+        title: track.name.trim().slice(0, MAX_TRACK_TEXT_LENGTH),
+        artist: track.artists[0].name.trim().slice(0, MAX_TRACK_TEXT_LENGTH),
+        // An over-long preview link is dropped rather than truncated.
+        previewUrl: previewUrl && previewUrl.length <= MAX_PREVIEW_URL_LENGTH ? previewUrl : null,
         durationMs: Math.round(track.duration_ms),
       })
       if (tracks.length >= maxTracksPerPlaylist) break
     }
     playlists.push({
       providerPlaylistId: item.id,
-      name: item.name.trim().slice(0, 255),
+      name: item.name.trim().slice(0, MAX_TRACK_TEXT_LENGTH),
       tracks,
     })
     if (playlists.length >= maxSyncedPlaylists) break
@@ -335,8 +343,8 @@ export async function listenbrainzRecent(
   fetcher: typeof fetch = fetch,
 ): Promise<ListeningItem[]> {
   const response = await fetcher(
-    `https://api.listenbrainz.org/1/user/${encodeURIComponent(username)}/listens?count=${maxItems}`,
-    { signal: AbortSignal.timeout(providerTimeoutMs) },
+    `${listenBrainzApi()}/1/user/${encodeURIComponent(username)}/listens?count=${maxItems}`,
+    { signal: AbortSignal.timeout(providerTimeoutMs()) },
   )
   if (!response.ok) throw new Error('ListenBrainz request failed')
   const parsed = listenbrainzRecentSchema.parse(await response.json())
@@ -354,8 +362,8 @@ export async function listenbrainzRecent(
     items.push(
       listeningItemSchema.parse({
         id: `lb-${items.length + 1}`,
-        title: title.slice(0, 200),
-        artist: artist.slice(0, 200),
+        title: title.slice(0, MAX_LISTENING_TEXT_LENGTH),
+        artist: artist.slice(0, MAX_LISTENING_TEXT_LENGTH),
         playedAt,
       }),
     )
@@ -379,9 +387,9 @@ export async function searchRotation(
     limit: '5',
     offset: String(offset),
   })
-  const response = await fetcher('https://api.spotify.com/v1/search?' + params, {
+  const response = await fetcher(`${spotifyApi()}/v1/search?` + params, {
     headers: { authorization: 'Bearer ' + accessToken },
-    signal: AbortSignal.timeout(providerTimeoutMs),
+    signal: AbortSignal.timeout(providerTimeoutMs()),
   })
   if (!response.ok) throw new Error('Genre search unavailable')
   const result = spotifySearchSchema.parse(await response.json())

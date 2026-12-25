@@ -5,6 +5,7 @@ import { extname, resolve, sep } from 'node:path'
 import type { Duplex } from 'node:stream'
 import { MAX_HTTP_BODY_BYTES } from '@encore/contracts'
 import { createLogger, runWithLogContext, type Logger, type LogSink } from './logging/index.ts'
+import { config } from './config/index.ts'
 
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -110,10 +111,10 @@ export function createEncoreServer(
     options.logger ??
     createLogger({
       service: options.service ?? 'encore-api',
-      env: options.env ?? process.env.NODE_ENV ?? 'development',
+      env: options.env ?? config().server.env,
       component: 'http',
       sink: options.logSink,
-      format: process.env.LOG_FORMAT === 'pretty' ? 'pretty' : 'json',
+      format: config().server.logFormat,
     })
 
   const server = createServer((req, res) => {

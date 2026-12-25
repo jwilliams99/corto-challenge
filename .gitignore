@@ -14,6 +14,9 @@ dist/
 .env.*
 !.env.example
 
+# local server configuration (may hold a private operator prompt); the example is committed
+config/encore.yaml
+
 # testing
 coverage/
 playwright-report/

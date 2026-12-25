@@ -4,6 +4,7 @@ import {
   type Evidence,
 } from '@encore/contracts'
 import type { PlaylistRecord } from '../repositories/playlist-repository.ts'
+import { config } from '../config/index.ts'
 
 export type PlaylistEvidenceResult = {
   evidence: Evidence[]
@@ -15,11 +16,10 @@ export type EvidenceAuditLog = {
   totalCount: number
 }
 
-// Server-side kill-switch config flag checking ENCORE_PLAYLIST_EVIDENCE_ENABLED
-export function isPlaylistEvidenceEnabled(override?: boolean): boolean {
-  if (typeof override === 'boolean') return override
-  const envVal = process.env.ENCORE_PLAYLIST_EVIDENCE_ENABLED
-  return envVal === 'true' || envVal === '1'
+// Global server-side kill-switch (dj.playlistEvidenceEnabled). Per-account
+// access also needs the tier feature; see entitlementsFor().
+export function isPlaylistEvidenceEnabled(): boolean {
+  return config().dj.playlistEvidenceEnabled
 }
 
 // Untrusted metadata sanitization: strip control characters, collapse whitespace, and clamp length

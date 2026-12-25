@@ -14,6 +14,7 @@ import {
   type PlaylistEvidenceResult,
 } from './playlist-evidence.ts'
 import { createApi } from '../api.ts'
+import { resetConfigForTesting, setConfigForTesting } from '../config/index.ts'
 import { createAuth } from '../auth.ts'
 import { json } from '../test-utils.ts'
 import {
@@ -126,8 +127,11 @@ test('1. ProviderPolicy reconciles narrow playlist AI eligibility while other Sp
 })
 
 test('2. Evidence schema accepts spotify_playlist source and enforces bounds', () => {
-  assert.equal(isPlaylistEvidenceEnabled(true), true)
-  assert.equal(isPlaylistEvidenceEnabled(false), false)
+  setConfigForTesting({ dj: { playlistEvidenceEnabled: true } })
+  assert.equal(isPlaylistEvidenceEnabled(), true)
+  setConfigForTesting({ dj: { playlistEvidenceEnabled: false } })
+  assert.equal(isPlaylistEvidenceEnabled(), false)
+  resetConfigForTesting()
 
   const validPlaylistEvidence = {
     id: 'pl-ev-1',
@@ -242,7 +246,9 @@ test('4. extractPlaylistPreferenceSignals strictly clamps to MAX_PLAYLIST_EVIDEN
   assert.equal(result.evidence.length, MAX_PLAYLIST_EVIDENCE_SIGNALS)
 })
 
-test('5. Kill-switch off reverts to pre-ingestion evidence set (zero playlist data reaches model)', async () => {
+test('5. Kill-switch off reverts to pre-ingestion evidence set (zero playlist data reaches model)', async (t) => {
+  setConfigForTesting({ dj: { playlistEvidenceEnabled: false } })
+  t.after(resetConfigForTesting)
   let modelBody: string | null = null
   const playlistRepo = new InMemoryPlaylistRepository()
   const listeningItemRepo = new InMemoryListeningItemRepository()
@@ -279,7 +285,6 @@ test('5. Kill-switch off reverts to pre-ingestion evidence set (zero playlist da
     roomTrackRepo,
     djRepo,
     trackPlayRepo,
-    playlistEvidenceEnabled: false, // Kill-switch explicitly OFF
     openRouter: { apiKey: 'test-key', model: 'test/model' },
     fetcher: (async (url: string, init?: RequestInit) => {
       if (url === 'https://openrouter.ai/api/v1/chat/completions') {
@@ -368,7 +373,9 @@ test('5. Kill-switch off reverts to pre-ingestion evidence set (zero playlist da
   )
 })
 
-test('6. Red-first forbidden-surface marker tests: recently-played, liked-songs, and search metadata NEVER enter model input', async () => {
+test('6. Red-first forbidden-surface marker tests: recently-played, liked-songs, and search metadata NEVER enter model input', async (t) => {
+  setConfigForTesting({ dj: { playlistEvidenceEnabled: true } })
+  t.after(resetConfigForTesting)
   let modelBody: string | null = null
   const playlistRepo = new InMemoryPlaylistRepository()
   const listeningItemRepo = new InMemoryListeningItemRepository()
@@ -405,7 +412,6 @@ test('6. Red-first forbidden-surface marker tests: recently-played, liked-songs,
     roomTrackRepo,
     djRepo,
     trackPlayRepo,
-    playlistEvidenceEnabled: true, // Kill-switch ON
     openRouter: { apiKey: 'test-key', model: 'test/model' },
     fetcher: (async (url: string, init?: RequestInit) => {
       if (url === 'https://openrouter.ai/api/v1/chat/completions') {
@@ -626,11 +632,12 @@ test('8. Audit-log tests assert aggregate-only output (NO raw playlist content i
   assert.equal(logMessage.includes('Another Private Song'), false)
 })
 
-test('9. Conversational DJ engine receives playlist evidence when enabled', async () => {
+test('9. Conversational DJ engine receives playlist evidence when enabled', async (t) => {
+  setConfigForTesting({ dj: { playlistEvidenceEnabled: true } })
+  t.after(resetConfigForTesting)
   let capturedPayload: unknown = null
   const engine = createConversationalDjEngine({
     openRouter: { apiKey: 'test-key', model: 'test/model' },
-    playlistEvidenceEnabled: true,
     fetcher: (async (_url: string, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body))
       capturedPayload = JSON.parse(body.messages[1].content)

@@ -39,6 +39,13 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-encore}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       ENCORE_TOKEN_KEY: ${ENCORE_TOKEN_KEY:?ENCORE_TOKEN_KEY is required}
+      ENCORE_OPERATOR_PROMPT: ${ENCORE_OPERATOR_PROMPT:-}
+      ENCORE_PLAYLIST_EVIDENCE_ENABLED: ${ENCORE_PLAYLIST_EVIDENCE_ENABLED:-}
+      LOG_FORMAT: ${LOG_FORMAT:-}
+    # Server configuration overrides: copy config/encore.example.yaml to
+    # config/encore.yaml. Mounted read-only, so it never enters the image.
+    volumes:
+      - ./config:/app/config:ro
     read_only: true
     tmpfs:
       - /tmp

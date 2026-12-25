@@ -1,5 +1,6 @@
 import knex, { type Knex } from 'knex'
 import { fileURLToPath } from 'node:url'
+import { config } from '../config/index.ts'
 
 export type DbOptions = {
   host?: string
@@ -20,24 +21,15 @@ const nonBlank = (value: string | undefined) => {
 }
 
 export function createDbConfig(options: DbOptions = {}): Knex.Config {
-  const connection =
-    nonBlank(options.connectionString) ??
-    nonBlank(process.env.DATABASE_URL) ??
-    (options.host || options.port || options.user || options.password || options.database
-      ? {
-          host: options.host ?? process.env.POSTGRES_HOST ?? '127.0.0.1',
-          port: options.port ?? Number(process.env.POSTGRES_PORT ?? 5433),
-          user: options.user ?? process.env.POSTGRES_USER ?? 'encore',
-          password: options.password ?? process.env.POSTGRES_PASSWORD ?? '',
-          database: options.database ?? process.env.POSTGRES_DB ?? 'encore',
-        }
-      : {
-          host: process.env.POSTGRES_HOST ?? '127.0.0.1',
-          port: Number(process.env.POSTGRES_PORT ?? 5433),
-          user: process.env.POSTGRES_USER ?? 'encore',
-          password: process.env.POSTGRES_PASSWORD ?? '',
-          database: process.env.POSTGRES_DB ?? 'encore',
-        })
+  const settings = config().database
+  const connection = nonBlank(options.connectionString) ??
+    nonBlank(settings.url) ?? {
+      host: options.host ?? settings.host,
+      port: options.port ?? settings.port,
+      user: options.user ?? settings.user,
+      password: options.password ?? settings.password,
+      database: options.database ?? settings.name,
+    }
 
   return {
     client: 'pg',

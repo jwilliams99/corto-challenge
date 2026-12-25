@@ -5,6 +5,13 @@ export const MAX_CUSTOM_DJS_PER_ACCOUNT = 20
 export const MAX_CUSTOM_DJ_PROMPT_LENGTH = 4000
 export const MAX_DJ_REASON_LENGTH = 500
 export const MAX_HTTP_BODY_BYTES = 16384
+export const SESSION_TTL_MS = 4 * 60 * 60 * 1000
+// Storage ceilings shared by schemas, provider mapping and the database column
+// widths; the migrations test checks every bounded column against its schema.
+export const MAX_TRACK_URI_LENGTH = 128
+export const MAX_PREVIEW_URL_LENGTH = 512
+export const MAX_TRACK_TEXT_LENGTH = 255
+export const MAX_LISTENING_TEXT_LENGTH = 200
 export const INVITATION_TTL_MS = 4 * 60 * 60 * 1000
 export const PENDING_RECOMMENDATION_TTL_MS = 4 * 60 * 60 * 1000
 export const PARTY_SHARING_TTL_MS = 4 * 60 * 60 * 1000
@@ -49,9 +56,12 @@ export const roomTrackSchema = z
   .object({
     id: z.string().min(1).max(64),
     provider: z.literal('spotify'),
-    uri: z.string().regex(/^spotify:track:[A-Za-z0-9_-]+$/),
-    title: z.string().min(1).max(255),
-    artist: z.string().min(1).max(255),
+    uri: z
+      .string()
+      .max(MAX_TRACK_URI_LENGTH)
+      .regex(/^spotify:track:[A-Za-z0-9_-]+$/),
+    title: z.string().min(1).max(MAX_TRACK_TEXT_LENGTH),
+    artist: z.string().min(1).max(MAX_TRACK_TEXT_LENGTH),
     previewUrl: z.string().url().nullable().optional(),
     durationMs: z.number().int().nonnegative().optional(),
     genre: z.string().min(1).max(64).nullable().optional(),
@@ -136,8 +146,8 @@ export type Party = z.infer<typeof partySchema>
 
 export const listeningItemSchema = z.object({
   id: z.string().min(1).max(40),
-  title: z.string().min(1).max(200),
-  artist: z.string().min(1).max(200),
+  title: z.string().min(1).max(MAX_LISTENING_TEXT_LENGTH),
+  artist: z.string().min(1).max(MAX_LISTENING_TEXT_LENGTH),
   // Provider play timestamp when known; durable listening_events use it in event keys
   // so repeat plays of the same track at distinct times are preserved.
   playedAt: z.string().datetime().optional(),
@@ -160,8 +170,8 @@ export type EvidenceSource = (typeof evidenceSources)[number]
 
 export const evidenceSchema = z.object({
   id: z.string().min(1).max(40),
-  title: z.string().min(1).max(200),
-  artist: z.string().min(1).max(200),
+  title: z.string().min(1).max(MAX_LISTENING_TEXT_LENGTH),
+  artist: z.string().min(1).max(MAX_LISTENING_TEXT_LENGTH),
   source: z.enum(evidenceSources),
 })
 export type Evidence = z.infer<typeof evidenceSchema>
@@ -202,9 +212,9 @@ export type Recommendation = z.infer<typeof recommendationSchema>
 
 export const resolvedSpotifyTrackSchema = z.object({
   id: z.string().min(1).max(64),
-  uri: z.string().min(1).max(128),
-  title: z.string().min(1).max(255),
-  artist: z.string().min(1).max(255),
+  uri: z.string().min(1).max(MAX_TRACK_URI_LENGTH),
+  title: z.string().min(1).max(MAX_TRACK_TEXT_LENGTH),
+  artist: z.string().min(1).max(MAX_TRACK_TEXT_LENGTH),
   previewUrl: z.string().url().nullable().optional(),
   durationMs: z.number().int().nonnegative().optional(),
   albumArtUrl: albumArtUrlSchema.nullish(),
@@ -242,10 +252,13 @@ export const MAX_PLAYLIST_GENRE_SIGNALS = 5
 export const playlistTrackSchema = z
   .object({
     id: z.string().min(1).max(64),
-    uri: z.string().regex(/^spotify:track:[A-Za-z0-9_-]+$/),
-    title: z.string().min(1).max(255),
-    artist: z.string().min(1).max(255),
-    previewUrl: z.string().url().nullable().optional(),
+    uri: z
+      .string()
+      .max(MAX_TRACK_URI_LENGTH)
+      .regex(/^spotify:track:[A-Za-z0-9_-]+$/),
+    title: z.string().min(1).max(MAX_TRACK_TEXT_LENGTH),
+    artist: z.string().min(1).max(MAX_TRACK_TEXT_LENGTH),
+    previewUrl: z.string().max(MAX_PREVIEW_URL_LENGTH).url().nullable().optional(),
     durationMs: z.number().int().nonnegative().optional(),
   })
   .strict()
@@ -255,7 +268,7 @@ export const playlistSchema = z
     id: z.string().min(1).max(64),
     provider: z.literal('spotify'),
     providerPlaylistId: z.string().min(1).max(128),
-    name: z.string().min(1).max(255),
+    name: z.string().min(1).max(MAX_TRACK_TEXT_LENGTH),
     tracks: z.array(playlistTrackSchema).max(MAX_TRACKS_PER_PLAYLIST),
     syncedAt: z.string(),
   })
@@ -451,7 +464,7 @@ export const MAX_CHAT_MESSAGES_PER_ROOM = 100
 export const MAX_CHAT_MESSAGES_PER_PAGE = 100
 
 // MU2: Operator platform prompt layer, inference rate limits and addressing contracts.
-export const MAX_OPERATOR_PROMPT_LENGTH = 2000
+export const MAX_OPERATOR_PROMPT_LENGTH = 4000
 export const DJ_INFERENCE_RATE_LIMIT_PER_USER_PER_MINUTE = 5
 export const DJ_INFERENCE_RATE_LIMIT_PER_ROOM_PER_MINUTE = 10
 
