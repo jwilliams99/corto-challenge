@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { MAX_CUSTOM_DJS_PER_ACCOUNT } from '@encore/contracts'
 import { createAuth } from './auth.ts'
 import { createApi, type PlayerTokenBucket } from './api.ts'
 import { createDb, createDbConfig, getDb, closeDb } from './db/connection.ts'
@@ -3316,7 +3317,7 @@ test('first-time login seeds one editable custom DJ and PUT updates name and pro
     maxAllowed: number
   }
   assert.equal(initial.total, 1)
-  assert.equal(initial.maxAllowed, 3)
+  assert.equal(initial.maxAllowed, MAX_CUSTOM_DJS_PER_ACCOUNT)
   assert.equal(initial.djs.length, 1)
   assert.equal(initial.djs[0].name, 'Roxy')
   assert.equal(initial.djs[0].style, 'Electronic / Pop')
@@ -3349,11 +3350,11 @@ test('first-time login seeds one editable custom DJ and PUT updates name and pro
   assert.equal(afterEdit.djs[0].prompt, 'Announce each song with aggressive metal facts.')
 })
 
-test('custom DJ endpoints allow CRUD, arbitrary renaming, and enforce 3-DJ limit', async () => {
+test('custom DJ endpoints allow CRUD, arbitrary renaming, and enforce the custom DJ ceiling', async () => {
   const stack = setup()
   const user = await signIn(stack, 'custom-dj-user')
 
-  // First-time accounts are seeded with one editable custom DJ (1 / 3 slots)
+  // First-time accounts are seeded with one editable custom DJ
   const list0 = await stack.api(makeRequest('/api/djs', { cookie: user.sessionCookie }))
   assert.equal(list0.status, 200)
   const initial = (await list0.json()) as {
@@ -3362,7 +3363,7 @@ test('custom DJ endpoints allow CRUD, arbitrary renaming, and enforce 3-DJ limit
     maxAllowed: number
   }
   assert.equal(initial.total, 1)
-  assert.equal(initial.maxAllowed, 3)
+  assert.equal(initial.maxAllowed, MAX_CUSTOM_DJS_PER_ACCOUNT)
   assert.equal(initial.djs[0].name, 'Roxy')
   const seededId = initial.djs[0].id
 
@@ -3408,17 +3409,29 @@ test('custom DJ endpoints allow CRUD, arbitrary renaming, and enforce 3-DJ limit
   assert.equal(list3Data.total, 3)
   assert.equal(list3Data.djs.length, 3)
 
-  // Attempting to create a 4th DJ must return 400 Bad Request
-  const create4 = await stack.api(
+  // Fill the remaining slots up to the ceiling
+  for (let n = 4; n <= MAX_CUSTOM_DJS_PER_ACCOUNT; n++) {
+    const filler = await stack.api(
+      makeRequest('/api/djs', {
+        method: 'POST',
+        cookie: user.sessionCookie,
+        body: { name: `Filler DJ ${n}`, style: 'Pop' },
+      }),
+    )
+    assert.equal(filler.status, 201, `DJ ${n} must be created`)
+  }
+
+  // One DJ past the ceiling must return 400 Bad Request
+  const createExcess = await stack.api(
     makeRequest('/api/djs', {
       method: 'POST',
       cookie: user.sessionCookie,
-      body: { name: 'Excess DJ 4', prompt: 'Should fail', style: 'Pop' },
+      body: { name: 'Excess DJ', prompt: 'Should fail', style: 'Pop' },
     }),
   )
-  assert.equal(create4.status, 400)
-  const errBody = await create4.json()
-  assert.match(errBody.error, /Maximum of 3 custom DJs/)
+  assert.equal(createExcess.status, 400)
+  const errBody = await createExcess.json()
+  assert.match(errBody.error, new RegExp(`Maximum of ${MAX_CUSTOM_DJS_PER_ACCOUNT} custom DJs`))
 
   // Update / Rename the seeded DJ and DJ 1
   const renameSeeded = await stack.api(
@@ -3453,11 +3466,11 @@ test('custom DJ endpoints allow CRUD, arbitrary renaming, and enforce 3-DJ limit
   )
   assert.equal(deleteRes.status, 200)
 
-  // Total should now be 2
+  // One slot is free again
   const listAfterDelete = await (
     await stack.api(makeRequest('/api/djs', { cookie: user.sessionCookie }))
   ).json()
-  assert.equal(listAfterDelete.total, 2)
+  assert.equal(listAfterDelete.total, MAX_CUSTOM_DJS_PER_ACCOUNT - 1)
 
   // Another account cannot access or mutate user's DJs
   const other = await signIn(stack, 'other-dj-user')

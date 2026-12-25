@@ -1686,7 +1686,8 @@ export default function Home() {
                 </div>
               ) : (
                 <p className="quota-reached">
-                  Maximum of 3 custom DJs reached. Delete a DJ to free up a slot.
+                  Maximum of {MAX_CUSTOM_DJS_PER_ACCOUNT} custom DJs reached. Delete a DJ to free up
+                  a slot.
                 </p>
               )}
             </article>

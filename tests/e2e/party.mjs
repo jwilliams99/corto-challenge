@@ -736,7 +736,7 @@ try {
   await hostPage.getByRole('heading', { name: 'Taste fingerprint' }).waitFor()
   await hostPage.getByRole('heading', { name: 'Custom DJs' }).waitFor()
   // First-time login seeds exactly one editable custom DJ (1 / 3 slots).
-  await hostPage.getByText(/1 \/ 3 DJ slots used/).waitFor()
+  await hostPage.getByText(/1 \/ 20 DJ slots used/).waitFor()
   await hostPage.getByRole('heading', { name: 'Roxy' }).waitFor()
   await hostPage.getByText('Electronic / Pop').waitFor()
 
@@ -748,7 +748,7 @@ try {
   await hostPage.getByRole('button', { name: 'Save' }).click()
   await hostPage.getByText('Updated DJ Steel DJ.').waitFor()
   await hostPage.getByRole('heading', { name: 'Steel DJ' }).waitFor()
-  await hostPage.getByText(/1 \/ 3 DJ slots used/).waitFor()
+  await hostPage.getByText(/1 \/ 20 DJ slots used/).waitFor()
 
   await hostPage.getByRole('button', { name: 'Host room' }).click()
   await hostPage.getByText('Room DJ set to Steel DJ.').waitFor()
@@ -1168,7 +1168,7 @@ try {
   await hostPage.locator('nav').getByRole('button', { name: 'Profile & DJs', exact: true }).click()
   await hostPage.getByRole('button', { name: 'Delete' }).click()
   await hostPage.getByText('DJ deleted.').waitFor()
-  await hostPage.getByText(/0 \/ 3 DJ slots used/).waitFor()
+  await hostPage.getByText(/0 \/ 20 DJ slots used/).waitFor()
   await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
   await hostPage.locator('.hero h1').getByText('Open Highway').waitFor()
 

@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { MAX_CUSTOM_DJS_PER_ACCOUNT } from '@encore/contracts'
 import { createDb, createDbConfig, getDb, closeDb } from './connection.ts'
 
 test('migration 0001 creates accounts, sessions and listening_connections tables reversibly', async () => {
@@ -208,7 +209,7 @@ test('migration 0003 creates rooms, memberships, invitations and queue_items tab
   }
 })
 
-test('migration 0004 creates user_profiles and custom_djs tables and enforces max 3 custom DJs per account reversibly', async () => {
+test('migration 0004 creates user_profiles and custom_djs tables and the trigger enforces the custom DJ ceiling reversibly', async () => {
   const db = getDb()
   const schemaName = 'mig_test_0004_' + Date.now()
   await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
@@ -258,8 +259,10 @@ test('migration 0004 creates user_profiles and custom_djs tables and enforces ma
       name: 'DJ Limit Tester',
     })
 
-    // Insert 3 custom DJs -> all 3 must succeed
-    for (let i = 1; i <= 3; i++) {
+    // The latest migration sets the ceiling: fill every slot, then expect the next insert to fail
+    const ceiling = MAX_CUSTOM_DJS_PER_ACCOUNT
+    const limitError = new RegExp(`Maximum of ${ceiling} custom DJs`)
+    for (let i = 1; i <= ceiling; i++) {
       await testDb('custom_djs').insert({
         id: `dj-${i}`,
         account_id: 'acc-dj-limit-test',
@@ -269,31 +272,34 @@ test('migration 0004 creates user_profiles and custom_djs tables and enforces ma
       })
     }
 
-    // Attempting to insert a 4th custom DJ must be rejected by the database constraint / trigger
+    // One more custom DJ must be rejected by the database trigger
     await assert.rejects(
       async () => {
         await testDb('custom_djs').insert({
-          id: 'dj-4',
+          id: 'dj-excess',
           account_id: 'acc-dj-limit-test',
-          name: 'DJ Number 4 (Excess)',
+          name: 'DJ Excess',
           prompt: 'Should fail',
           style: 'Techno',
         })
       },
-      /Maximum of 3 custom DJs/,
-      'Database must enforce max 3 custom DJs per account',
+      limitError,
+      `Database must enforce max ${ceiling} custom DJs per account`,
     )
 
-    // Concurrency test: race two concurrent inserts for the 3rd slot across multiple rounds
+    // Concurrency test: race two concurrent inserts for the last slot across multiple rounds
     for (let round = 1; round <= 5; round++) {
       const accountId = `acc-dj-race-${round}`
       await testDb('accounts').insert({ id: accountId, name: `Race Account ${round}` })
-      // Seed exactly 2 existing DJs
-      await testDb('custom_djs').insert([
-        { id: `dj-${round}-a`, account_id: accountId, name: 'DJ A', style: 'House' },
-        { id: `dj-${round}-b`, account_id: accountId, name: 'DJ B', style: 'Disco' },
-      ])
-      // Race two concurrent inserts for the remaining 3rd slot
+      await testDb('custom_djs').insert(
+        Array.from({ length: ceiling - 1 }, (_, i) => ({
+          id: `dj-${round}-${i}`,
+          account_id: accountId,
+          name: `DJ ${i}`,
+          style: 'House',
+        })),
+      )
+      // Race two concurrent inserts for the remaining slot
       const results = await Promise.allSettled([
         testDb('custom_djs').insert({
           id: `dj-${round}-c1`,
@@ -321,8 +327,15 @@ test('migration 0004 creates user_profiles and custom_djs tables and enforces ma
         `Round ${round}: the other concurrent insert must be rejected`,
       )
       const rows = await testDb('custom_djs').where({ account_id: accountId })
-      assert.equal(rows.length, 3, `Round ${round}: total custom DJs must never exceed 3`)
+      assert.equal(
+        rows.length,
+        ceiling,
+        `Round ${round}: total custom DJs must never exceed ${ceiling}`,
+      )
     }
+
+    // Accounts above the original limit block rolling back 0015, so clear them first
+    await testDb('custom_djs').delete()
 
     // Rollback drops tables cleanly
     await testDb.migrate.rollback()
@@ -1003,6 +1016,46 @@ test('migration 0013 preserves existing rooms, bounds old invites and supports i
     assert.equal(await testDb.schema.hasColumn('room_tracks', 'album_art_url'), false)
     await testDb.migrate.latest()
     assert.equal((await testDb('rooms')).length, 3)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
+
+test('migration 0015 raises the custom DJ ceiling from 3 to 20 and refuses a lossy rollback', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0015_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+  const testDb = createDb({ ...createDbConfig(), searchPath: [schemaName] })
+  const addDjs = (from: number, to: number) =>
+    testDb('custom_djs').insert(
+      Array.from({ length: to - from + 1 }, (_, i) => ({
+        id: `dj-${from + i}`,
+        account_id: 'owner',
+        name: `DJ ${from + i}`,
+        style: 'House',
+      })),
+    )
+  try {
+    for (let i = 0; i < 14; i++) await testDb.migrate.up()
+    await testDb('accounts').insert({ id: 'owner', name: 'Owner' })
+    await addDjs(1, 3)
+    await assert.rejects(addDjs(4, 4), /Maximum of 3 custom DJs/)
+
+    await testDb.migrate.up()
+    await addDjs(4, 20)
+    await assert.rejects(addDjs(21, 21), /Maximum of 20 custom DJs/)
+
+    await assert.rejects(testDb.migrate.down(), /more than 3 custom DJs/)
+    assert.equal((await testDb('custom_djs')).length, 20)
+    await testDb('custom_djs').whereNotIn('id', ['dj-1', 'dj-2', 'dj-3']).delete()
+    await testDb.migrate.down()
+    await assert.rejects(addDjs(4, 4), /Maximum of 3 custom DJs/)
+
+    await testDb.migrate.up()
+    await addDjs(4, 20)
+    assert.equal((await testDb('custom_djs')).length, 20)
   } finally {
     await testDb.destroy()
     await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
