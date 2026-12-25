@@ -14,10 +14,13 @@ export function rotation(style: string, recent?: RotationMemory) {
 }
 
 const endToleranceMs = 1000
+// The natural-end rule from PR #280, proven against the real Spotify SDK: a
+// playing state predicts the end; a pause at zero or at the duration within a
+// second of that prediction is the song ending. trackObserver applies it.
 export function trackCompletion(uri: string) {
   let expectedEnd = Infinity
   let consumed = false
-  return (value: unknown) => {
+  return (value: unknown, now = Date.now()) => {
     const state = value as {
       paused: boolean
       position: number
@@ -29,13 +32,13 @@ export function trackCompletion(uri: string) {
       return false
     }
     if (state.paused === false) {
-      expectedEnd = Date.now() + state.duration - state.position
+      expectedEnd = now + state.duration - state.position
       return false
     }
     consumed =
       state.paused === true &&
       (state.position === 0 || state.position >= state.duration) &&
-      Date.now() + endToleranceMs >= expectedEnd
+      now + endToleranceMs >= expectedEnd
     expectedEnd = Infinity
     return consumed
   }
