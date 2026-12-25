@@ -145,6 +145,37 @@ const apiFetcher = async (input, init) => {
             : [],
         },
       })
+    // Real short Napalm Death songs used to exercise auto-advance end to end.
+    if (q.includes('You Suffer Pt. 2')) {
+      return json({
+        tracks: {
+          items: [
+            {
+              id: '1TrG6RABvqwSCtBOltsQ7p',
+              uri: 'spotify:track:1TrG6RABvqwSCtBOltsQ7p',
+              name: 'You Suffer Pt. 2',
+              artists: [{ name: 'Napalm Death' }],
+              duration_ms: 14200,
+            },
+          ],
+        },
+      })
+    }
+    if (q.includes('You Suffer')) {
+      return json({
+        tracks: {
+          items: [
+            {
+              id: '5oD2Z1OOx1Tmcu2mc9sLY2',
+              uri: 'spotify:track:5oD2Z1OOx1Tmcu2mc9sLY2',
+              name: 'You Suffer',
+              artists: [{ name: 'Napalm Death' }],
+              duration_ms: 4933,
+            },
+          ],
+        },
+      })
+    }
     if (q.includes('Red Lights')) {
       return json({
         tracks: {
@@ -450,7 +481,28 @@ function installMockSpotifySdk() {
     }
     getCurrentState() {
       this.polls = (this.polls ?? 0) + 1
-      return Promise.resolve(this.state ?? null)
+      return Promise.resolve(this.live?.() ?? this.state ?? null)
+    }
+    // Plays a single track in real time, as the real SDK does after a play
+    // command: position advances with the clock, and at the end Spotify pauses
+    // at zero on the same track. Only the start and end emit events.
+    playLive(uri, duration) {
+      const started = performance.now()
+      const track_window = { current_track: { uri }, previous_tracks: [] }
+      let ended = false
+      this.live = () => {
+        const elapsed = Math.round(performance.now() - started)
+        if (elapsed < duration) return { paused: false, position: elapsed, duration, track_window }
+        if (!ended) {
+          ended = true
+          // Announce the end once, like player_state_changed does.
+          queueMicrotask(() => this.emit('player_state_changed', this.live()))
+        }
+        return { paused: true, position: 0, duration, track_window }
+      }
+      clearTimeout(this.endTimer)
+      this.endTimer = setTimeout(() => this.live?.(), duration)
+      this.emit('player_state_changed', this.live())
     }
     connect() {
       this.options.getOAuthToken((token) => {
@@ -1192,6 +1244,9 @@ try {
       )
       player.state = { ...state, paused: false, position }
       player.emit('player_state_changed', player.state)
+      // The SDK briefly reports null while the device is unavailable. Those
+      // updates are not evidence and must not discard the progress so far.
+      player.emit('player_state_changed', null)
     }
     await new Promise((resolve) => setTimeout(resolve, 100))
   })
@@ -1356,6 +1411,70 @@ try {
   assert.equal((await advanced).postDataJSON().uri, 'spotify:track:sp-sun-1')
   await hostPage.locator('.hero h1').getByText('Sun Room').waitFor({ timeout: 5000 })
   assert.equal(playRequests, playsBeforeAutoplay + 1, 'advance once past Spotify autoplay')
+
+  // Auto-advance through real short songs played in real time: Napalm Death's
+  // "You Suffer" (4.9 s) then "You Suffer Pt. 2" (14.2 s). No hand-placed
+  // events: the mock SDK's position advances with the clock, Spotify pauses at
+  // zero at the end, and the page's own polling must detect each finish.
+  const youSuffer = 'spotify:track:5oD2Z1OOx1Tmcu2mc9sLY2'
+  const youSufferPt2 = 'spotify:track:1TrG6RABvqwSCtBOltsQ7p'
+  rotationAvailable = false
+  const upNext = hostPage.locator('.queue .track')
+  // Let any in-flight DJ pick land, then empty the queue.
+  await hostPage.waitForTimeout(500)
+  while ((await upNext.count()) > 0) {
+    const before = await upNext.count()
+    await upNext.first().getByRole('button', { name: 'Remove' }).click()
+    await hostPage.waitForFunction(
+      (count) => document.querySelectorAll('.queue .track').length < count,
+      before,
+    )
+  }
+  for (const [index, title] of ['You Suffer', 'You Suffer Pt. 2'].entries()) {
+    await hostPage.getByLabel('Song title', { exact: true }).fill(title)
+    await hostPage.getByLabel('Artist', { exact: true }).fill('Napalm Death')
+    await hostPage.getByRole('button', { name: 'Add to queue' }).click()
+    await hostPage.waitForFunction(
+      (count) => document.querySelectorAll('.queue .track').length === count,
+      index + 1,
+    )
+  }
+  assert.match(await upNext.nth(0).innerText(), /You Suffer\s*Napalm Death/)
+  assert.match(await upNext.nth(1).innerText(), /You Suffer Pt\. 2/)
+  const playsBeforeShortSongs = playRequests
+  const playOf = (uri, timeout) =>
+    hostPage.waitForRequest(
+      (request) =>
+        request.url() === `${base}/api/spotify/play` && request.postDataJSON()?.uri === uri,
+      { timeout },
+    )
+  // Sun Room ends into autoplay; the room moves on to "You Suffer".
+  const firstShort = playOf(youSuffer, 5000)
+  await hostPage.evaluate(() => {
+    const player = window.__encorePlayer
+    player.live = undefined
+    player.state = {
+      duration: 200000,
+      position: 1200,
+      paused: false,
+      track_window: {
+        current_track: { uri: 'spotify:track:spotify-autoplay-2' },
+        previous_tracks: [{ uri: 'spotify:track:sp-sun-1' }],
+      },
+    }
+    player.emit('player_state_changed', player.state)
+  })
+  await firstShort
+  await hostPage.locator('.hero h1').getByText('You Suffer', { exact: true }).waitFor()
+  // "You Suffer" plays to its natural end; the room must start Pt. 2 itself.
+  const secondShort = playOf(youSufferPt2, 15000)
+  await hostPage.evaluate((uri) => window.__encorePlayer.playLive(uri, 4933), youSuffer)
+  await secondShort
+  await hostPage.locator('.hero h1').getByText('You Suffer Pt. 2').waitFor()
+  // Pt. 2 ends with nothing queued: playback stops cleanly, without replaying.
+  await hostPage.evaluate((uri) => window.__encorePlayer.playLive(uri, 14200), youSufferPt2)
+  await hostPage.getByText('Playback finished. Check the queue.').waitFor({ timeout: 25000 })
+  assert.equal(playRequests, playsBeforeShortSongs + 2, 'each short song started exactly once')
 
   // MU0b: a pre-scope-expansion session gets honest labelling and a re-consent prompt,
   // and room exit disposes the SDK device cleanly.

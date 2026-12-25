@@ -48,7 +48,7 @@ import {
   executeQueueTransition,
 } from './announcements'
 import { type RotationMemory, rotation } from './continuity'
-import { completion, handover, PLAYBACK_POLL_MS, transportLabel } from './completion'
+import { PLAYBACK_POLL_MS, trackObserver, transportLabel } from './completion'
 import { ChatPane } from './chat-pane'
 import {
   authMessage,
@@ -673,13 +673,14 @@ export default function Home() {
     }
     result.onEnded?.(() => finish())
     if (result.mode === 'spotify-sdk' && result.playing && !guest) {
-      const ended = completion(track.uri)
+      // Completion and handover live in trackObserver (completion.ts), under
+      // test; this page only wires it up and shows live artwork.
+      const observe = trackObserver(track.uri, {
+        queued: () => partyRef.current?.requestTracks.map((t) => t.uri) ?? [],
+        finish,
+      })
       const checkState = (state: unknown, via: 'event' | 'poll' = 'event') => {
-        // A null state (device briefly unavailable) is not evidence; passing it
-        // on would discard the progress completion() needs.
-        if (!state) return
         const s = state as {
-          paused?: boolean
           track_window?: {
             current_track?: { uri?: string; album?: { images?: Array<{ url?: string }> } }
           }
@@ -698,15 +699,7 @@ export default function Home() {
               : { uri: currentUri, url: art },
           )
         }
-        // Spotify moved past this track (autoplay, or a request it already
-        // queued): completion() no longer tracks it, so hand over here.
-        const next = handover(
-          track.uri,
-          state,
-          partyRef.current?.requestTracks.map((t) => t.uri) ?? [],
-        )
-        if (next.advance) finish(next.alreadyPlayingUri)
-        else if (ended(state, performance.now(), via)) finish()
+        observe(state, via)
       }
       sdkState.current = checkState
       if (initialState.current) checkState(initialState.current)
