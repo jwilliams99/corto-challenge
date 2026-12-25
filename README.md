@@ -6,11 +6,17 @@ This is the **MySubscriptions take-home project**. Phase 1 foundation work is im
 
 ## First experience
 
-1. A listener registers with Encore through Spotify sign-in. Hosts and invited guests both need an Encore account before using the app.
-2. The listener can inspect recent Spotify plays (display-only) and separately connect a MetaBrainz identity with explicit consent so ListenBrainz recent listens can be used as DJ evidence.
-3. The host chooses a DJ preset, plays original browser synth loops and shares an expiring invitation.
-4. A registered guest makes a request. The host can ask the DJ for a next-track recommendation; the API validates the model's track and evidence IDs and falls back to deterministic fair rotation when consent, configuration, provider data or valid model output is unavailable.
-5. Reviewers and evaluators can also enter via **Evaluator demo mode** directly from the welcome screen to explore the app preloaded with curated listening data without third-party credentials.
+1. Sign in with Spotify. Encore opens your most recent listening room or creates an empty one. The player, DJ chat and queue are available before you choose a song.
+2. Chat with the DJ or enter a song title and artist. **Add to queue** saves a request for the selected DJ. If no song is selected, the player shows the first queued song. Press **Play** to start it directly, or use **Next** or **Set opener** to select a song without starting audio. Adding a song, opening the room or reloading it never starts playback.
+3. Use **Invite friends** to share the room. Guests sign in to request songs and chat. They can play available previews on their own devices; only the host can reorder the queue or change the room track.
+4. In **Music**, inspect display-only Spotify recent plays or connect MetaBrainz and opt in to sharing ListenBrainz listens as DJ evidence. The host can ask for a recommendation. The API checks the proposed track and evidence IDs and falls back to fair rotation when possible.
+5. **Evaluator demo mode** uses sample listening data and simulated playback without third-party credentials.
+
+### Returning to a room
+
+Rooms have no four-hour time limit. Signing out does not close your room. Sign in again with the same account to recover the current song, available Spotify artwork and queue. Switching DJs changes the queue and conversation without replacing the current song. If no artwork is available, the player shows a placeholder.
+
+Guest access ends four hours after the invitation is issued, or sooner if the host revokes or replaces it. Sign-in sessions expire separately. Reconnecting restores up to the latest 100 messages from the past 24 hours for the selected DJ. **End party** clears the room, its queues and chat for everyone. **Open my room** lets you start again; it cannot restore deleted data.
 
 A sample/fallback result is clearly labelled separately from a connected model result. Concerts and Merch remain visible `coming_soon` screens and API responses.
 
@@ -24,13 +30,13 @@ A sample/fallback result is clearly labelled separately from a connected model r
 ## Architecture
 
 ```
-ui/      Next.js static export (React views, Web Audio synth player, invite/guest flow,
+ui/      Next.js static export (React views, Spotify player, invite/guest flow,
          listening consent UI, recommendation display)
 api/     Node HTTP service: Spotify auth, MetaBrainz OAuth, party rooms, provider policy,
          OpenRouter DJ pipeline, deterministic fallback
 shared/  Zod schemas and types consumed by both UI and API
 infra/   Phase 6 infrastructure notes; local Docker/Postgres is the Phase 1 run path
-tests/   Browser checks (two browser contexts with mocked external providers)
+tests/   Browser checks (separate browser contexts with mocked external providers)
 ```
 
 Key modules: `api/src/auth.ts` (Spotify PKCE sessions), `api/src/musicbrainz.ts` (MetaBrainz OAuth client),
@@ -62,14 +68,15 @@ docker compose up --build -d --wait
 docker compose down
 ```
 
-Node path:
+Host verification only (use a disposable PostgreSQL database for tests):
 
 ```sh
 npm ci
-npm run check      # format:check, typecheck, tests, production build
+npm run check      # formatting, lint, typecheck, duplication scan, tests, production build
 npm run test:e2e   # browser checks (requires a Playwright browser)
-npm start          # after build; serves ui/out and the API
 ```
+
+The server applies Knex migrations at startup. Migration `0013` preserves existing rooms and requires guests to rejoin with a valid invitation. Migration `0014` allows the same song in different DJs’ queues. Before rolling back, resolve duplicate songs across DJs in each room and choose a track for every idle room. Rolling back `0013` removes saved artwork and restores timed room expiry.
 
 ## Local deployment
 

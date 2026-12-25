@@ -16,9 +16,9 @@ import {
   type DjChatMessage,
   type DjChatResponse,
 } from '@encore/contracts'
-import type { Auth } from './auth.ts'
+import { isTrustedOrigin, type createAuth } from './auth.ts'
 import type { RoomRepository } from './repositories/room-repository.ts'
-import type { InvitationRepository } from './repositories/invitation-repository.ts'
+import { roomAccessId } from './repositories/invitation-repository.ts'
 import type { ChatMessageRepository } from './repositories/chat-message-repository.ts'
 
 // MU1: the app's first WebSocket surface — a room-scoped party chat transport.
@@ -37,9 +37,8 @@ export type DjPipelineSink = {
 }
 
 export type PartyChatOptions = {
-  auth: Pick<Auth, 'current'>
+  auth: Pick<ReturnType<typeof createAuth>, 'bindSession'>
   roomRepo: RoomRepository
-  invitationRepo: InvitationRepository
   chatMessageRepo?: ChatMessageRepository
   clock?: () => number
   presenceGraceMs?: number
@@ -49,12 +48,11 @@ export type PartyChatOptions = {
   djPipeline?: DjPipelineSink
 }
 
+type DjReply = { dj?: string; text: string; actionCard?: DjChatActionCard }
+
 export type PartyChat = {
   handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void
-  sendDjMessage(
-    roomId: string,
-    input: { text: string; actionCard?: DjChatActionCard },
-  ): Promise<boolean>
+  sendDjMessage(roomId: string, input: DjReply): Promise<boolean>
   humansPresent(roomId: string): number
   close(): Promise<void>
 }
@@ -63,6 +61,8 @@ type Connection = {
   socket: WebSocket
   accountId: string
   roomId: string
+  accessId: string
+  isActive: () => Promise<boolean>
   // Per-connection minute bucket, mirroring the MU0b player-token pattern.
   bucket: { minute: number; count: number }
 }
@@ -76,7 +76,8 @@ const upgradeReasons: Record<number, string> = {
 }
 
 export function createPartyChat(options: PartyChatOptions): PartyChat {
-  const { auth, roomRepo, invitationRepo, chatMessageRepo, djPipeline } = options
+  const { auth, roomRepo, chatMessageRepo, djPipeline } = options
+  const invitationRepo = roomRepo.invitations
   const clock = options.clock ?? Date.now
   const presenceGraceMs = options.presenceGraceMs ?? PRESENCE_SETTLE_GRACE_MS
   const rateLimitPerMinute = options.rateLimitPerMinute ?? CHAT_RATE_LIMIT_PER_MINUTE
@@ -115,11 +116,37 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
     }
   }
 
-  const broadcast = (roomId: string, frame: DjChatResponse) => {
-    const payload = JSON.stringify(djChatResponseSchema.parse(frame))
-    for (const connection of connections.get(roomId) ?? []) {
-      if (connection.socket.readyState === WebSocket.OPEN) connection.socket.send(payload)
+  const authorisedRoom = async (connection: Connection) => {
+    if (connection.socket.readyState !== WebSocket.OPEN) return null
+    try {
+      const [active, room] = await Promise.all([
+        connection.isActive(),
+        roomRepo.findById(connection.roomId),
+      ])
+      if (
+        active &&
+        room &&
+        (await roomAccessId(room, connection.accountId, invitationRepo, clock())) ===
+          connection.accessId
+      )
+        return room
+      connection.socket.close(1008, 'access_ended')
+    } catch {
+      connection.socket.close(1011, 'access_check_failed')
     }
+    return null
+  }
+
+  const broadcast = async (roomId: string, frame: DjChatResponse) => {
+    const payload = JSON.stringify(djChatResponseSchema.parse(frame))
+    await Promise.all(
+      Array.from(connections.get(roomId) ?? [], async (connection) => {
+        const room = await authorisedRoom(connection)
+        if (!room || connection.socket.readyState !== WebSocket.OPEN) return
+        if (frame.type === 'message' && frame.message.dj && frame.message.dj !== room.dj) return
+        connection.socket.send(payload)
+      }),
+    )
   }
 
   const presenceFrame = (roomId: string): DjChatResponse => ({
@@ -181,7 +208,8 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
       })
       return
     }
-    const room = await roomRepo.findById(connection.roomId, clock())
+    const room = await authorisedRoom(connection)
+    if (!room) return
     const message = djChatMessageSchema.parse({
       id: randomBytes(16).toString('base64url'),
       roomId: connection.roomId,
@@ -192,7 +220,7 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
       senderName,
       text: frame.data.text,
       mentions: parseChatMentions(frame.data.text),
-      dj: room?.dj ?? undefined,
+      dj: room.dj,
       createdAt: new Date(clock()).toISOString(),
     })
     if (chatMessageRepo) {
@@ -202,7 +230,7 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
         console.error('Encore: failed to persist chat message:', err)
       }
     }
-    broadcast(connection.roomId, { type: 'message', message })
+    await broadcast(connection.roomId, { type: 'message', message })
     if (djPipeline) {
       // DJ pipeline entry point: delivery failures are isolated from the
       // human-to-human relay.
@@ -233,16 +261,24 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
     const timer = setTimeout(() => {
       settled.delete(connection.accountId)
       if (settled.size === 0) pendingDepartures.delete(connection.roomId)
-      broadcast(connection.roomId, presenceFrame(connection.roomId))
+      void broadcast(connection.roomId, presenceFrame(connection.roomId))
     }, presenceGraceMs)
     settled.set(connection.accountId, timer)
   }
 
-  const attach = (socket: WebSocket, account: { id: string; name: string }, roomId: string) => {
+  const attach = (
+    socket: WebSocket,
+    account: { id: string; name: string },
+    roomId: string,
+    accessId: string,
+    isActive: () => Promise<boolean>,
+  ) => {
     const connection: Connection = {
       socket,
       accountId: account.id,
       roomId,
+      accessId,
+      isActive,
       bucket: { minute: -1, count: 0 },
     }
     let room = connections.get(roomId)
@@ -263,7 +299,7 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
       send(socket, presenceFrame(roomId))
     } else if (accountConnections(roomId, account.id) === 1) {
       // A newly present human settles the count immediately.
-      broadcast(roomId, presenceFrame(roomId))
+      void broadcast(roomId, presenceFrame(roomId))
     } else {
       // An extra connection for an already-present human changes no count;
       // the newcomer still receives the current settled presence.
@@ -288,13 +324,15 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
     if (chatMessageRepo) {
       void (async () => {
         try {
-          const room = await roomRepo.findById(roomId, clock())
+          const room = await authorisedRoom(connection)
+          if (!room) return
           const sinceMs = clock() - retentionMs
           const history = await chatMessageRepo.findByRoom(roomId, {
             sinceMs,
             limit: maxMessagesPerRoom,
-            dj: room?.dj ?? undefined,
+            dj: room.dj,
           })
+          if ((await authorisedRoom(connection))?.dj !== room.dj) return
           for (const msg of history) {
             send(socket, { type: 'message', message: msg })
           }
@@ -316,22 +354,21 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
         if (typeof request.headers.cookie === 'string') {
           headers.set('cookie', request.headers.cookie)
         }
-        const account = await auth.current(new Request(url.href, { headers }))
-        if (!account) return reject(socket, 401)
+        if (request.headers.origin) headers.set('origin', request.headers.origin)
+        const upgrade = new Request(url.href, { headers })
+        if (!isTrustedOrigin(upgrade)) return reject(socket, 403)
+        const session = await auth.bindSession(upgrade)
+        if (!session) return reject(socket, 401)
         const roomId = url.searchParams.get('room')
         if (!roomId) return reject(socket, 400)
-        const room = await roomRepo.findById(roomId, clock())
+        const room = await roomRepo.findById(roomId)
         if (!room) return reject(socket, 404)
-        // Room-scoped channels bind to the persisted Phase 3 rooms and
-        // memberships; session auth alone never grants room access.
-        const isMember =
-          account.id === room.ownerId ||
-          (await invitationRepo.findMembershipsByRoom(room.id)).some(
-            (membership) => membership.accountId === account.id,
-          )
-        if (!isMember) return reject(socket, 403)
+        const accessId = await roomAccessId(room, session.account.id, invitationRepo, clock())
+        if (!accessId) return reject(socket, 403)
         if (socket.destroyed) return
-        wss.handleUpgrade(request, socket, head, (ws) => attach(ws, account, room.id))
+        wss.handleUpgrade(request, socket, head, (ws) =>
+          attach(ws, session.account, room.id, accessId, session.isActive),
+        )
       } catch (err) {
         console.error('Encore: party chat upgrade failed:', err)
         reject(socket, 500)
@@ -340,13 +377,10 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
   }
 
   // DJ relay entry point: MU2's conversational engine answers through here.
-  // Unknown or expired rooms and out-of-contract text are refused honestly.
-  const sendDjMessage = async (
-    roomId: string,
-    input: { text: string; actionCard?: DjChatActionCard },
-  ): Promise<boolean> => {
-    const room = await roomRepo.findById(roomId, clock())
-    if (!room) return false
+  // Unknown or closed rooms and out-of-contract text are refused honestly.
+  const sendDjMessage = async (roomId: string, input: DjReply): Promise<boolean> => {
+    const room = await roomRepo.findById(roomId)
+    if (!room || (input.dj !== undefined && input.dj !== room.dj)) return false
     const parsed = djChatMessageSchema.safeParse({
       id: randomBytes(16).toString('base64url'),
       roomId,
@@ -362,7 +396,7 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
     if (!parsed.success) {
       const fallback = 'I couldn’t send that suggestion. Please try another title and artist.'
       if (!input.actionCard && input.text === fallback) return false
-      return sendDjMessage(roomId, { text: fallback })
+      return sendDjMessage(roomId, { dj: room.dj, text: fallback })
     }
     if (chatMessageRepo) {
       try {
@@ -371,7 +405,7 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
         console.error('Encore: failed to persist DJ chat message:', err)
       }
     }
-    broadcast(roomId, { type: 'message', message: parsed.data })
+    await broadcast(roomId, { type: 'message', message: parsed.data })
     return true
   }
 

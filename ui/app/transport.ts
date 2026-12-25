@@ -1,4 +1,4 @@
-import type { PlaybackEventKind } from '@encore/contracts'
+import type { Party, PlaybackEventKind, RoomTrack } from '@encore/contracts'
 
 // MU0c: room-player transport manipulation and its actor-attributed telemetry.
 // The MU0e input contract is strict — only the kind and the track reference
@@ -9,7 +9,26 @@ export const PLAYBACK_EVENTS_PATH = '/api/party/playback/events'
 // manipulation event instead of a burst.
 export const VOLUME_TELEMETRY_DEBOUNCE_MS = 500
 
-export type RoomKeys = { guest: string; host?: string }
+export function roomPath(path: string, roomId: string): string {
+  return `${path}${path.includes('?') ? '&' : '?'}room=${encodeURIComponent(roomId)}`
+}
+
+export type RoomApiCall = <T>(path: string, roomId: string, body?: object) => Promise<T>
+export type QueueTarget = Pick<Party, 'id' | 'dj' | 'revision'>
+
+export async function addRequest(call: RoomApiCall, room: QueueTarget, track: RoomTrack) {
+  const add = (revision: number) => call<Party>('party/requests', room.id, { track, revision })
+  try {
+    return await add(room.revision)
+  } catch (err) {
+    if ((err as { status?: number }).status !== 409) throw err
+    // An append can follow another listener's change, but never a DJ switch.
+    const latest = await call<Party>('party', room.id)
+    if (latest.id !== room.id || latest.dj !== room.dj || latest.revision <= room.revision)
+      throw err
+    return add(latest.revision)
+  }
+}
 
 // The controls an active playback session exposes: the Web Playback SDK device
 // (host) or the verified preview element (guest and fallback tiers). Simulated
@@ -24,20 +43,15 @@ export type TransportHandle = {
 // Fire-and-forget telemetry: a failed emission must never break playback, so
 // failures are reported, not thrown.
 export async function emitPlaybackEvent(
-  keys: RoomKeys,
+  roomId: string,
   kind: PlaybackEventKind,
   trackId: string,
   fetcher: typeof fetch = fetch,
 ): Promise<boolean> {
-  const headers: Record<string, string> = {
-    'content-type': 'application/json',
-    authorization: 'Bearer ' + keys.guest,
-  }
-  if (keys.host) headers['x-host-key'] = keys.host
   try {
-    const response = await fetcher(PLAYBACK_EVENTS_PATH, {
+    const response = await fetcher(roomPath(PLAYBACK_EVENTS_PATH, roomId), {
       method: 'POST',
-      headers,
+      headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ kind, trackId }),
     })
     return response.ok

@@ -16,14 +16,11 @@ import {
   acceptRunningOrderAction,
   type ChatConnectionStatus,
 } from './chat'
-
-export type Keys = { guest: string; host?: string }
+import type { RoomApiCall } from './transport'
 
 export type ChatPaneProps = {
-  roomId: string
-  djName: string
-  keys?: Keys
-  callApi: <T>(path: string, keys?: Keys, body?: object, method?: string) => Promise<T>
+  room: Party
+  callApi: RoomApiCall
   onPartyUpdated?: (party: Party) => void
 }
 
@@ -64,7 +61,8 @@ function ActionCardButton({
   )
 }
 
-export function ChatPane({ roomId, djName, keys, callApi, onPartyUpdated }: ChatPaneProps) {
+export function ChatPane({ room, callApi, onPartyUpdated }: ChatPaneProps) {
+  const { id: roomId, dj: djName } = room
   const [messages, setMessages] = useState<DjChatMessage[]>([])
   const [status, setStatus] = useState<ChatConnectionStatus>('disconnected')
   const [humansPresent, setHumansPresent] = useState(1)
@@ -78,7 +76,7 @@ export function ChatPane({ roomId, djName, keys, callApi, onPartyUpdated }: Chat
   const messagesEndRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
 
-  // Initialize and manage WebSocket ChatClient for the room
+  // A new room or DJ gets its own socket and history.
   useEffect(() => {
     if (!roomId) return
 
@@ -89,7 +87,7 @@ export function ChatPane({ roomId, djName, keys, callApi, onPartyUpdated }: Chat
       url,
       djName,
       onMessage: (msg) => {
-        if (!msg.dj || msg.dj === djName) {
+        if (msg.roomId === roomId && (!msg.dj || msg.dj === djName)) {
           setMessages((prev) => mergeChatMessages(prev, [msg]))
         }
       },
@@ -107,28 +105,23 @@ export function ChatPane({ roomId, djName, keys, callApi, onPartyUpdated }: Chat
     clientRef.current = client
     client.connect()
 
+    let active = true
+    callApi<{ messages: DjChatMessage[] }>(
+      `party/messages?dj=${encodeURIComponent(djName)}`,
+      roomId,
+    )
+      .then(({ messages }) => {
+        if (active) setMessages((prev) => mergeChatMessages(prev, messages))
+      })
+      .catch(() => {
+        // The socket also replays persisted messages when it connects.
+      })
     return () => {
+      active = false
       client.disconnect()
       clientRef.current = null
     }
-  }, [roomId])
-
-  // Keep active DJ name updated on the client for mention parsing and addressing
-  useEffect(() => {
-    clientRef.current?.setDjName(djName)
-    if (!roomId) return
-    let active = true
-    callApi<{ messages: DjChatMessage[] }>(`party/messages?dj=${encodeURIComponent(djName)}`, keys)
-      .then((data) => {
-        if (active && Array.isArray(data.messages)) {
-          setMessages(data.messages)
-        }
-      })
-      .catch(() => {})
-    return () => {
-      active = false
-    }
-  }, [roomId, djName, keys])
+  }, [roomId, djName, callApi])
 
   // Auto-scroll to bottom as new messages arrive or typing changes
   useEffect(() => {
@@ -155,9 +148,9 @@ export function ChatPane({ roomId, djName, keys, callApi, onPartyUpdated }: Chat
     try {
       let updated: Party
       if (card.type === 'queue_suggestion') {
-        updated = await queueSuggestionAction(callApi, keys, card)
+        updated = await queueSuggestionAction(callApi, room, card)
       } else {
-        updated = await acceptRunningOrderAction(callApi, keys, card)
+        updated = await acceptRunningOrderAction(callApi, room, card)
       }
       setCardStatusMap((prev) => ({ ...prev, [cardKey]: 'queued' }))
       if (onPartyUpdated && updated) {

@@ -6,6 +6,7 @@ import {
 } from './repositories/account-repository.ts'
 import {
   type SessionRepository,
+  hashSessionKey,
   InMemorySessionRepository,
 } from './repositories/session-repository.ts'
 import {
@@ -301,7 +302,15 @@ export function createAuth(options: {
   return {
     handle,
     current: async (request: Request) => (await readSession(request))?.account ?? null,
+    // Long-lived connections must not retain the upgrade cookie or provider tokens.
+    bindSession: async (request: Request) => {
+      const session = await readSession(request)
+      if (!session) return null
+      const { account } = session
+      const digest = hashSessionKey(session.key)
+      return { account, isActive: () => sessionRepo.isActive(digest, account.id, clock()) }
+    },
     accessToken,
   }
 }
-export type Auth = ReturnType<typeof createAuth>
+export type Auth = Pick<ReturnType<typeof createAuth>, 'handle' | 'current' | 'accessToken'>

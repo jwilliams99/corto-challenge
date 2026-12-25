@@ -1,6 +1,12 @@
 import { randomBytes } from 'node:crypto'
+import { MAX_ACTIVE_ROOMS_PER_OWNER, MAX_TOTAL_ACTIVE_ROOMS } from '@encore/contracts'
 import type { Knex } from 'knex'
 import { hashSecret } from './crypto.ts'
+import {
+  InMemoryInvitationRepository,
+  KnexInvitationRepository,
+  type InvitationRepository,
+} from './invitation-repository.ts'
 
 export const hashRoomKey = hashSecret
 
@@ -10,9 +16,8 @@ export type RoomRecord = {
   hostKey: string
   guestKey: string
   dj: string
-  currentTrack: string
+  currentTrack: string | null
   revision: number
-  expiresAt: number
   createdAt: string
   updatedAt: string
 }
@@ -23,33 +28,31 @@ export type CreateRoomInput = {
   hostKey: string
   guestKey: string
   dj: string
-  currentTrack: string
+  currentTrack: string | null
   revision?: number
-  expiresAt: number
 }
 
 export type CreateRoomOptions = {
+  reuseLatest?: boolean
   maxPerOwner?: number
   maxTotal?: number
-  now?: number
 }
 
 export interface RoomRepository {
+  readonly invitations: InvitationRepository
   create(input: CreateRoomInput, options?: CreateRoomOptions): Promise<RoomRecord>
-  findById(id: string, now?: number): Promise<RoomRecord | null>
-  findByGuestKey(guestKey: string, now?: number): Promise<RoomRecord | null>
-  findActiveByOwner(ownerId: string, now: number): Promise<RoomRecord[]>
+  findById(id: string): Promise<RoomRecord | null>
+  findActiveByOwner(ownerId: string): Promise<RoomRecord[]>
   updateCurrentTrack(
     id: string,
-    currentTrack: string,
+    currentTrack: string | undefined,
     dj?: string,
     expectedRevision?: number,
   ): Promise<RoomRecord | null>
   incrementRevision(id: string): Promise<number | null>
   rotateGuestKey(id: string, newGuestKey: string): Promise<void>
   delete(id: string): Promise<boolean>
-  sweepExpired(now: number): Promise<number>
-  countActive(now: number): Promise<number>
+  countActive(): Promise<number>
 }
 
 function mapRoomRow(row: Record<string, unknown>): RoomRecord {
@@ -59,9 +62,8 @@ function mapRoomRow(row: Record<string, unknown>): RoomRecord {
     hostKey: String(row.host_key),
     guestKey: String(row.guest_key),
     dj: String(row.dj),
-    currentTrack: String(row.current_track),
+    currentTrack: row.current_track === null ? null : String(row.current_track),
     revision: Number(row.revision),
-    expiresAt: Number(row.expires_at),
     createdAt:
       row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
     updatedAt:
@@ -71,25 +73,26 @@ function mapRoomRow(row: Record<string, unknown>): RoomRecord {
 
 export class KnexRoomRepository implements RoomRepository {
   private readonly db: Knex
+  readonly invitations: InvitationRepository
 
   constructor(db: Knex) {
     this.db = db
+    this.invitations = new KnexInvitationRepository(db)
   }
 
   async create(input: CreateRoomInput, options: CreateRoomOptions = {}): Promise<RoomRecord> {
-    const { maxPerOwner = 2, maxTotal = 100, now = Date.now() } = options
+    const { maxPerOwner = MAX_ACTIVE_ROOMS_PER_OWNER, maxTotal = MAX_TOTAL_ACTIVE_ROOMS } = options
 
     return this.db.transaction(async (trx) => {
-      // Sweep expired rooms to ensure capacity calculations reflect active state
-      await trx('rooms').where('expires_at', '<=', now).delete()
-
-      // Lock owner's active rooms with FOR UPDATE to prevent concurrent quota race
+      // Before the first room exists, only the owner's row can serialise opens.
+      await trx('accounts').where({ id: input.ownerId }).forUpdate().first('id')
       const ownerRooms = await trx('rooms')
         .where({ owner_id: input.ownerId })
-        .andWhere('expires_at', '>', now)
         .orderBy('created_at', 'asc')
         .orderBy('id', 'asc')
         .forUpdate()
+
+      if (options.reuseLatest && ownerRooms.length) return mapRoomRow(ownerRooms.at(-1))
 
       // Evict oldest room(s) if owner quota is exceeded
       if (ownerRooms.length >= maxPerOwner) {
@@ -99,7 +102,7 @@ export class KnexRoomRepository implements RoomRepository {
       }
 
       // Check global capacity
-      const [{ count }] = await trx('rooms').where('expires_at', '>', now).count()
+      const [{ count }] = await trx('rooms').count()
       if (Number(count) >= maxTotal) {
         const err = new Error('Party limit reached')
         ;(err as Error & { statusCode: number }).statusCode = 429
@@ -116,35 +119,21 @@ export class KnexRoomRepository implements RoomRepository {
           dj: input.dj,
           current_track: input.currentTrack,
           revision: input.revision ?? 1,
-          expires_at: input.expiresAt,
         })
         .returning('*')
+      await new KnexInvitationRepository(trx).recordMembership(id, input.ownerId, 'host')
       return mapRoomRow(row)
     })
   }
 
-  async findById(id: string, now?: number): Promise<RoomRecord | null> {
-    let query = this.db('rooms').where({ id })
-    if (now !== undefined) {
-      query = query.andWhere('expires_at', '>', now)
-    }
-    const row = await query.first()
+  async findById(id: string): Promise<RoomRecord | null> {
+    const row = await this.db('rooms').where({ id }).first()
     return row ? mapRoomRow(row) : null
   }
 
-  async findByGuestKey(guestKey: string, now?: number): Promise<RoomRecord | null> {
-    let query = this.db('rooms').where({ guest_key: hashRoomKey(guestKey) })
-    if (now !== undefined) {
-      query = query.andWhere('expires_at', '>', now)
-    }
-    const row = await query.first()
-    return row ? mapRoomRow(row) : null
-  }
-
-  async findActiveByOwner(ownerId: string, now: number): Promise<RoomRecord[]> {
+  async findActiveByOwner(ownerId: string): Promise<RoomRecord[]> {
     const rows = await this.db('rooms')
       .where({ owner_id: ownerId })
-      .andWhere('expires_at', '>', now)
       .orderBy('created_at', 'asc')
       .orderBy('id', 'asc')
     return rows.map(mapRoomRow)
@@ -152,7 +141,7 @@ export class KnexRoomRepository implements RoomRepository {
 
   async updateCurrentTrack(
     id: string,
-    currentTrack: string,
+    currentTrack: string | undefined,
     dj?: string,
     expectedRevision?: number,
   ): Promise<RoomRecord | null> {
@@ -161,10 +150,10 @@ export class KnexRoomRepository implements RoomRepository {
       query = query.andWhere({ revision: expectedRevision })
     }
     const updates: Record<string, unknown> = {
-      current_track: currentTrack,
       revision: this.db.raw('revision + 1'),
       updated_at: this.db.fn.now(),
     }
+    if (currentTrack !== undefined) updates.current_track = currentTrack
     if (dj !== undefined) {
       updates.dj = dj
     }
@@ -197,51 +186,28 @@ export class KnexRoomRepository implements RoomRepository {
     return count > 0
   }
 
-  async sweepExpired(now: number): Promise<number> {
-    return this.db('rooms').where('expires_at', '<=', now).delete()
-  }
-
-  async countActive(now: number): Promise<number> {
-    const [{ count }] = await this.db('rooms').where('expires_at', '>', now).count()
+  async countActive(): Promise<number> {
+    const [{ count }] = await this.db('rooms').count()
     return Number(count)
   }
 }
 
 export class InMemoryRoomRepository implements RoomRepository {
-  private readonly rooms = new Map<string, RoomRecord & { _seq: number }>()
-  private seq = 0
+  private readonly rooms = new Map<string, RoomRecord>()
+  readonly invitations = new InMemoryInvitationRepository()
 
   async create(input: CreateRoomInput, options: CreateRoomOptions = {}): Promise<RoomRecord> {
-    const { maxPerOwner = 2, maxTotal = 100, now = Date.now() } = options
-
-    // Synchronous sweep
-    for (const [id, r] of this.rooms.entries()) {
-      if (r.expiresAt <= now) this.rooms.delete(id)
-    }
-
-    // Owner eviction
-    const activeOwner: (RoomRecord & { _seq: number })[] = []
-    for (const r of this.rooms.values()) {
-      if (r.ownerId === input.ownerId && r.expiresAt > now) {
-        activeOwner.push(r)
-      }
-    }
-    activeOwner.sort((a, b) => a._seq - b._seq)
-    while (activeOwner.length >= maxPerOwner) {
-      const oldest = activeOwner.shift()!
-      this.rooms.delete(oldest.id)
-    }
-
-    // Cap check
-    let activeTotal = 0
-    for (const r of this.rooms.values()) {
-      if (r.expiresAt > now) activeTotal++
-    }
-    if (activeTotal >= maxTotal) {
+    const { maxPerOwner = MAX_ACTIVE_ROOMS_PER_OWNER, maxTotal = MAX_TOTAL_ACTIVE_ROOMS } = options
+    const owned = [...this.rooms.values()].filter((room) => room.ownerId === input.ownerId)
+    const latest = owned.at(-1)
+    if (options.reuseLatest && latest) return { ...latest }
+    const evicted = owned.slice(0, Math.max(0, owned.length - maxPerOwner + 1))
+    if (this.rooms.size - evicted.length >= maxTotal) {
       const err = new Error('Party limit reached')
       ;(err as Error & { statusCode: number }).statusCode = 429
       throw err
     }
+    for (const room of evicted) this.rooms.delete(room.id)
 
     const id = input.id ?? randomBytes(16).toString('base64url')
     const nowIso = new Date().toISOString()
@@ -253,45 +219,26 @@ export class InMemoryRoomRepository implements RoomRepository {
       dj: input.dj,
       currentTrack: input.currentTrack,
       revision: input.revision ?? 1,
-      expiresAt: input.expiresAt,
       createdAt: nowIso,
       updatedAt: nowIso,
     }
-    this.rooms.set(id, { ...record, _seq: ++this.seq })
+    this.rooms.set(id, { ...record })
+    await this.invitations.recordMembership(id, input.ownerId, 'host')
     return record
   }
 
-  async findById(id: string, now?: number): Promise<RoomRecord | null> {
+  async findById(id: string): Promise<RoomRecord | null> {
     const r = this.rooms.get(id)
-    if (!r) return null
-    if (now !== undefined && r.expiresAt <= now) return null
-    return { ...r }
+    return r ? { ...r } : null
   }
 
-  async findByGuestKey(guestKey: string, now?: number): Promise<RoomRecord | null> {
-    const hashed = hashRoomKey(guestKey)
-    for (const r of this.rooms.values()) {
-      if (r.guestKey === hashed) {
-        if (now !== undefined && r.expiresAt <= now) return null
-        return { ...r }
-      }
-    }
-    return null
-  }
-
-  async findActiveByOwner(ownerId: string, now: number): Promise<RoomRecord[]> {
-    const res: (RoomRecord & { _seq: number })[] = []
-    for (const r of this.rooms.values()) {
-      if (r.ownerId === ownerId && r.expiresAt > now) {
-        res.push({ ...r })
-      }
-    }
-    return res.sort((a, b) => a._seq - b._seq).map(({ _seq, ...r }) => r)
+  async findActiveByOwner(ownerId: string): Promise<RoomRecord[]> {
+    return [...this.rooms.values()].filter((r) => r.ownerId === ownerId).map((r) => ({ ...r }))
   }
 
   async updateCurrentTrack(
     id: string,
-    currentTrack: string,
+    currentTrack: string | undefined,
     dj?: string,
     expectedRevision?: number,
   ): Promise<RoomRecord | null> {
@@ -300,7 +247,7 @@ export class InMemoryRoomRepository implements RoomRepository {
     if (expectedRevision !== undefined && r.revision !== expectedRevision) {
       return null
     }
-    r.currentTrack = currentTrack
+    if (currentTrack !== undefined) r.currentTrack = currentTrack
     if (dj !== undefined) r.dj = dj
     r.revision += 1
     r.updatedAt = new Date().toISOString()
@@ -327,22 +274,7 @@ export class InMemoryRoomRepository implements RoomRepository {
     return this.rooms.delete(id)
   }
 
-  async sweepExpired(now: number): Promise<number> {
-    let swept = 0
-    for (const [id, r] of this.rooms.entries()) {
-      if (r.expiresAt <= now) {
-        this.rooms.delete(id)
-        swept++
-      }
-    }
-    return swept
-  }
-
-  async countActive(now: number): Promise<number> {
-    let count = 0
-    for (const r of this.rooms.values()) {
-      if (r.expiresAt > now) count++
-    }
-    return count
+  async countActive(): Promise<number> {
+    return this.rooms.size
   }
 }

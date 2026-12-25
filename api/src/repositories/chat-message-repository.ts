@@ -1,8 +1,29 @@
 import { randomBytes } from 'node:crypto'
 import type { Knex } from 'knex'
 import { type DjChatMessage, MAX_CHAT_MESSAGES_PER_ROOM } from '@encore/contracts'
-import type { RoomRepository } from './room-repository.ts'
-import type { InvitationRepository } from './invitation-repository.ts'
+import { KnexRoomRepository, type RoomRepository } from './room-repository.ts'
+import { roomAccessId, type InvitationRepository } from './invitation-repository.ts'
+
+type ChatReadOptions = {
+  sinceMs?: number
+  limit?: number
+  dj?: string
+  window?: 'latest' | 'oldest'
+}
+type MemberReadOptions = ChatReadOptions & { now?: number }
+
+async function requireMember(
+  rooms: RoomRepository | undefined,
+  invitations: InvitationRepository | undefined,
+  roomId: string,
+  accountId: string,
+  now = Date.now(),
+) {
+  const room = await rooms?.findById(roomId)
+  if (!room || !(await roomAccessId(room, accountId, invitations, now))) {
+    throw Object.assign(new Error('Non-member chat read rejected'), { statusCode: 403 })
+  }
+}
 
 export type ChatMessageRecord = DjChatMessage & {
   deletedAt?: string | null
@@ -10,14 +31,11 @@ export type ChatMessageRecord = DjChatMessage & {
 
 export interface ChatMessageRepository {
   create(message: DjChatMessage): Promise<DjChatMessage>
-  findByRoom(
-    roomId: string,
-    options?: { sinceMs?: number; limit?: number; dj?: string },
-  ): Promise<DjChatMessage[]>
+  findByRoom(roomId: string, options?: ChatReadOptions): Promise<DjChatMessage[]>
   findForMember(
     roomId: string,
     accountId: string,
-    options?: { sinceMs?: number; limit?: number; dj?: string },
+    options?: MemberReadOptions,
   ): Promise<DjChatMessage[]>
   findById(id: string, includeDeleted?: boolean): Promise<DjChatMessage | null>
   /**
@@ -110,15 +128,13 @@ export class KnexChatMessageRepository implements ChatMessageRepository {
     return mapChatMessageRow(row ?? existing)
   }
 
-  async findByRoom(
-    roomId: string,
-    options?: { sinceMs?: number; limit?: number; dj?: string },
-  ): Promise<DjChatMessage[]> {
+  async findByRoom(roomId: string, options?: ChatReadOptions): Promise<DjChatMessage[]> {
+    const order = options?.window === 'oldest' ? 'asc' : 'desc'
     let query = this.db('chat_messages')
       .where({ room_id: roomId })
       .whereNull('deleted_at')
-      .orderBy('created_at', 'asc')
-      .orderBy('id', 'asc')
+      .orderBy('created_at', order)
+      .orderBy('id', order)
 
     if (options?.sinceMs !== undefined) {
       query = query.andWhere('created_at', '>=', new Date(options.sinceMs))
@@ -126,33 +142,18 @@ export class KnexChatMessageRepository implements ChatMessageRepository {
     if (options?.dj !== undefined) {
       query = query.andWhere((b) => b.where({ dj: options.dj }).orWhereNull('dj'))
     }
-    const limit = options?.limit ?? MAX_CHAT_MESSAGES_PER_ROOM
-    query = query.limit(limit)
-
-    const rows = await query
+    const rows = await query.limit(options?.limit ?? MAX_CHAT_MESSAGES_PER_ROOM)
+    if (order === 'desc') rows.reverse()
     return rows.map(mapChatMessageRow)
   }
 
   async findForMember(
     roomId: string,
     accountId: string,
-    options?: { sinceMs?: number; limit?: number; dj?: string },
+    options?: MemberReadOptions,
   ): Promise<DjChatMessage[]> {
-    // Membership check: the account must be the room owner or a recorded member
-    const memberRow = await this.db('rooms')
-      .leftJoin('memberships', 'rooms.id', 'memberships.room_id')
-      .where('rooms.id', roomId)
-      .andWhere((builder) => {
-        builder.where('rooms.owner_id', accountId).orWhere('memberships.account_id', accountId)
-      })
-      .first()
-
-    if (!memberRow) {
-      const err = new Error('Non-member chat read rejected')
-      ;(err as Error & { statusCode: number }).statusCode = 403
-      throw err
-    }
-
+    const rooms = new KnexRoomRepository(this.db)
+    await requireMember(rooms, rooms.invitations, roomId, accountId, options?.now)
     return this.findByRoom(roomId, options)
   }
 
@@ -247,15 +248,13 @@ export class InMemoryChatMessageRepository implements ChatMessageRepository {
     return { ...rest, mentions: [...rest.mentions] }
   }
 
-  async findByRoom(
-    roomId: string,
-    options?: { sinceMs?: number; limit?: number; dj?: string },
-  ): Promise<DjChatMessage[]> {
+  async findByRoom(roomId: string, options?: ChatReadOptions): Promise<DjChatMessage[]> {
     const sinceMs = options?.sinceMs
     const limit = options?.limit ?? MAX_CHAT_MESSAGES_PER_ROOM
     const dj = options?.dj
+    if (limit <= 0) return []
 
-    return this.messages
+    const visible = this.messages
       .filter(
         (m) =>
           m.roomId === roomId &&
@@ -264,37 +263,19 @@ export class InMemoryChatMessageRepository implements ChatMessageRepository {
           (dj === undefined || m.dj === undefined || m.dj === null || m.dj === dj),
       )
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
-      .slice(0, limit)
-      .map((m) => {
-        const { deletedAt: _, ...rest } = m
-        return { ...rest, mentions: [...rest.mentions] }
-      })
+    const page = options?.window === 'oldest' ? visible.slice(0, limit) : visible.slice(-limit)
+    return page.map((m) => {
+      const { deletedAt: _, ...rest } = m
+      return { ...rest, mentions: [...rest.mentions] }
+    })
   }
 
   async findForMember(
     roomId: string,
     accountId: string,
-    options?: { sinceMs?: number; limit?: number; dj?: string },
+    options?: MemberReadOptions,
   ): Promise<DjChatMessage[]> {
-    if (this.roomRepo) {
-      const room = await this.roomRepo.findById(roomId)
-      if (!room) {
-        const err = new Error('Non-member chat read rejected')
-        ;(err as Error & { statusCode: number }).statusCode = 403
-        throw err
-      }
-      let isMember = room.ownerId === accountId
-      if (!isMember && this.invitationRepo) {
-        const memberships = await this.invitationRepo.findMembershipsByRoom(roomId)
-        isMember = memberships.some((m) => m.accountId === accountId)
-      }
-      if (!isMember) {
-        const err = new Error('Non-member chat read rejected')
-        ;(err as Error & { statusCode: number }).statusCode = 403
-        throw err
-      }
-    }
-
+    await requireMember(this.roomRepo, this.invitationRepo, roomId, accountId, options?.now)
     return this.findByRoom(roomId, options)
   }
 

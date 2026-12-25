@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import type { Knex } from 'knex'
 import { hashSecret } from './crypto.ts'
+import type { RoomRecord } from './room-repository.ts'
 
 export const hashInvitationToken = hashSecret
 
@@ -18,6 +19,7 @@ export type MembershipRecord = {
   roomId: string
   accountId: string
   role: 'host' | 'guest'
+  invitationId: string | null
   joinedAt: string
 }
 
@@ -28,9 +30,22 @@ export interface InvitationRepository {
   recordMembership(
     roomId: string,
     accountId: string,
-    role?: 'host' | 'guest',
-  ): Promise<MembershipRecord>
-  findMembershipsByRoom(roomId: string): Promise<MembershipRecord[]>
+    role: 'host' | 'guest',
+    invitationId?: string,
+  ): Promise<void>
+  findMembershipsByRoom(roomId: string, now: number): Promise<MembershipRecord[]>
+}
+
+// An existing socket must not inherit a new invitation accepted in another tab.
+export async function roomAccessId(
+  room: RoomRecord,
+  accountId: string,
+  invitations: InvitationRepository | undefined,
+  now: number,
+): Promise<string | null> {
+  if (room.ownerId === accountId) return 'host'
+  const members = await invitations?.findMembershipsByRoom(room.id, now)
+  return members?.find((member) => member.accountId === accountId)?.invitationId ?? null
 }
 
 export class KnexInvitationRepository implements InvitationRepository {
@@ -94,51 +109,43 @@ export class KnexInvitationRepository implements InvitationRepository {
   async recordMembership(
     roomId: string,
     accountId: string,
-    role: 'host' | 'guest' = 'guest',
-  ): Promise<MembershipRecord> {
-    const id = randomBytes(16).toString('base64url')
-    const [row] = await this.db('memberships')
+    role: 'host' | 'guest',
+    invitationId?: string,
+  ): Promise<void> {
+    await this.db('memberships')
       .insert({
-        id,
+        id: randomBytes(16).toString('base64url'),
         room_id: roomId,
         account_id: accountId,
         role,
+        invitation_id: invitationId ?? null,
       })
       .onConflict(['room_id', 'account_id'])
-      .ignore()
-      .returning('*')
-    if (row) {
-      return {
-        id: String(row.id),
-        roomId: String(row.room_id),
-        accountId: String(row.account_id),
-        role: row.role as 'host' | 'guest',
-        joinedAt:
-          row.joined_at instanceof Date ? row.joined_at.toISOString() : String(row.joined_at),
-      }
-    }
-    const existing = await this.db('memberships')
-      .where({ room_id: roomId, account_id: accountId })
-      .first()
-    return {
-      id: String(existing.id),
-      roomId: String(existing.room_id),
-      accountId: String(existing.account_id),
-      role: existing.role as 'host' | 'guest',
-      joinedAt:
-        existing.joined_at instanceof Date
-          ? existing.joined_at.toISOString()
-          : String(existing.joined_at),
-    }
+      .merge(['role', 'invitation_id'])
   }
 
-  async findMembershipsByRoom(roomId: string): Promise<MembershipRecord[]> {
-    const rows = await this.db('memberships').where({ room_id: roomId }).orderBy('joined_at', 'asc')
+  async findMembershipsByRoom(roomId: string, now: number): Promise<MembershipRecord[]> {
+    const rows = await this.db('memberships as m')
+      .leftJoin('invitations as i', 'm.invitation_id', 'i.id')
+      .where('m.room_id', roomId)
+      .andWhere((q) =>
+        q
+          .where('m.role', 'host')
+          .orWhere((guest) =>
+            guest
+              .where('i.room_id', roomId)
+              .where('i.revoked', false)
+              .where('i.expires_at', '>', now),
+          ),
+      )
+      .orderBy('m.joined_at', 'asc')
+      .select('m.*')
     return rows.map((row) => ({
       id: String(row.id),
       roomId: String(row.room_id),
       accountId: String(row.account_id),
       role: row.role as 'host' | 'guest',
+      invitationId: row.invitation_id,
       joinedAt: row.joined_at instanceof Date ? row.joined_at.toISOString() : String(row.joined_at),
     }))
   }
@@ -192,27 +199,32 @@ export class InMemoryInvitationRepository implements InvitationRepository {
   async recordMembership(
     roomId: string,
     accountId: string,
-    role: 'host' | 'guest' = 'guest',
-  ): Promise<MembershipRecord> {
+    role: 'host' | 'guest',
+    invitationId?: string,
+  ): Promise<void> {
     const key = `${roomId}:${accountId}`
     const existing = this.memberships.get(key)
-    if (existing) return { ...existing }
-    const id = randomBytes(16).toString('base64url')
-    const record: MembershipRecord = {
-      id,
+    this.memberships.set(key, {
+      id: existing?.id ?? randomBytes(16).toString('base64url'),
       roomId,
       accountId,
       role,
-      joinedAt: new Date().toISOString(),
-    }
-    this.memberships.set(key, record)
-    return { ...record }
+      invitationId: invitationId ?? null,
+      joinedAt: existing?.joinedAt ?? new Date().toISOString(),
+    })
   }
 
-  async findMembershipsByRoom(roomId: string): Promise<MembershipRecord[]> {
+  async findMembershipsByRoom(roomId: string, now: number): Promise<MembershipRecord[]> {
     const res: MembershipRecord[] = []
     for (const m of this.memberships.values()) {
-      if (m.roomId === roomId) res.push({ ...m })
+      if (m.roomId !== roomId) continue
+      const invite = m.invitationId && this.invitations.get(m.invitationId)
+      if (
+        m.role === 'host' ||
+        (invite && invite.roomId === roomId && !invite.revoked && invite.expiresAt > now)
+      ) {
+        res.push({ ...m })
+      }
     }
     return res.sort((a, b) => a.joinedAt.localeCompare(b.joinedAt))
   }

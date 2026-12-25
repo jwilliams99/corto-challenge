@@ -404,6 +404,15 @@ const recording = (name: string, artist: string, id = 'song') => ({
 const lookup = (title: string, artist: string, ...items: ReturnType<typeof recording>[]) =>
   resolveSpotifyTrack('token', title, artist, async () => json({ tracks: { items } }))
 
+test('Spotify artwork ignores malformed images without losing a playable recording', async () => {
+  const cover = 'https://i.scdn.co/image/cover'
+  const images: unknown[] = [{ url: 'https://outside.example/image' }, { url: null }, {}]
+  const track = { ...recording('Song', 'Band'), album: { images } }
+  assert.equal((await lookup('Song', 'Band', track))?.albumArtUrl, null)
+  images.push({ url: cover })
+  assert.equal((await lookup('Song', 'Band', track))?.albumArtUrl, cover)
+})
+
 test('opener accepts punctuation variants and Unicode without changing recording identity', async () => {
   const tricky = recording("It's Tricky", 'Run - D.M.C.')
   assert.equal((await lookup('its tricky', 'run dmc', tricky))?.uri, tricky.uri)

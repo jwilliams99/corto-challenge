@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { createApi } from './api.ts'
 import { InMemoryMutedTrackRepository } from './repositories/library-telemetry-repository.ts'
 import { InMemoryRoomRepository } from './repositories/room-repository.ts'
-import { InMemoryInvitationRepository } from './repositories/invitation-repository.ts'
 import { InMemoryQueueRepository } from './repositories/queue-repository.ts'
 import type { Auth } from './auth.ts'
 
@@ -47,13 +46,11 @@ const metalTrack = {
 
 test('DJ recommendation candidate list strictly excludes active muted tracks', async () => {
   const roomRepo = new InMemoryRoomRepository()
-  const invitationRepo = new InMemoryInvitationRepository()
   const queueRepo = new InMemoryQueueRepository(roomRepo)
   const mutedTrackRepo = new InMemoryMutedTrackRepository()
 
   const api = createApi(mockHostAuth(), {
     roomRepo,
-    invitationRepo,
     queueRepo,
     mutedTrackRepo,
   })

@@ -1,13 +1,14 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   CHAT_MESSAGE_RETENTION_MS,
-  MAX_ACTIVE_ROOMS_PER_OWNER,
+  INVITATION_TTL_MS,
   MAX_CHAT_MESSAGES_PER_ROOM,
   MAX_CUSTOM_DJS_PER_ACCOUNT,
   MAX_CUSTOM_DJ_PROMPT_LENGTH,
   MAX_PLAYBACK_EVENTS_PER_PAGE,
   MAX_TOTAL_ACTIVE_ROOMS,
-  PARTY_TTL_MS,
+  PARTY_SHARING_TTL_MS,
+  PENDING_RECOMMENDATION_TTL_MS,
   PLAYBACK_EVENT_RETENTION_MS,
   PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE,
   PLAYLIST_RETENTION_MS,
@@ -19,6 +20,7 @@ import {
   insightRequestSchema,
   listenbrainzConsentSchema,
   listeningResponseSchema,
+  moveRequestSchema,
   musicalDnaSchema,
   trackConnectionSchema,
   connectionCardSchema,
@@ -32,6 +34,7 @@ import {
   previewSchema,
   presetDjs,
   recommendationSchema,
+  removeRequestSchema,
   roomSchema,
   roomTrackSchema,
   rotationInputSchema,
@@ -98,15 +101,13 @@ import {
   hashRoomKey,
   InMemoryRoomRepository,
 } from './repositories/room-repository.ts'
-import {
-  type InvitationRepository,
-  InMemoryInvitationRepository,
-} from './repositories/invitation-repository.ts'
+import { roomAccessId } from './repositories/invitation-repository.ts'
 import { type QueueRepository, InMemoryQueueRepository } from './repositories/queue-repository.ts'
 import {
   type RoomTrackRepository,
   type RoomTrackRecord,
   toRoomTrack,
+  tracksForDj,
   InMemoryRoomTrackRepository,
 } from './repositories/room-track-repository.ts'
 import {
@@ -150,15 +151,12 @@ import { prunePendingStates } from './oauth.ts'
 export { ensureInitialCustomDj, INITIAL_CUSTOM_DJ }
 
 type ListeningConnection = { username: string; shareForAi: boolean }
-// Per-room session sharing grants for multi-participant consensus (MU7).
-// Process-local: grants die with the room TTL and never cross room boundaries.
-type PartySharingGrant = { optedIn: boolean; itemKeys?: string[] }
+// Process-local and limited to one admission, even if the room lasts for years.
+type PartySharingGrant = { accessId: string; expires: number; itemKeys?: string[] }
 // Per-account minute bucket for the player-token exchange (MU0b); buckets from
 // elapsed minutes are pruned on use (#162).
 export type PlayerTokenBucket = { minute: number; count: number }
-// #147: an issued recommendation held per room so a later current-track
-// transition matches it without any client assertion; expires with the room TTL
-// and is swept with the room lifecycle (#159).
+// #147: temporary, server-issued attribution for current-track transitions.
 export type PendingRecommendation = { trackId: string; expires: number }
 export type ApiOptions = {
   clock?: () => number
@@ -168,7 +166,6 @@ export type ApiOptions = {
   listeningItemRepo?: ListeningItemRepository
   trackPlayRepo?: TrackPlayRepository
   roomRepo?: RoomRepository
-  invitationRepo?: InvitationRepository
   queueRepo?: QueueRepository
   roomTrackRepo?: RoomTrackRepository
   djRepo?: DjRepository
@@ -282,7 +279,12 @@ const demoSpotifyPlaylists = [
 const token = () => randomBytes(24).toString('base64url')
 const error = (status: number, message: string) => Response.json({ error: message }, { status })
 const missing = () => error(404, 'Room or resource unavailable')
-const ttl = PARTY_TTL_MS
+function queueError(err: unknown) {
+  const status = (err as { statusCode?: number })?.statusCode
+  if (status === 403) return error(403, 'You can only withdraw your own requests.')
+  if (status === 409) return error(409, 'Queue revision conflict')
+  throw err
+}
 const matchesSecret = (provided: string | null | undefined, expected: string) =>
   !!provided &&
   provided.length === expected.length &&
@@ -295,12 +297,13 @@ const readJson = (request: Request) => request.json().catch(() => null)
 // the host's active mutes.
 const buildPool = (
   records: readonly RoomTrackRecord[],
-  currentId: string,
+  requests: readonly string[],
+  currentId: string | null,
   mutedTrackIds: Set<string>,
 ): RoomTrack[] =>
-  records
-    .filter((record) => record.id !== currentId && !mutedTrackIds.has(record.id))
-    .map(toRoomTrack)
+  tracksForDj(records, requests, currentId).filter(
+    (record) => record.id !== currentId && !mutedTrackIds.has(record.id),
+  )
 // The deterministic fallback throws when the pool offers no candidate; that is
 // an honest 409, never a fabricated recommendation.
 const safeFallback = (input: RecommendationInput, reason: string): Recommendation | null => {
@@ -349,14 +352,13 @@ async function classifyPlayFailure(res: Response): Promise<PlaybackFailureReason
   return 'upstream_error'
 }
 
-// One short-lived in-memory store per server. Invites are guest capabilities.
-// Hosts receive a second secret. Neither token belongs in a URL sent to the server.
+// Invitations are temporary guest capabilities, never part of a URL sent to the server.
 export function createApi(auth: Auth, options: ApiOptions = {}) {
   const { clock = Date.now, fetcher = fetch, openRouter = { apiKey: '', model: '' } } = options
   const listeningItemRepo = options.listeningItemRepo ?? new InMemoryListeningItemRepository()
   const trackPlayRepo = options.trackPlayRepo ?? new InMemoryTrackPlayRepository()
   const roomRepo = options.roomRepo ?? new InMemoryRoomRepository()
-  const invitationRepo = options.invitationRepo ?? new InMemoryInvitationRepository()
+  const invitationRepo = roomRepo.invitations
   const queueRepo = options.queueRepo ?? new InMemoryQueueRepository(roomRepo)
   const roomTrackRepo = options.roomTrackRepo ?? new InMemoryRoomTrackRepository()
   const djRepo = options.djRepo ?? new InMemoryDjRepository()
@@ -455,7 +457,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     const requests = await queueRepo.getRequests(currentRoom.id, currentRoom.dj)
     const records = await roomTrackRepo.findByRoom(currentRoom.id)
     const byId = new Map(records.map((record) => [record.id, record]))
-    const currentRecord = byId.get(currentRoom.currentTrack)
+    const currentRecord = currentRoom.currentTrack ? byId.get(currentRoom.currentTrack) : null
     return partySchema.parse({
       id: currentRoom.id,
       current: currentRoom.currentTrack,
@@ -469,52 +471,36 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       revision: currentRoom.revision,
     })
   }
-  // Resolve the room being viewed for connection discovery. Prefer party auth
-  // capability and/or an explicit roomId; never pick an arbitrary owner room.
+  // Explicit selectors must agree. A malformed or expired invite is not a
+  // request to switch to a different room owned by the signed-in account.
   const resolvePartyRoom = async (
     req: Request,
     accountId: string,
     roomId?: string,
+    join = false,
   ): Promise<RoomRecord | null> => {
-    const nowMs = clock()
-    await roomRepo.sweepExpired(nowMs)
-    const capability = req.headers.get('authorization')?.match(/^Bearer ([\w-]{32})$/)?.[1]
-    let room: RoomRecord | null = null
-
-    if (capability) {
-      const validInvitation = await invitationRepo.findValidInvitation(capability, nowMs)
-      if (validInvitation) {
-        room = await roomRepo.findById(validInvitation.roomId, nowMs)
-      } else {
-        const ownerRoom = await roomRepo.findByGuestKey(capability, nowMs)
-        if (ownerRoom && ownerRoom.ownerId === accountId) room = ownerRoom
+    const authorization = req.headers.get('authorization')
+    if (authorization !== null) {
+      const capability = authorization.match(/^Bearer ([\w-]{32})$/)?.[1]
+      if (!capability) return null
+      const invitation = await invitationRepo.findValidInvitation(capability, clock())
+      if (!invitation || (roomId !== undefined && roomId !== invitation.roomId)) return null
+      const room = await roomRepo.findById(invitation.roomId)
+      if (join && room && room.ownerId !== accountId) {
+        await invitationRepo.recordMembership(room.id, accountId, 'guest', invitation.id)
       }
+      return room
     }
-
-    if (roomId) {
-      const byId = await roomRepo.findById(roomId, nowMs)
-      if (!byId) return null
-      if (room && room.id !== byId.id) return null
-      room = room ?? byId
-    }
-
-    if (!room) return null
-
-    if (room.ownerId === accountId) return room
-    const members = await invitationRepo.findMembershipsByRoom(room.id)
-    if (members.some((member) => member.accountId === accountId)) return room
-    if (capability) {
-      const invitation = await invitationRepo.findValidInvitation(capability, nowMs)
-      if (invitation && invitation.roomId === room.id) return room
-    }
-    return null
+    if (!roomId) return null
+    const room = await roomRepo.findById(roomId)
+    return room && (await roomAccessId(room, accountId, invitationRepo, clock())) ? room : null
   }
   // Recommendation responses are recorded as pending acceptances for the room
   // before they are returned, so POST /api/party/current can attribute them.
   const respondRecommendation = (roomId: string, recommendation: Recommendation, nowMs: number) => {
     pendingRecommendations.set(roomId, {
       trackId: recommendation.track?.id ?? recommendation.trackId,
-      expires: nowMs + ttl,
+      expires: nowMs + PENDING_RECOMMENDATION_TTL_MS,
     })
     return Response.json(recommendationSchema.parse(recommendation))
   }
@@ -533,7 +519,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   return async function api(req: Request): Promise<Response> {
     const url = new URL(req.url)
     const path = url.pathname
-    const capability = req.headers.get('authorization')?.match(/^Bearer ([\w-]{32})$/)?.[1]
     if (path === '/api/health' && req.method === 'GET') return Response.json({ status: 'ok' })
     const isMutating =
       req.method === 'POST' ||
@@ -1208,13 +1193,23 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (!path.startsWith('/api/party')) return missing()
     if (req.method === 'POST' && !isJson(req)) return error(415, 'Send JSON')
     const now = clock()
-    await roomRepo.sweepExpired(now)
-    // #159: pending recommendations expire with the room TTL; sweep them with
-    // the room lifecycle so rooms expiring unaccepted leave no entries behind.
     prunePendingStates(pendingRecommendations, now, MAX_TOTAL_ACTIVE_ROOMS)
-    if (path === '/api/party' && req.method === 'POST') {
-      const parsed = roomSchema.safeParse(await readJson(req))
-      if (!parsed.success || !isPlayableRoomTrack(parsed.data.current))
+    prunePendingStates(partySharing, now, partySharing.size)
+    if (path === '/api/party' && (req.method === 'PUT' || req.method === 'POST')) {
+      const reuseLatest = req.method === 'PUT'
+      if (
+        reuseLatest &&
+        (req.body ||
+          url.search ||
+          req.headers.has('authorization') ||
+          req.headers.has('x-host-key'))
+      ) {
+        return error(400, 'Open your room using your session only')
+      }
+      const parsed = roomSchema.safeParse(
+        reuseLatest ? { dj: INITIAL_CUSTOM_DJ.name } : await readJson(req),
+      )
+      if (!parsed.success || (parsed.data.current && !isPlayableRoomTrack(parsed.data.current)))
         return error(400, 'Invalid room entry')
 
       try {
@@ -1226,15 +1221,15 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             hostKey: host,
             guestKey: guest,
             dj: parsed.data.dj,
-            currentTrack: parsed.data.current.id,
-            revision: 1,
-            expiresAt: now + ttl,
+            currentTrack: parsed.data.current?.id ?? null,
           },
-          { maxPerOwner: MAX_ACTIVE_ROOMS_PER_OWNER, maxTotal: MAX_TOTAL_ACTIVE_ROOMS, now },
+          { reuseLatest },
         )
-        await roomTrackRepo.upsert(created.id, parsed.data.current, 'seed', account.id)
-        await invitationRepo.recordMembership(created.id, account.id, 'host')
-        await invitationRepo.createInvitation(created.id, guest, now + ttl)
+        if (reuseLatest) return Response.json(await partyState(created))
+        if (parsed.data.current) {
+          await roomTrackRepo.upsert(created.id, parsed.data.current, 'seed', account.id)
+        }
+        await invitationRepo.createInvitation(created.id, guest, now + INVITATION_TTL_MS)
         return Response.json({ guest, host }, { status: 201 })
       } catch (err: unknown) {
         if ((err as Error & { statusCode?: number }).statusCode === 429) {
@@ -1256,51 +1251,12 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       })
       return Response.json(record, { status: 201 })
     }
-    let room: RoomRecord | null = null
-    if (capability) {
-      const validInvitation = await invitationRepo.findValidInvitation(capability, now)
-      if (validInvitation) {
-        room = await roomRepo.findById(validInvitation.roomId, now)
-      } else {
-        // Only the verified room owner may recover their own room via guest_key fallback;
-        // guests must present a valid, unrevoked invitation.
-        const ownerRoom = await roomRepo.findByGuestKey(capability, now)
-        if (ownerRoom && ownerRoom.ownerId === account.id) {
-          room = ownerRoom
-        }
-      }
-    }
-    if (!room && !capability) {
-      // Host Authority Recovery: recover active room owned by authenticated account (most recent)
-      const ownerRooms = await roomRepo.findActiveByOwner(account.id, now)
-      if (ownerRooms.length > 0) {
-        room = ownerRooms[ownerRooms.length - 1]
-      }
-    }
-    if (!room) {
-      const queryRoomId = url.searchParams.get('room')
-      if (queryRoomId) {
-        const candidate = await roomRepo.findById(queryRoomId, now)
-        if (candidate) {
-          const isMember =
-            candidate.ownerId === account.id ||
-            (await invitationRepo.findMembershipsByRoom(candidate.id)).some(
-              (m) => m.accountId === account.id,
-            )
-          if (isMember) {
-            room = candidate
-          }
-        }
-      }
-    }
+    const roomId = url.searchParams.get('room')
+    let room =
+      req.headers.has('authorization') || roomId !== null
+        ? await resolvePartyRoom(req, account.id, roomId ?? undefined, true)
+        : (await roomRepo.findActiveByOwner(account.id)).at(-1)
     if (!room) return missing()
-    if (capability) {
-      await invitationRepo.recordMembership(
-        room.id,
-        account.id,
-        account.id === room.ownerId ? 'host' : 'guest',
-      )
-    }
     const hostKeyHeader = req.headers.get('x-host-key')
     const isHost =
       account.id === room.ownerId &&
@@ -1325,9 +1281,10 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (!isHost) return error(403, 'Host access required')
       await invitationRepo.revokeByRoom(room.id)
       const newInvite = token()
-      await invitationRepo.createInvitation(room.id, newInvite, now + ttl)
+      const expiresAt = now + INVITATION_TTL_MS
+      await invitationRepo.createInvitation(room.id, newInvite, expiresAt)
       await roomRepo.rotateGuestKey(room.id, newInvite)
-      return Response.json({ token: newInvite, expiresAt: now + ttl }, { status: 201 })
+      return Response.json({ token: newInvite, expiresAt }, { status: 201 })
     }
     if (path === '/api/party/invitations' && req.method === 'DELETE') {
       if (!isHost) return error(403, 'Host access required')
@@ -1336,7 +1293,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       return Response.json({ revoked: true })
     }
     if (path === '/api/party/members' && req.method === 'GET') {
-      const members = await invitationRepo.findMembershipsByRoom(room.id)
+      const members = await invitationRepo.findMembershipsByRoom(room.id, now)
       return Response.json({
         members: members.map((m) => ({
           accountId: m.accountId,
@@ -1357,6 +1314,9 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       // Room-scoped chat purge on party close (privacy invariant).
       await chatMessageRepo.deleteByRoom(room.id)
       pendingRecommendations.delete(room.id)
+      for (const key of partySharing.keys()) {
+        if (key.startsWith(`${room.id}:`)) partySharing.delete(key)
+      }
       await roomRepo.delete(room.id)
       return Response.json({ closed: true })
     }
@@ -1368,10 +1328,12 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     ) {
       await chatMessageRepo.deleteOlderThan(now - CHAT_MESSAGE_RETENTION_MS)
       const requestedDj = url.searchParams.get('dj') || room.dj
+      if (requestedDj !== room.dj) return missing()
       const messages = await chatMessageRepo.findForMember(room.id, account.id, {
+        now,
         sinceMs: now - CHAT_MESSAGE_RETENTION_MS,
         limit: MAX_CHAT_MESSAGES_PER_ROOM,
-        dj: requestedDj,
+        dj: room.dj,
       })
       return Response.json({ messages })
     }
@@ -1404,7 +1366,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       const token = await auth.accessToken(req)
       if (!token) return error(502, 'Spotify access unavailable')
       const muted = await mutedTrackRepo.findActiveMuted(account.id, now)
-      const excluded = new Set([room.currentTrack, ...muted.map((t) => t.trackId)])
+      const excluded = new Set(muted.map((t) => t.trackId))
+      if (room.currentTrack) excluded.add(room.currentTrack)
       try {
         const result = await searchRotation(
           token,
@@ -1421,60 +1384,50 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (req.method === 'POST' && path === '/api/party/current') {
       if (!isHost) return error(403, 'Host access required')
       const parsed = updateCurrentSchema.safeParse(await readJson(req))
-      if (!parsed.success || !isPlayableRoomTrack(parsed.data.current))
+      if (!parsed.success || (parsed.data.current && !isPlayableRoomTrack(parsed.data.current)))
         return error(400, 'Invalid track')
       if (parsed.data.revision !== undefined && parsed.data.revision !== room.revision) {
         return error(409, 'Queue revision conflict')
       }
-      const queuedRequests = await queueRepo.getRequests(room.id, room.dj)
-      const updated = await roomRepo.updateCurrentTrack(
-        room.id,
-        parsed.data.current.id,
-        parsed.data.dj,
-        parsed.data.revision,
-      )
+      const { current, dj, revision } = parsed.data
+      if (!current && dj === room.dj) return Response.json(await partyState(room))
+      const queuedRequests = current ? await queueRepo.getRequests(room.id, room.dj) : []
+      const updated = await roomRepo.updateCurrentTrack(room.id, current?.id, dj, revision)
       if (!updated) {
         if (parsed.data.revision !== undefined) {
           return error(409, 'Queue revision conflict')
         }
         return missing()
       }
+      if (dj !== room.dj) pendingRecommendations.delete(room.id)
+      if (!current) return Response.json(await partyState(updated))
       // #147: an accepted DJ recommendation is attributed as 'recommendation';
       // the room-track entry source stays within its seed/host/request union.
-      const acceptedRecommendation = consumePendingRecommendation(
-        room.id,
-        parsed.data.current.id,
-        now,
-      )
+      const acceptedRecommendation = consumePendingRecommendation(room.id, current.id, now)
       const source = acceptedRecommendation
         ? 'recommendation'
-        : queuedRequests.includes(parsed.data.current.id)
+        : queuedRequests.includes(current.id)
           ? 'request'
           : 'host'
       await roomTrackRepo.upsert(
         room.id,
-        parsed.data.current,
+        current,
         source === 'recommendation' ? 'host' : source,
         account.id,
       )
-      await queueRepo.popTrack(room.id, parsed.data.current.id, room.dj)
+      await queueRepo.popTrack(room.id, current.id, room.dj)
       room = updated
-      await trackPlayRepo.recordPlay(
-        account.id,
-        parsed.data.current.id,
-        source,
-        parsed.data.current.genre ?? 'unknown',
-      )
+      await trackPlayRepo.recordPlay(account.id, current.id, source, current.genre ?? 'unknown')
       try {
         const playedAt = new Date(now)
         await listeningEventRepo.recordEvent({
           accountId: account.id,
           provider: 'encore',
-          trackId: parsed.data.current.id,
-          title: parsed.data.current.title,
-          artist: parsed.data.current.artist,
+          trackId: current.id,
+          title: current.title,
+          artist: current.artist,
           playedAt,
-          eventKey: `encore:${parsed.data.current.id}:${playedAt.toISOString()}`,
+          eventKey: `encore:${current.id}:${playedAt.toISOString()}`,
         })
       } catch {
         // Isolate durable event persistence from party mutations
@@ -1483,7 +1436,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         roomId: room.id,
         accountId: account.id,
         actorClass,
-        trackId: parsed.data.current.id,
+        trackId: current.id,
         kind: acceptedRecommendation ? 'accept' : 'play',
       })
       return Response.json(await partyState(room))
@@ -1513,21 +1466,26 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         })
         return Response.json(await partyState({ ...room, revision: result.revision }))
       } catch (err: unknown) {
-        if ((err as Error & { statusCode?: number }).statusCode === 409) {
-          return error(409, 'Queue revision conflict')
-        }
-        throw err
+        return queueError(err)
       }
     }
     const requestDeleteMatch = path.match(/^\/api\/party\/requests\/([\w-]+)$/)
     if ((requestDeleteMatch || path === '/api/party/requests') && req.method === 'DELETE') {
-      let trackId = requestDeleteMatch?.[1]
-      if (!trackId) {
-        const body = (await readJson(req).catch(() => ({}))) as { trackId?: string }
-        trackId = body.trackId
+      const parsed = removeRequestSchema.safeParse(req.body ? await readJson(req) : {})
+      if (!parsed.success) return error(400, 'Invalid queue removal')
+      const trackId = requestDeleteMatch?.[1] ?? parsed.data.trackId
+      if (!trackId || (parsed.data.trackId && trackId !== parsed.data.trackId)) {
+        return error(400, 'Track ID required')
       }
-      if (!trackId) return error(400, 'Track ID required')
-      const result = await queueRepo.removeTrack(room.id, trackId, room.dj)
+      let result
+      try {
+        result = await queueRepo.removeTrack(room.id, trackId, room.dj, {
+          addedBy: isHost ? undefined : account.id,
+          revision: parsed.data.revision,
+        })
+      } catch (err) {
+        return queueError(err)
+      }
       if (result.removed) {
         await playbackEventRepo.recordEvent({
           roomId: room.id,
@@ -1544,12 +1502,21 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (requestMoveMatch) {
       if (!isHost) return error(403, 'Host access required')
       const trackId = requestMoveMatch[1]
-      const body = (await readJson(req).catch(() => ({}))) as {
-        beforeTrackId?: string | null
-        revision?: number
+      const parsed = moveRequestSchema.safeParse(await readJson(req))
+      if (!parsed.success) return error(400, 'Invalid queue move')
+      const { beforeTrackId, revision } = parsed.data
+      let result
+      try {
+        result = await queueRepo.moveTrack(
+          room.id,
+          trackId,
+          beforeTrackId ?? null,
+          revision,
+          room.dj,
+        )
+      } catch (err) {
+        return queueError(err)
       }
-      const beforeTrackId = body.beforeTrackId === undefined ? null : body.beforeTrackId
-      const result = await queueRepo.moveTrack(room.id, trackId, beforeTrackId, undefined, room.dj)
       if (result.moved) {
         await playbackEventRepo.recordEvent({
           roomId: room.id,
@@ -1573,7 +1540,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       const activeMuted = await mutedTrackRepo.findActiveMuted(account.id, now)
       const mutedTrackIds = new Set(activeMuted.map((m) => m.trackId))
       const roomRecords = await roomTrackRepo.findByRoom(room.id)
-      const candidates = buildPool(roomRecords, snapshot.current, mutedTrackIds)
+      const candidates = buildPool(roomRecords, snapshot.requests, snapshot.current, mutedTrackIds)
       const currentRecord = roomRecords.find((record) => record.id === snapshot.current)
       let djPrompt: string | null = null
       let djStyle = presetDjs.find((preset) => preset.dj === room.dj)?.style ?? ''
@@ -1737,15 +1704,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
               fetcher,
             )
             if (resolved) {
-              const resolvedTrack: RoomTrack = {
-                id: resolved.id,
-                provider: 'spotify',
-                uri: resolved.uri,
-                title: resolved.title,
-                artist: resolved.artist,
-                previewUrl: resolved.previewUrl,
-                durationMs: resolved.durationMs,
-              }
+              const resolvedTrack: RoomTrack = { ...resolved, provider: 'spotify' }
               const extractOpts = {
                 currentTrack: input.currentTrack,
                 genreHistory: input.genreHistory,
@@ -1838,10 +1797,10 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           }
         }
       }
-      const latest = await roomRepo.findById(room.id, now)
+      const latest = await roomRepo.findById(room.id)
       if (!latest) return missing()
       if (latest.revision !== snapshot.revision) {
-        const freshRequests = await queueRepo.getRequests(room.id)
+        const freshRequests = await queueRepo.getRequests(room.id, latest.dj)
         const freshRecords = await roomTrackRepo.findByRoom(room.id)
         const freshCurrent = freshRecords.find((record) => record.id === latest.currentTrack)
         const fresh: RecommendationInput = {
@@ -1857,7 +1816,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
               }
             : undefined,
           revision: latest.revision,
-          candidates: buildPool(freshRecords, latest.currentTrack, mutedTrackIds),
+          candidates: buildPool(freshRecords, freshRequests, latest.currentTrack, mutedTrackIds),
           evidence,
         }
         const staleFallback = safeFallback(
@@ -1874,17 +1833,24 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (path === '/api/party/sharing' && req.method === 'POST') {
       const parsed = partySharingInputSchema.safeParse(await readJson(req))
       if (!parsed.success) return error(400, 'Invalid party sharing input')
-      const grant: PartySharingGrant = {
-        optedIn: parsed.data.optedIn,
-        ...(parsed.data.itemKeys ? { itemKeys: parsed.data.itemKeys } : {}),
+      const key = partySharingKey(room.id, account.id)
+      if (parsed.data.optedIn) {
+        const accessId = await roomAccessId(room, account.id, invitationRepo, now)
+        if (!accessId) return missing()
+        partySharing.set(key, {
+          accessId,
+          expires: now + PARTY_SHARING_TTL_MS,
+          itemKeys: parsed.data.itemKeys,
+        })
+      } else {
+        partySharing.delete(key)
       }
-      partySharing.set(partySharingKey(room.id, account.id), grant)
-      return Response.json({ roomId: room.id, accountId: account.id, ...grant })
+      return Response.json({ roomId: room.id, accountId: account.id, ...parsed.data })
     }
     // Phase 8 MU7: multi-participant consensus discovery. Does not mutate the
     // queue; host confirmation via POST /api/party/current remains authoritative.
     if (path === '/api/party/consensus' && req.method === 'POST') {
-      const members = await invitationRepo.findMembershipsByRoom(room.id)
+      const members = await invitationRepo.findMembershipsByRoom(room.id, now)
       const roomRecords = await roomTrackRepo.findByRoom(room.id)
       const currentRecord = roomRecords.find((record) => record.id === room.currentTrack)
       const currentTrack = currentRecord ? toRoomTrack(currentRecord) : undefined
@@ -1895,7 +1861,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       const contributors: ConsensusContributor[] = []
       for (const member of members) {
         const grant = partySharing.get(partySharingKey(room.id, member.accountId))
-        if (!grant || !grant.optedIn) continue
+        if (!grant || grant.accessId !== (member.invitationId ?? 'host')) continue
         const connection = listening.get(member.accountId)
         if (!connection || !connection.shareForAi) continue
 
@@ -1963,14 +1929,14 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     // Finds common ground (shared covers, cross-genre roots, artist credit matches)
     // between room participants using only party-permitted evidence.
     if (path === '/api/party/connections' && req.method === 'POST') {
-      const members = await invitationRepo.findMembershipsByRoom(room.id)
+      const members = await invitationRepo.findMembershipsByRoom(room.id, now)
       const parsedBody = (await readJson(req)) as { excludeKeys?: string[] } | null
       const excludeKeys = Array.isArray(parsedBody?.excludeKeys) ? parsedBody.excludeKeys : []
 
       const participants: ParticipantConnectionProfile[] = []
       for (const member of members) {
         const grant = partySharing.get(partySharingKey(room.id, member.accountId))
-        if (!grant || !grant.optedIn) continue
+        if (!grant || grant.accessId !== (member.invitationId ?? 'host')) continue
         const connection = listening.get(member.accountId)
 
         let listenbrainzEvidence: Evidence[] = []

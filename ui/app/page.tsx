@@ -1,8 +1,9 @@
 'use client'
 import { useEffect, useState, useRef } from 'react'
 import {
+  albumArtUrlSchema,
   features,
-  rotationGenres as genres,
+  partySchema,
   previewSchema,
   presetDjs,
   MAX_CUSTOM_DJS_PER_ACCOUNT,
@@ -32,7 +33,9 @@ import {
   type SpotifyPlayerHandle,
 } from './spotify-player'
 import {
+  addRequest,
   emitPlaybackEvent,
+  roomPath,
   togglePauseResume,
   applyTransportVolume,
   createDebouncedEmitter,
@@ -45,7 +48,7 @@ import {
   executeQueueTransition,
 } from './announcements'
 import { type RotationMemory, rotation } from './continuity'
-import { completion, PLAYBACK_POLL_MS } from './completion'
+import { completion, PLAYBACK_POLL_MS, transportLabel } from './completion'
 import { ChatPane } from './chat-pane'
 import {
   authMessage,
@@ -66,7 +69,6 @@ import {
   dedupeRecentTracks,
 } from './logic'
 
-type Keys = { guest: string; host?: string }
 type Tab = 'room' | 'listening' | 'profile' | Feature
 type SessionInfo = { authenticated: boolean; user: { id: string; name: string } | null }
 const titles = {
@@ -76,21 +78,31 @@ const titles = {
   concerts: 'Concerts',
   merch: 'Merch',
 }
+const invalidInvitation = 'This invitation is invalid or has expired.'
+const closedRoom = 'Party closed. The link has expired.'
+const syncError = 'Could not refresh the room. Retrying…'
+
+function leaveInvitation() {
+  sessionStorage.removeItem('encore-invite')
+  sessionStorage.removeItem('encore-guest-room')
+}
 
 async function call<T>(
   path: string,
-  keys?: Keys,
+  target?: string | { invite: string },
   body?: object,
   method = body ? 'POST' : 'GET',
 ): Promise<T> {
   const headers: Record<string, string> = {}
-  if (keys?.guest) headers.authorization = 'Bearer ' + keys.guest
-  if (keys?.host) headers['x-host-key'] = keys.host
+  if (typeof target === 'string') path = roomPath(path, target)
+  else if (target) headers.authorization = 'Bearer ' + target.invite
   if (body) headers['content-type'] = 'application/json'
   const res = await fetch('/api/' + path, { method, headers, body: body && JSON.stringify(body) })
   if (!res.ok) {
     const data = (await res.json().catch(() => null)) as { error?: string } | null
-    throw new Error(data?.error || 'Room or resource unavailable')
+    throw Object.assign(new Error(data?.error || 'Room or resource unavailable'), {
+      status: res.status,
+    })
   }
   return res.json()
 }
@@ -134,21 +146,18 @@ export default function Home() {
   const [session, setSession] = useState<'loading' | 'signed-out' | 'signed-in'>('loading')
   const [user, setUser] = useState<SessionInfo['user']>(null)
   const [tab, setTab] = useState<Tab>('room')
-  const [selectedDj, setSelectedDj] = useState('Roxy')
-  const [seedTitle, setSeedTitle] = useState('')
-  const [seedArtist, setSeedArtist] = useState('')
   const [requestTitle, setRequestTitle] = useState('')
   const [requestArtist, setRequestArtist] = useState('')
   const [requestBusy, setRequestBusy] = useState(false)
-  const [keys, setKeys] = useState<Keys>()
+  const [guest, setGuest] = useState(false)
   const [party, update] = useState<Party>()
-  const keysRef = useRef<Keys | undefined>(undefined)
-  keysRef.current = keys
+  const [roomError, setRoomError] = useState('')
+  const roomId = party?.id
   const partyRef = useRef<Party | undefined>(undefined)
   partyRef.current = party
   const [playing, setPlaying] = useState(false)
   const [message, tell] = useState('')
-  const [link, share] = useState('')
+  const [invitation, setInvitation] = useState<{ url: string; expiresAt: number }>()
   const [busy, wait] = useState(false)
   const [recommendation, setRecommendation] = useState<Recommendation>()
   const [recommendBusy, setRecommendBusy] = useState(false)
@@ -165,7 +174,8 @@ export default function Home() {
   const [shareForAi, setShareForAi] = useState(false)
   const [listenMessage, setListenMessage] = useState('')
   const [queueBusyId, setQueueBusyId] = useState<string | null>(null)
-  const [albumArtUrl, setAlbumArtUrl] = useState<string | null>(null)
+  const [sdkArt, setSdkArt] = useState<{ uri: string; url: string }>()
+  const [failedArt, setFailedArt] = useState<string>()
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null)
   const [musicalDna, setMusicalDna] = useState<MusicalDna | null>(null)
   const [dnaStatus, setDnaStatus] = useState<
@@ -216,23 +226,22 @@ export default function Home() {
   // MU0b: the host's in-browser Web Playback SDK device, when one is connected.
   const spotifyDeviceId = useRef<string | null>(null)
   const [needsReconsent, setNeedsReconsent] = useState(false)
-  const guest = !!keys && !keys.host
   // Volume drags are coalesced into one telemetry event per manipulation.
   const volumeTelemetry = useRef(
     createDebouncedEmitter(() => {
-      const activeKeys = keysRef.current
+      const room = partyRef.current
       const trackId = lastPlayedTrackId.current
-      if (!activeKeys || !trackId) return
-      void emitPlaybackEvent(activeKeys, 'volume', trackId)
+      if (!room || !trackId) return
+      void emitPlaybackEvent(room.id, 'volume', trackId)
     }, VOLUME_TELEMETRY_DEBOUNCE_MS),
   ).current
   // MU0e telemetry: the UI reports only the manipulation kind and the track
   // reference; the acting account and actor class are derived server-side.
   function emitManipulation(kind: PlaybackEventKind, trackId?: string) {
-    const activeKeys = keysRef.current
-    const target = trackId ?? lastPlayedTrackId.current ?? partyRef.current?.currentTrack?.id
-    if (!activeKeys || !target) return
-    void emitPlaybackEvent(activeKeys, kind, target)
+    const room = partyRef.current
+    const target = trackId ?? lastPlayedTrackId.current ?? room?.currentTrack?.id
+    if (!room || !target) return
+    void emitPlaybackEvent(room.id, kind, target)
   }
   const [rotationStatus, setRotationStatus] = useState('')
   // The SDK can report playing before the HTTP play request resolves.
@@ -241,22 +250,41 @@ export default function Home() {
   const sdkState = useRef<((value: unknown) => void) | null>(null)
   const preparing = useRef<Promise<void> | null>(null)
   const cursors = useRef(new Map<string, RotationMemory>())
-  const [preferences, setPreferences] = useState<Record<string, string>>({})
-  const activeDj = party?.dj ?? selectedDj
+  const activeDj = resolveNextRoomDj(party?.dj)
   const personalDj = customDjs.find((d) => d.name === activeDj)
   const preferenceKey = JSON.stringify([user?.id, personalDj?.id ?? activeDj])
-  const style =
-    preferences[preferenceKey] ||
-    personalDj?.style ||
-    presetDjs.find((d) => d.dj === activeDj)?.style ||
-    'dance'
+  const style = personalDj?.style || presetDjs.find((d) => d.dj === activeDj)?.style || 'dance'
   const currentTrack = party?.currentTrack ?? null
   const requestTracks = party?.requestTracks ?? []
+  const next = nextTrack(requestTracks)
+  const playerTrack = currentTrack ?? (guest ? null : next)
   const recommendedTrack = recommendation?.track
 
+  // A late response must not reopen a closed room or replace a newer revision.
+  function applyRoom(room: Party) {
+    const current = partyRef.current
+    if (!current || current.id !== room.id || current.revision > room.revision) return false
+    if (current.dj !== room.dj || current.current !== room.current) {
+      setRecommendation(undefined)
+      setConsensus(null)
+      setTrackConnection(null)
+      setConnectionStatus('idle')
+      setConnectionError('')
+      seenConnectionKeysRef.current = []
+    }
+    partyRef.current = room
+    update(room)
+    return true
+  }
+
   useEffect(() => {
-    const token = inviteToken(location.hash)
-    if (token) sessionStorage.setItem('encore-invite', token)
+    sessionStorage.removeItem('encore-room-keys')
+    if (new URLSearchParams(location.hash.slice(1)).has('invite')) {
+      // An invalid invite is still an explicit request to join, not an owner open.
+      leaveInvitation()
+      sessionStorage.setItem('encore-invite', inviteToken(location.hash) ?? '')
+      history.replaceState(history.state, '', location.pathname + location.search)
+    }
     if (isListeningView(location.search)) setTab('listening')
     if (isProfileView(location.search)) setTab('profile')
     const error = authMessage(new URLSearchParams(location.search).get('auth'))
@@ -269,42 +297,8 @@ export default function Home() {
         }
         setUser(info.user)
         setSession('signed-in')
-        const invite = sessionStorage.getItem('encore-invite')
-        if (invite) {
-          setKeys({ guest: invite })
-          sessionStorage.removeItem('encore-invite')
-        } else {
-          const savedKeys = sessionStorage.getItem('encore-room-keys')
-          if (savedKeys) {
-            try {
-              const parsed = JSON.parse(savedKeys) as Keys
-              setKeys(parsed)
-              keysRef.current = parsed
-            } catch {
-              // Ignore invalid stored room keys
-            }
-          }
-          call<Party>('party')
-            .then((existingRoom) => {
-              update(existingRoom)
-              partyRef.current = existingRoom
-              if (!keysRef.current) {
-                const recovered: Keys = { guest: existingRoom.id, host: existingRoom.id }
-                setKeys(recovered)
-                keysRef.current = recovered
-              }
-            })
-            .catch(() => {})
-        }
         call<{ djs: CustomDj[] }>('djs')
-          .then((res) => {
-            setCustomDjs(res.djs)
-            if (res.djs.length > 0) {
-              setSelectedDj((current) =>
-                res.djs.some((dj) => dj.name === current) ? current : res.djs[0].name,
-              )
-            }
-          })
+          .then((res) => setCustomDjs(res.djs))
           .catch(() => {})
       })
       .catch(() => {
@@ -318,33 +312,82 @@ export default function Home() {
   }, [])
 
   useEffect(() => {
-    if (!keys) return
+    if (session !== 'signed-in') return
+    const invite = sessionStorage.getItem('encore-invite')
+    const joined = sessionStorage.getItem('encore-guest-room')
+    const invited = invite !== null || joined !== null
+    setGuest(invited)
+    if (invite === '') {
+      setRoomError(invalidInvitation)
+      return
+    }
+    let active = true
+    const target = invite ? { invite } : (joined ?? undefined)
+    call<Party>('party', target, undefined, invited ? 'GET' : 'PUT')
+      .then((data) => {
+        if (!active) return
+        const room = partySchema.parse(data)
+        if (invited) {
+          // After admission the session and live membership suffice, including on reload.
+          sessionStorage.setItem('encore-guest-room', room.id)
+          sessionStorage.removeItem('encore-invite')
+        }
+        partyRef.current = room
+        update(room)
+      })
+      .catch((err) => {
+        if (!active) return
+        if (err.status === 401) {
+          setSession('signed-out')
+          tell('Your session has expired. Sign in again.')
+        } else if (invited && (err.status === 403 || err.status === 404)) {
+          sessionStorage.setItem('encore-invite', '')
+          setRoomError(invalidInvitation)
+        } else {
+          setRoomError('Could not open the listening room.')
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [session])
+
+  useEffect(() => {
+    if (!roomId) return
     let active = true
     async function sync() {
       try {
-        const room = await call<Party>('party', { guest: keys!.guest })
+        const room = await call<Party>('party', roomId)
         if (!active) return
-        update((previous) =>
-          previous?.id === room.id && previous.revision > room.revision ? previous : room,
-        )
-      } catch {
-        if (active) tell('Party unavailable. The invitation may have expired.')
+        applyRoom(room)
+        tell((message) => (message === syncError ? '' : message))
+      } catch (err) {
+        if (!active || partyRef.current?.id !== roomId) return
+        const { status } = err as { status?: number }
+        if (status === 401 || status === 403 || status === 404) {
+          clearRoom()
+          if (status === 401) {
+            setSession('signed-out')
+            tell('Your session has expired. Sign in again.')
+          } else {
+            setRoomError(guest ? invalidInvitation : closedRoom)
+          }
+        } else tell(syncError)
       }
     }
-    void sync()
     const timer = setInterval(sync, 2500)
     return () => {
       active = false
       clearInterval(timer)
     }
-  }, [keys])
+  }, [roomId, guest])
 
   // MU0b: host-side Web Playback SDK device lifecycle. Audio plays on the host's
   // browser; guests never instantiate a device. Demo sessions are refused by the
   // token probe and never touch the SDK. The device is disposed on room exit,
   // sign-out and tab teardown.
   useEffect(() => {
-    if (session !== 'signed-in' || !keys?.host) return
+    if (session !== 'signed-in' || !roomId || guest) return
     let handle: SpotifyPlayerHandle | null = null
     let cancelled = false
     void connectSpotifyPlayer({
@@ -368,7 +411,7 @@ export default function Home() {
       playerHandleRef.current = null
       spotifyDeviceId.current = null
     }
-  }, [session, keys])
+  }, [session, roomId, guest])
 
   // MU0c: guests play preview clips on their own device; when the host moves
   // the room on, the guest's local session is stale and must stop honestly.
@@ -501,7 +544,7 @@ export default function Home() {
   useEffect(() => {
     const session = playbackRef.current
     if (
-      !keys?.host ||
+      guest ||
       !party ||
       !playing ||
       !session?.pause ||
@@ -516,18 +559,17 @@ export default function Home() {
       !cancelled &&
       playbackRef.current === session &&
       partyRef.current?.revision === room.revision &&
-      keysRef.current === keys
+      partyRef.current.id === room.id
     const prepare = async () => {
       const pick = rotation(style, cursors.current.get(preferenceKey))
-      const { track } = await call<{ track: RoomTrack | null }>('party/rotation', keys, pick)
+      const { track } = await call<{ track: RoomTrack | null }>('party/rotation', room.id, pick)
       if (!active()) return
       if (track && track.id !== room.current) {
-        const queued = await call<Party>('party/requests', keys, { track, revision: room.revision })
-        if (active()) {
-          cursors.current.set(preferenceKey, pick)
-          partyRef.current = queued
-          update(queued)
-        }
+        const queued = await call<Party>('party/requests', room.id, {
+          track,
+          revision: room.revision,
+        })
+        if (active() && applyRoom(queued)) cursors.current.set(preferenceKey, pick)
         return
       }
       if (active())
@@ -539,17 +581,17 @@ export default function Home() {
     return () => {
       cancelled = true
     }
-  }, [keys, party?.id, party?.revision, playing, style, preferenceKey])
+  }, [guest, roomId, party?.revision, playing, style, preferenceKey])
 
-  async function advance(session: PlaybackResult, trackId: string) {
-    const roomKeys = keysRef.current
+  async function advance(session: PlaybackResult, trackId: string, alreadyPlayingUri?: string) {
     const generation = queueGeneration.current
+    const dj = partyRef.current?.dj
     const active = () =>
       playbackRef.current === session &&
-      roomKeys === keysRef.current &&
+      roomId === partyRef.current?.id &&
       generation === queueGeneration.current
-    if (!active()) return
-    if (!roomKeys?.host) {
+    if (!roomId || !active()) return
+    if (guest) {
       stopPlayback()
       setPlaybackStatus('Preview finished.')
       return
@@ -557,15 +599,23 @@ export default function Home() {
     try {
       await preparing.current
       if (!active()) return
-      const room = await call<Party>('party', roomKeys)
+      const room = await call<Party>('party', roomId)
       if (!active()) return
-      const next = room.requestTracks[0]
-      if (room.current !== trackId || !next || next.id !== room.requests[0]) {
+      const next = alreadyPlayingUri
+        ? room.requestTracks.find((track) => track.uri === alreadyPlayingUri)
+        : nextTrack(room.requestTracks)
+      if (
+        room.id !== roomId ||
+        room.dj !== dj ||
+        room.current !== trackId ||
+        !next ||
+        (!alreadyPlayingUri && next.id !== room.requests[0])
+      ) {
         stopPlayback()
         setPlaybackStatus('Playback finished. Check the queue.')
         return
       }
-      const updated = await call<Party>('party/current', roomKeys, {
+      const updated = await call<Party>('party/current', roomId, {
         dj: room.dj,
         current: next,
         revision: room.revision,
@@ -573,10 +623,9 @@ export default function Home() {
       if (!active()) return
       if (updated.current !== next.id || !updated.currentTrack)
         throw new Error('Unexpected current track')
-      partyRef.current = updated
-      update(updated)
-      setRecommendation(undefined)
-      await playTrack(updated.currentTrack, false)
+      if (!applyRoom(updated)) return
+      if (alreadyPlayingUri) applyPlaybackResult(session, updated.currentTrack)
+      else await playTrack(updated.currentTrack, false)
     } catch {
       if (active()) {
         stopPlayback()
@@ -594,7 +643,6 @@ export default function Home() {
     trackPlaybackStop.current = null
     playbackRef.current = null
     lastPlayedTrackId.current = null
-    setAlbumArtUrl(null)
     volumeTelemetry.cancel()
     setPlaying(false)
     setPaused(false)
@@ -608,6 +656,7 @@ export default function Home() {
     if (!isAnnouncing) return
     queueGeneration.current += 1
     cancelAnnouncement()
+    setAnnouncement(null)
     setIsAnnouncing(false)
   }
 
@@ -617,50 +666,58 @@ export default function Home() {
     const trackId = track.id
     playbackRef.current = result
     let completed = false
-    const finish = () => {
+    const finish = (alreadyPlayingUri?: string) => {
       if (completed || playbackRef.current !== result) return
       completed = true
-      void advance(result, trackId)
+      void advance(result, trackId, alreadyPlayingUri)
     }
-    result.onEnded?.(finish)
-    if (result.mode === 'spotify-sdk' && result.playing && keysRef.current?.host) {
+    result.onEnded?.(() => finish())
+    if (result.mode === 'spotify-sdk' && result.playing && !guest) {
       const ended = completion(track.uri)
-      const checkState = (state: unknown) => {
-        if (!state) return
+      const checkState = (state: unknown, via: 'event' | 'poll' = 'event') => {
         const s = state as {
           paused?: boolean
-          position?: number
-          duration?: number
           track_window?: {
             current_track?: { uri?: string; album?: { images?: Array<{ url?: string }> } }
-            previous_tracks?: Array<{ uri?: string }>
           }
+        } | null
+        const currentUri = s?.track_window?.current_track?.uri
+        const art = s?.track_window?.current_track?.album?.images?.[0]?.url
+        if (
+          currentUri &&
+          currentUri === partyRef.current?.currentTrack?.uri &&
+          art &&
+          albumArtUrlSchema.safeParse(art).success
+        ) {
+          setSdkArt((previous) =>
+            previous?.uri === currentUri && previous.url === art
+              ? previous
+              : { uri: currentUri, url: art },
+          )
         }
-        const art = s.track_window?.current_track?.album?.images?.[0]?.url
-        if (art && typeof art === 'string') {
-          setAlbumArtUrl(art)
-        }
-        const prevTracks = s.track_window?.previous_tracks ?? []
-        const movedToNext =
-          s.track_window?.current_track?.uri &&
-          s.track_window.current_track.uri !== track.uri &&
-          prevTracks.some((t) => t?.uri === track.uri)
-        if (movedToNext || ended(state)) {
-          finish()
-        }
+        if (
+          s?.paused === false &&
+          currentUri &&
+          currentUri !== track.uri &&
+          partyRef.current?.requestTracks.some((t) => t.uri === currentUri)
+        )
+          finish(currentUri)
+        else if (ended(state, performance.now(), via)) finish()
       }
       sdkState.current = checkState
       if (initialState.current) checkState(initialState.current)
+      initialState.current = null
 
       const timer = setInterval(() => {
-        if (playbackRef.current !== result) {
+        // A handover keeps the device but installs a new observer for the next track.
+        if (sdkState.current !== checkState) {
           clearInterval(timer)
           return
         }
         void playerHandleRef.current
           ?.getCurrentState?.()
           .then((s) => {
-            if (playbackRef.current === result && s) checkState(s)
+            if (sdkState.current === checkState) checkState(s, 'poll')
           })
           .catch(() => {})
       }, PLAYBACK_POLL_MS)
@@ -709,16 +766,25 @@ export default function Home() {
     setIsAnnouncing(false)
     stopPlayback()
     setPlaybackStatus('Starting playback…')
+    const playbackId = playbackGeneration.current
     const result = await initiatePreviewPlayback(track.previewUrl)
+    if (playbackId !== playbackGeneration.current || partyRef.current?.current !== track.id) {
+      result.stop?.()
+      return
+    }
     applyPlaybackResult(result, track)
     if (result.playing) emitManipulation('play', track.id)
   }
 
-  async function togglePlayPause(track: RoomTrack) {
+  async function togglePlayPause() {
+    if (!currentTrack) {
+      if (playerTrack) await change(playerTrack, true)
+      return
+    }
     invalidateInFlightQueueTransition()
     if (!playing) {
-      if (guest) await playGuestPreview(track)
-      else await playTrack(track)
+      if (guest) await playGuestPreview(currentTrack)
+      else await playTrack(currentTrack)
       return
     }
     const nextPaused = await togglePauseResume(playbackRef.current, paused, (kind) =>
@@ -753,34 +819,38 @@ export default function Home() {
     tell('Skipped on your device. Only the host can change the room track.')
   }
 
-  async function change(track: RoomTrack, options?: { newDj?: string }) {
-    queueGeneration.current += 1
+  // Next, opening songs and confirmed recommendations share the same revision check.
+  async function setCurrent(room: Party, track: RoomTrack) {
+    const updated = await call<Party>('party/current', room.id, {
+      current: track,
+      dj: room.dj,
+      revision: room.revision,
+    })
+    if (updated.current !== track.id || !updated.currentTrack || !applyRoom(updated))
+      throw new Error('Room changed')
+    if (room.current && room.current !== track.id) emitManipulation('skip', room.current)
+    return updated.currentTrack
+  }
+
+  async function change(track: RoomTrack, start = playing) {
+    if (guest || !party || partyRef.current?.id !== party.id) return false
+    const generation = ++queueGeneration.current
     cancelAnnouncement()
     setIsAnnouncing(false)
     setIsQueuing(false)
-    // Moving off the current track is a host 'skip' manipulation; the
-    // transition itself ('play'/'accept') is recorded server-side. Issue #173:
-    // the skip is recorded only once party/current accepts the transition — a
-    // manipulation that did not happen is never reported.
-    const previous = partyRef.current?.currentTrack
-    stopPlayback()
-    setPlaybackStatus('')
-    setRecommendation(undefined)
-    if (playing) void playTrack(track, false)
-    const activeKeys = keysRef.current
-    if (activeKeys?.host) {
-      try {
-        const targetDj = resolveNextRoomDj(partyRef.current?.dj, options?.newDj)
-        const updated = await call<Party>('party/current', activeKeys, {
-          current: track,
-          dj: targetDj,
-        })
-        update(updated)
-        partyRef.current = updated
-        if (previous) emitManipulation('skip', previous.id)
-      } catch {
-        tell('Could not update this party.')
+    try {
+      const accepted = await setCurrent(party, track)
+      if (generation !== queueGeneration.current) return false
+      setAnnouncement(null)
+      if (start) await playTrack(accepted, false)
+      else {
+        stopPlayback()
+        setPlaybackStatus('')
       }
+      return true
+    } catch {
+      if (generation === queueGeneration.current) tell('Could not update this party.')
+      return false
     }
   }
 
@@ -800,109 +870,101 @@ export default function Home() {
       tell('Could not confirm a Spotify recording. Check the title, artist and version.')
       return null
     }
-    return {
-      id: data.track.id,
-      provider: 'spotify',
-      uri: data.track.uri,
-      title: data.track.title,
-      artist: data.track.artist,
-      previewUrl: data.track.previewUrl ?? null,
-      ...(data.track.durationMs === undefined ? {} : { durationMs: data.track.durationMs }),
-    }
+    return { ...data.track, provider: 'spotify' }
   }
 
-  // Room entry: resolve a real opener, then create the room around it.
-  async function startParty() {
-    if (!seedTitle.trim() || !seedArtist.trim()) {
-      tell('Enter a song title and artist to seed the opener.')
-      return
-    }
-    wait(true)
-    try {
-      const track = await resolveTrack(seedTitle.trim(), seedArtist.trim())
-      if (!track) return
-      const room = await call<Keys>('party', undefined, { dj: selectedDj, current: track })
-      setKeys(room)
-      keysRef.current = room
-      sessionStorage.setItem('encore-room-keys', JSON.stringify(room))
-      const url = location.origin + '/#invite=' + room.guest
-      share(url)
-      try {
-        await navigator.clipboard.writeText(url)
-        tell('Party started. Invite link copied.')
-      } catch {
-        tell('Party started. Select the link below to share it.')
-      }
-    } catch {
-      tell('Unable to create a party.')
-    } finally {
-      wait(false)
-    }
-  }
+  useEffect(() => {
+    if (!invitation) return
+    const timer = setTimeout(() => setInvitation(undefined), invitation.expiresAt - Date.now())
+    return () => clearTimeout(timer)
+  }, [invitation])
 
   async function invite() {
-    const room = keysRef.current
-    if (!room) return
+    if (!roomId || guest) return
     wait(true)
     try {
-      const url = location.origin + '/#invite=' + room.guest
-      share(url)
+      // Issuing another invitation revokes the previous one, so reuse a live link.
+      let link = invitation
+      if (!link || link.expiresAt <= Date.now()) {
+        const { token, expiresAt } = await call<{ token: string; expiresAt: number }>(
+          'party/invitations',
+          roomId,
+          {},
+        )
+        if (partyRef.current?.id !== roomId) return
+        link = { url: location.origin + '/#invite=' + token, expiresAt }
+        setInvitation(link)
+      }
       try {
-        await navigator.clipboard.writeText(url)
+        await navigator.clipboard.writeText(link.url)
         tell('Invite link copied.')
       } catch {
         tell('Select the link below to share it.')
       }
+    } catch {
+      tell('Could not create an invitation. Please try again.')
     } finally {
       wait(false)
     }
   }
 
-  async function close() {
+  function clearRoom() {
     queueGeneration.current += 1
     cancelAnnouncement()
     setIsAnnouncing(false)
     setIsQueuing(false)
     stopPlayback()
+    setPlaybackStatus('')
+    partyRef.current = undefined
+    update(undefined)
+    setInvitation(undefined)
+    setAnnouncement(null)
+    setRecommendation(undefined)
+    setSdkArt(undefined)
+    setFailedArt(undefined)
+    setTrackConnection(null)
+    setConnectionStatus('idle')
+    setConnectionError('')
+    seenConnectionKeysRef.current = []
+    setConsensus(null)
+    setRoomShareOptIn(false)
+    setConsensusDismissed(false)
+    setRequestTitle('')
+    setRequestArtist('')
+    tell('')
+  }
+
+  async function close() {
+    if (!roomId || guest) return
+    wait(true)
     try {
-      await call('party', keys, undefined, 'DELETE')
-      sessionStorage.removeItem('encore-room-keys')
-      setKeys(undefined)
-      update(undefined)
-      share('')
-      setRecommendation(undefined)
-      setTrackConnection(null)
-      setConnectionStatus('idle')
-      setConnectionError('')
-      seenConnectionKeysRef.current = []
-      setConsensus(null)
-      setRoomShareOptIn(false)
-      setConsensusDismissed(false)
-      tell('Party closed. The link has expired.')
+      await call('party', roomId, undefined, 'DELETE')
+      clearRoom()
+      setRoomError(closedRoom)
     } catch {
       tell('Could not close the party.')
+    } finally {
+      wait(false)
     }
   }
 
   async function removeQueuedTrack(trackId: string) {
-    if (!keys) return
+    if (!party) return
     try {
       const updated = await call<Party>(
         `party/requests/${encodeURIComponent(trackId)}`,
-        keys,
-        undefined,
+        party.id,
+        { revision: party.revision },
         'DELETE',
       )
-      update(updated)
-      partyRef.current = updated
-      tell('Removed track from queue.')
+      if (applyRoom(updated)) tell('Removed track from queue.')
     } catch (err: unknown) {
       tell((err as Error).message || 'Could not remove track from queue.')
     }
   }
 
   async function handleReorder(fromIndex: number, toIndex: number) {
-    if (!party || !keys) return
+    if (!party || guest) return
     const fromTrack = party.requestTracks[fromIndex]
     if (!fromTrack) return
 
@@ -926,36 +988,39 @@ export default function Home() {
     try {
       const updated = await call<Party>(
         `party/requests/${encodeURIComponent(fromTrack.id)}/move`,
-        keys,
+        party.id,
         { beforeTrackId, revision: party.revision },
         'POST',
       )
-      update(updated)
-      partyRef.current = updated
-      tell(`Moved ${fromTrack.title}.`)
+      if (applyRoom(updated)) tell(`Moved ${fromTrack.title}.`)
     } catch (err: unknown) {
+      applyRoom(party)
       tell((err as Error).message || 'Could not reorder queue.')
     }
   }
 
-  // Guest requests resolve a real track first, then queue it in the room.
-  async function requestTrack() {
+  async function requestTrack(opener = false) {
+    if (!party || (opener && (guest || currentTrack))) return
     if (!requestTitle.trim() || !requestArtist.trim()) {
-      tell('Enter a song title and artist to request.')
+      tell('Enter a song title and artist.')
       return
     }
     setRequestBusy(true)
     try {
       const track = await resolveTrack(requestTitle.trim(), requestArtist.trim())
-      if (!track) return
-      const updated = await call<Party>('party/requests', keys, { track })
-      update(updated)
-      partyRef.current = updated
+      if (!track || partyRef.current?.id !== party.id) return
+      if (opener) {
+        if (!(await change(track, false))) return
+        tell(`${track.title} is on deck. Press Play to start.`)
+      } else {
+        const updated = await addRequest(call, party, track)
+        if (!applyRoom(updated)) return
+        tell(guest ? 'Request sent to the host.' : `Queued ${track.title} by ${track.artist}.`)
+      }
       setRequestTitle('')
       setRequestArtist('')
-      tell('Request sent to the host.')
     } catch {
-      tell('Request unavailable. Check your invitation.')
+      tell('Could not add the song. Check the room and try again.')
     } finally {
       setRequestBusy(false)
     }
@@ -973,14 +1038,13 @@ export default function Home() {
   }
 
   async function queueRecentTrack(item: { title: string; artist: string; id: string }) {
+    if (!party) return
     setQueueBusyId(item.id)
     try {
       const track = await resolveTrack(item.title, item.artist)
-      if (!track) return
-      const updated = await call<Party>('party/requests', keys, { track })
-      update(updated)
-      partyRef.current = updated
-      tell(`Queued ${track.title} by ${track.artist}.`)
+      if (!track || partyRef.current?.id !== party.id) return
+      const updated = await addRequest(call, party, track)
+      if (applyRoom(updated)) tell(`Queued ${track.title} by ${track.artist}.`)
     } catch (err: unknown) {
       tell((err as Error).message || 'Could not queue track. Check your invitation.')
     } finally {
@@ -989,6 +1053,7 @@ export default function Home() {
   }
 
   async function unqueueRecentTrack(item: { title: string; artist: string; id: string }) {
+    if (!roomId) return
     setQueueBusyId(item.id)
     try {
       const matched = party?.requestTracks.find(
@@ -997,33 +1062,19 @@ export default function Home() {
           (t.title.toLowerCase() === item.title.toLowerCase() &&
             t.artist.toLowerCase() === item.artist.toLowerCase()),
       )
-      const trackId = matched?.id ?? item.id
-      const updated = await call<Party>(
-        `party/requests/${encodeURIComponent(trackId)}`,
-        keys,
-        undefined,
-        'DELETE',
-      )
-      update(updated)
-      partyRef.current = updated
-      tell(`Removed ${item.title} from queue.`)
-    } catch (err: unknown) {
-      tell((err as Error).message || 'Could not remove track from queue.')
+      await removeQueuedTrack(matched?.id ?? item.id)
     } finally {
       setQueueBusyId(null)
     }
   }
 
   async function askDj() {
-    const room = keysRef.current
-    if (!room) {
-      tell('Seed an opener to start the party first.')
-      return
-    }
+    if (!party || guest) return
     setRecommendBusy(true)
     setRecommendation(undefined)
     try {
-      const rec = await call<Recommendation>('party/recommendation', room, {})
+      const rec = await call<Recommendation>('party/recommendation', party.id, {})
+      if (partyRef.current?.id !== party.id || partyRef.current.dj !== rec.dj) return
       setRecommendation(rec)
       tell('DJ recommendation ready.')
     } catch (err: unknown) {
@@ -1035,15 +1086,10 @@ export default function Home() {
 
   // Phase 8 MU3: discover a verified connection from the current track into the
   // room pool. Viewing a connection never mutates the queue; excludeKeys cycle.
-  // Scope the search to the viewed room via party keys and room id (H1).
   async function findAnotherConnection(options: { reset?: boolean } = {}) {
-    const track = partyRef.current?.currentTrack
     const room = partyRef.current
-    const roomKeys = keysRef.current
-    if (!track || !room || !roomKeys?.host) {
-      tell('Seed an opener to start the party first.')
-      return
-    }
+    const track = room?.currentTrack
+    if (!track || guest) return
     if (options.reset) seenConnectionKeysRef.current = []
     const excludeKeys = options.reset ? [] : seenConnectionKeysRef.current
     setConnectionBusy(true)
@@ -1053,12 +1099,18 @@ export default function Home() {
       const data = await call<{
         status: string
         connection: TrackConnection | null
-      }>('insights', roomKeys, {
+      }>('insights', undefined, {
         kind: 'connection',
         currentTrackId: track.id,
         roomId: room.id,
         ...(excludeKeys.length ? { excludeKeys } : {}),
       })
+      if (
+        partyRef.current?.id !== room.id ||
+        partyRef.current.current !== track.id ||
+        partyRef.current.dj !== room.dj
+      )
+        return
       if (data.status === 'ready' && data.connection) {
         setTrackConnection(data.connection)
         if (!seenConnectionKeysRef.current.includes(data.connection.linkKey)) {
@@ -1089,13 +1141,12 @@ export default function Home() {
     }
   }
   async function toggleRoomSharing() {
-    const room = keysRef.current
-    if (!room) return
+    if (!roomId) return
     const next = !roomShareOptIn
     setRoomShareOptIn(next)
     setRoomShareBusy(true)
     try {
-      await call('party/sharing', room, { optedIn: next })
+      await call('party/sharing', roomId, { optedIn: next })
       tell(
         next
           ? 'Sharing your taste with the room DJ for this session.'
@@ -1110,15 +1161,17 @@ export default function Home() {
   }
 
   async function readRoomConsensus() {
-    const room = keysRef.current
-    if (!room?.host) {
-      tell('Only the host can read the room consensus.')
-      return
-    }
+    if (!party || guest) return
     setConsensusBusy(true)
     setConsensusDismissed(false)
     try {
-      const result = await call<RoomConsensus>('party/consensus', room, {})
+      const result = await call<RoomConsensus>('party/consensus', party.id, {})
+      if (
+        partyRef.current?.id !== party.id ||
+        partyRef.current.dj !== party.dj ||
+        partyRef.current.current !== party.current
+      )
+        return
       setConsensus(result)
       if (result.status === 'ready') {
         tell('Group consensus pick is ready.')
@@ -1136,8 +1189,7 @@ export default function Home() {
 
   async function queueConsensusTrack() {
     const track = consensus?.consensusTrack
-    if (!track || !keysRef.current?.host) return
-    await change(track)
+    if (!track || !(await change(track))) return
     setConsensus(null)
     tell(`Queued consensus pick: ${track.title}.`)
   }
@@ -1256,12 +1308,6 @@ export default function Home() {
         'PUT',
       )
       setCustomDjs((prev) => prev.map((d) => (d.id === id ? updated : d)))
-      // Keep room selection in sync when the active custom DJ is renamed.
-      setSelectedDj((current) => {
-        const previous = customDjs.find((d) => d.id === id)
-        if (previous && current === previous.name) return updated.name
-        return current
-      })
       setEditingDjId(null)
       setDjMessage(`Updated DJ ${updated.name}.`)
     } catch (err: unknown) {
@@ -1283,28 +1329,16 @@ export default function Home() {
   }
 
   async function selectRoomDj(name: string) {
-    const activeKeys = keysRef.current
-    if (activeKeys && !activeKeys.host) {
-      tell('Only the host can change the room DJ.')
-      setTab('room')
-      return
-    }
-    setSelectedDj(name)
-    const roomTrack = partyRef.current?.currentTrack ?? null
-    if (activeKeys?.host && roomTrack) {
-      try {
-        const updated = await call<Party>('party/current', activeKeys, {
-          current: roomTrack,
-          dj: name,
-        })
-        update(updated)
-        partyRef.current = updated
-        tell(`Room DJ set to ${name}.`)
-      } catch {
-        tell('Could not update room DJ.')
-      }
-    } else {
-      tell(`${name} selected. Seed an opener to start the party.`)
+    if (!party || guest) return
+    invalidateInFlightQueueTransition()
+    try {
+      const updated = await call<Party>('party/current', party.id, {
+        dj: name,
+        revision: party.revision,
+      })
+      if (applyRoom(updated)) tell(`Room DJ set to ${name}.`)
+    } catch {
+      tell('Could not update room DJ.')
     }
     setTab('room')
   }
@@ -1314,24 +1348,10 @@ export default function Home() {
     try {
       const response = await fetch('/api/auth/logout', { method: 'POST' })
       if (!response.ok) throw new Error('Sign-out failed')
-      stopPlayback()
-      setPlaybackStatus('')
-      cancelAnnouncement()
-      setAnnouncement(null)
-      setIsAnnouncing(false)
-      setIsQueuing(false)
+      clearRoom()
+      leaveInvitation()
       setSession('signed-out')
-      sessionStorage.removeItem('encore-room-keys')
       setUser(null)
-      setKeys(undefined)
-      update(undefined)
-      share('')
-      setSelectedDj('Roxy')
-      setSeedTitle('')
-      setSeedArtist('')
-      setRequestTitle('')
-      setRequestArtist('')
-      setRecommendation(undefined)
       setConnection(undefined)
       setSpotifyRecent(null)
       setListenbrainzRecent(null)
@@ -1349,8 +1369,9 @@ export default function Home() {
     }
   }
 
-  const next = nextTrack(requestTracks)
-  const activeAlbumArt = albumArtUrl ?? currentTrack?.albumArtUrl ?? null
+  const activeAlbumArt =
+    playerTrack?.albumArtUrl ?? (sdkArt && sdkArt.uri === playerTrack?.uri ? sdkArt.url : null)
+  const openOwnRoom = roomError === invalidInvitation || roomError === closedRoom
 
   if (session !== 'signed-in')
     return (
@@ -1433,12 +1454,12 @@ export default function Home() {
           <span title="Encore account">{user?.name}</span>
           <button onClick={signOut}>Sign out</button>
           {guest ? (
-            <a href="/" className="pill">
+            <a href="/" className="pill" onClick={leaveInvitation}>
               Leave party
             </a>
           ) : (
-            <button className="pill" disabled={!keys || busy} onClick={invite}>
-              {keys ? 'Copy invite' : '＋ Invite friends'}
+            <button className="pill" disabled={!party || busy} onClick={invite}>
+              {invitation ? 'Copy invite' : '＋ Invite friends'}
             </button>
           )}
         </div>
@@ -1446,15 +1467,14 @@ export default function Home() {
       <div role="status" className="message">
         {message}
       </div>
-      {link && (
+      {invitation && (
         <div className="invite">
           <input
             aria-label="Invite link"
-            value={link}
+            value={invitation.url}
             onFocus={(e) => e.target.select()}
             readOnly
           />
-          <button onClick={close}>End party</button>
         </div>
       )}
       {tab === 'profile' ? (
@@ -1592,7 +1612,11 @@ export default function Home() {
                               {dj.prompt && <pre className="dj-prompt-preview">{dj.prompt}</pre>}
                             </div>
                             <div className="dj-item-actions">
-                              <button className="next" onClick={() => selectRoomDj(dj.name)}>
+                              <button
+                                className="next"
+                                disabled={!party || guest}
+                                onClick={() => selectRoomDj(dj.name)}
+                              >
                                 Host room
                               </button>
                               <button
@@ -1700,7 +1724,7 @@ export default function Home() {
                           </div>
                           <button
                             className={queued ? 'pill queue-badge active' : 'pill'}
-                            disabled={queueBusyId === item.id}
+                            disabled={!party || queueBusyId === item.id}
                             onClick={() =>
                               queued ? unqueueRecentTrack(item) : queueRecentTrack(item)
                             }
@@ -1883,225 +1907,207 @@ export default function Home() {
         </section>
       ) : tab !== 'room' ? (
         <Future key={tab} feature={tab} />
+      ) : roomError ? (
+        <section className="hero">
+          <div className="now">
+            <h1>Listening room</h1>
+            <p role="alert">{roomError}</p>
+            <button
+              className="play"
+              onClick={() => {
+                if (openOwnRoom) leaveInvitation()
+                location.assign('/')
+              }}
+            >
+              {openOwnRoom ? 'Open my room' : 'Retry'}
+            </button>
+          </div>
+        </section>
+      ) : !party ? (
+        <p role="status">Opening listening room…</p>
       ) : (
         <>
-          {!party && (keys || guest) ? (
-            <p>Loading listening room…</p>
-          ) : party ? (
-            <div className="player-stage">
-              {currentTrack ? (
-                <section className="hero">
-                  <div className="art large" aria-hidden="true">
-                    {activeAlbumArt ? (
-                      <img src={activeAlbumArt} alt="" className="album-art" />
-                    ) : (
-                      <>
-                        <div />
-                        <i />
-                        <small>SPOTIFY</small>
-                      </>
-                    )}
-                  </div>
-                  <div className="now">
-                    <span className="eyebrow">
-                      <i className={playing ? 'live' : ''} />{' '}
-                      {guest ? 'Host selection' : playing ? 'Playing now' : 'On deck'} · {party.dj}
-                    </span>
-                    <h1>{currentTrack.title}</h1>
-                    <h2>{currentTrack.artist}</h2>
+          <div className="player-stage">
+            <section className="hero">
+              <div className="art large" aria-hidden="true">
+                {activeAlbumArt && activeAlbumArt !== failedArt ? (
+                  <img
+                    key={activeAlbumArt}
+                    src={activeAlbumArt}
+                    alt=""
+                    className="album-art"
+                    onError={() => setFailedArt(activeAlbumArt)}
+                  />
+                ) : (
+                  <>
+                    <div />
+                    <i />
+                    <small>{playerTrack ? 'SPOTIFY' : 'ENCORE'}</small>
+                  </>
+                )}
+              </div>
+              <div className="now">
+                <span className="eyebrow">
+                  <i className={playing ? 'live' : ''} />{' '}
+                  {guest
+                    ? 'Host selection'
+                    : currentTrack
+                      ? transportLabel(currentTrack.id, lastPlayedTrackId.current, playing, paused)
+                      : next
+                        ? 'First in queue'
+                        : 'Listening room'}{' '}
+                  · {party.dj}
+                </span>
+                <h1>{playerTrack?.title ?? 'No song yet'}</h1>
+                {playerTrack ? (
+                  <>
+                    <h2>{playerTrack.artist}</h2>
                     <p className="spotify-resolved-badge">
                       <a
-                        href={spotifyTrackUrl(currentTrack.uri)}
+                        href={spotifyTrackUrl(playerTrack.uri)}
                         target="_blank"
                         rel="noopener noreferrer"
                       >
                         Resolved on Spotify ↗
                       </a>
                     </p>
-                    <div className="controls">
-                      <button
-                        className="play"
-                        disabled={playing && !transportReady}
-                        onClick={() => void togglePlayPause(currentTrack)}
-                      >
-                        {!playing ? '▶  Play' : paused ? '▶  Resume' : 'Ⅱ  Pause'}
-                      </button>
-                      {playing && (
-                        <button className="pill" onClick={stopTransport}>
-                          ■ Stop
-                        </button>
-                      )}
-                      {!guest && (
-                        <button
-                          className="next"
-                          disabled={!next}
-                          onClick={() => next && change(next)}
-                        >
-                          Next ↠
-                        </button>
-                      )}
-                      {guest && (
-                        <button className="next" disabled={!playing} onClick={skipLocalPlayback}>
-                          Skip
-                        </button>
-                      )}
-                      <label className="volume">
-                        Volume
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          step={5}
-                          value={volume}
-                          aria-label="Player volume"
-                          disabled={!playing || !transportReady}
-                          onChange={(e) => onVolumeChange(Number(e.target.value))}
-                        />
-                      </label>
-                      {!guest && (
-                        <button
-                          type="button"
-                          className="pill voice-toggle"
-                          aria-pressed={voiceEnabled}
-                          onClick={() => {
-                            const nextVoice = !voiceEnabled
-                            setVoiceEnabled(nextVoice)
-                            if (!nextVoice) {
-                              cancelAnnouncement()
-                              setIsAnnouncing(false)
-                            }
-                          }}
-                        >
-                          DJ voice: {voiceEnabled ? 'On' : 'Off'}
-                        </button>
-                      )}
-                      {playbackStatus && (
-                        <span className="playback-status" role="status">
-                          <small>{playbackStatus}</small>
-                        </span>
-                      )}
-                      {needsReconsent && (
-                        <a className="reconsent" href={SPOTIFY_RECONSENT_PATH}>
-                          Update Spotify permissions <span aria-hidden="true">↗</span>
-                        </a>
-                      )}
-                      {guest && (
-                        <small>
-                          Previews play on your device · the host controls the room queue.
-                        </small>
-                      )}
-                    </div>
-                    {announcement && (
-                      <div className="announcement-banner" role="status" aria-live="polite">
-                        <span className="eyebrow">
-                          {isAnnouncing ? 'DJ Announcing…' : 'DJ Announcement'}
-                        </span>
-                        <p className="announcement-text">{announcement}</p>
-                      </div>
-                    )}
-                    {!guest && keys?.host && (
-                      <div className="track-connection">
-                        <button
-                          type="button"
-                          className="next"
-                          disabled={connectionBusy || !currentTrack}
-                          onClick={() => void findAnotherConnection({ reset: true })}
-                        >
-                          {connectionBusy ? 'Finding connection…' : 'Find another connection'}
-                        </button>
-                        {connectionStatus === 'exhausted' && (
-                          <p role="status" className="subtle">
-                            No more unvisited connections for this track.
-                          </p>
-                        )}
-                        {connectionError && (
-                          <p role="status" className="subtle">
-                            {connectionError}
-                          </p>
-                        )}
-                        {trackConnection && connectionStatus === 'ready' && (
-                          <div className="connection-card" data-testid="connection-card">
-                            <span className="eyebrow">
-                              {trackConnection.kind.replace(/_/g, ' ')} · verified link
-                            </span>
-                            <h3>{trackConnection.connectedTrack.title}</h3>
-                            <p className="connection-artist">
-                              {trackConnection.connectedTrack.artist}
-                            </p>
-                            {trackConnection.connectedTrack.genre && (
-                              <p className="connection-genre">
-                                Genre: {trackConnection.connectedTrack.genre}
-                              </p>
-                            )}
-                            <p className="connection-description">{trackConnection.description}</p>
-                            <button
-                              type="button"
-                              className="pill"
-                              disabled={connectionBusy}
-                              onClick={() => void findAnotherConnection()}
-                            >
-                              Next connection
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </section>
-              ) : (
-                <section className="hero hero-placeholder">
-                  <div className="now">
-                    <p>The room has no track yet. Seed an opener below.</p>
-                  </div>
-                </section>
-              )}
-              <ChatPane
-                roomId={party.id}
-                djName={activeDj}
-                keys={keys}
-                callApi={call}
-                onPartyUpdated={(updated) => {
-                  update(updated)
-                  partyRef.current = updated
-                }}
-              />
-            </div>
-          ) : (
-            <section className="hero">
-              <div className="now">
-                <span className="eyebrow">Room entry</span>
-                <h1>Seed the opener</h1>
-                <h2>Pick a DJ and resolve a real song to start the party.</h2>
+                  </>
+                ) : (
+                  <p>
+                    {guest
+                      ? 'Request a song or join the chat.'
+                      : 'Chat with your DJ, add a song to the queue or set an opener.'}
+                  </p>
+                )}
                 <div className="controls">
-                  <div className="dj-create-form">
-                    <label>
-                      Song title
-                      <input
-                        aria-label="Opener title"
-                        placeholder="e.g. Red Lights"
-                        value={seedTitle}
-                        onChange={(e) => setSeedTitle(e.target.value)}
-                        maxLength={255}
-                      />
-                    </label>
-                    <label>
-                      Artist
-                      <input
-                        aria-label="Opener artist"
-                        placeholder="e.g. The Afterhours"
-                        value={seedArtist}
-                        onChange={(e) => setSeedArtist(e.target.value)}
-                        maxLength={255}
-                      />
-                    </label>
-                    <button className="play" disabled={busy} onClick={startParty}>
-                      {busy ? 'Resolving…' : 'Resolve & start party'}
+                  <button
+                    className="play"
+                    disabled={!playerTrack || (playing && !transportReady)}
+                    onClick={togglePlayPause}
+                  >
+                    {!playing ? '▶  Play' : paused ? '▶  Resume' : 'Ⅱ  Pause'}
+                  </button>
+                  {playing && (
+                    <button className="pill" onClick={stopTransport}>
+                      ■ Stop
                     </button>
-                  </div>
+                  )}
+                  {!guest && (
+                    <button className="next" disabled={!next} onClick={() => next && change(next)}>
+                      Next ↠
+                    </button>
+                  )}
+                  {guest && (
+                    <button className="next" disabled={!playing} onClick={skipLocalPlayback}>
+                      Skip
+                    </button>
+                  )}
+                  <label className="volume">
+                    Volume
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={volume}
+                      aria-label="Player volume"
+                      disabled={!playing || !transportReady}
+                      onChange={(e) => onVolumeChange(Number(e.target.value))}
+                    />
+                  </label>
+                  {!guest && (
+                    <button
+                      type="button"
+                      className="pill voice-toggle"
+                      aria-pressed={voiceEnabled}
+                      onClick={() => {
+                        const nextVoice = !voiceEnabled
+                        setVoiceEnabled(nextVoice)
+                        if (!nextVoice) {
+                          cancelAnnouncement()
+                          setIsAnnouncing(false)
+                        }
+                      }}
+                    >
+                      DJ voice: {voiceEnabled ? 'On' : 'Off'}
+                    </button>
+                  )}
+                  {playbackStatus && (
+                    <span className="playback-status" role="status">
+                      <small>{playbackStatus}</small>
+                    </span>
+                  )}
+                  {needsReconsent && (
+                    <a className="reconsent" href={SPOTIFY_RECONSENT_PATH}>
+                      Update Spotify permissions <span aria-hidden="true">↗</span>
+                    </a>
+                  )}
+                  {guest && (
+                    <small>Previews play on your device · the host controls the room queue.</small>
+                  )}
                 </div>
+                {announcement && (
+                  <div className="announcement-banner" role="status" aria-live="polite">
+                    <span className="eyebrow">
+                      {isAnnouncing ? 'DJ Announcing…' : 'DJ Announcement'}
+                    </span>
+                    <p className="announcement-text">{announcement}</p>
+                  </div>
+                )}
+                {!guest && currentTrack && (
+                  <div className="track-connection">
+                    <button
+                      type="button"
+                      className="next"
+                      disabled={connectionBusy}
+                      onClick={() => void findAnotherConnection({ reset: true })}
+                    >
+                      {connectionBusy ? 'Finding connection…' : 'Find another connection'}
+                    </button>
+                    {connectionStatus === 'exhausted' && (
+                      <p role="status" className="subtle">
+                        No more unvisited connections for this track.
+                      </p>
+                    )}
+                    {connectionError && (
+                      <p role="status" className="subtle">
+                        {connectionError}
+                      </p>
+                    )}
+                    {trackConnection && connectionStatus === 'ready' && (
+                      <div className="connection-card" data-testid="connection-card">
+                        <span className="eyebrow">
+                          {trackConnection.kind.replace(/_/g, ' ')} · verified link
+                        </span>
+                        <h3>{trackConnection.connectedTrack.title}</h3>
+                        <p className="connection-artist">{trackConnection.connectedTrack.artist}</p>
+                        {trackConnection.connectedTrack.genre && (
+                          <p className="connection-genre">
+                            Genre: {trackConnection.connectedTrack.genre}
+                          </p>
+                        )}
+                        <p className="connection-description">{trackConnection.description}</p>
+                        <button
+                          type="button"
+                          className="pill"
+                          disabled={connectionBusy}
+                          onClick={() => void findAnotherConnection()}
+                        >
+                          Next connection
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </section>
-          )}
+            <ChatPane
+              key={`${party.id}:${activeDj}`}
+              room={party}
+              callApi={call}
+              onPartyUpdated={applyRoom}
+            />
+          </div>
           <div className="columns">
             <section className="dj">
               <span className="eyebrow">{customDjs.length > 0 ? 'Your DJs' : 'DJ presets'}</span>
@@ -2114,7 +2120,7 @@ export default function Home() {
                         <button
                           key={dj.id}
                           aria-pressed={activeDj === dj.name}
-                          onClick={() => (keys ? selectRoomDj(dj.name) : setSelectedDj(dj.name))}
+                          onClick={() => selectRoomDj(dj.name)}
                         >
                           {dj.name}
                         </button>
@@ -2123,31 +2129,27 @@ export default function Home() {
                         <button
                           key={preset.dj}
                           aria-pressed={activeDj === preset.dj}
-                          onClick={() =>
-                            keys ? selectRoomDj(preset.dj) : setSelectedDj(preset.dj)
-                          }
+                          onClick={() => selectRoomDj(preset.dj)}
                         >
                           {preset.dj}
                         </button>
                       ))}
                 </div>
               )}
-              {keys && (
-                <div className="room-share">
-                  <label className="listen-check">
-                    <input
-                      type="checkbox"
-                      checked={roomShareOptIn}
-                      disabled={roomShareBusy}
-                      aria-label="Share my taste with room DJ"
-                      onChange={() => void toggleRoomSharing()}
-                    />
-                    <span>Share my taste with room DJ</span>
-                  </label>
-                  <small>Opt-in for this room only. You can withdraw at any time.</small>
-                </div>
-              )}
-              {!guest && keys && (
+              <div className="room-share">
+                <label className="listen-check">
+                  <input
+                    type="checkbox"
+                    checked={roomShareOptIn}
+                    disabled={roomShareBusy}
+                    aria-label="Share my taste with room DJ"
+                    onChange={() => void toggleRoomSharing()}
+                  />
+                  <span>Share my taste with room DJ</span>
+                </label>
+                <small>Opt-in for this room only. You can withdraw at any time.</small>
+              </div>
+              {!guest && (
                 <div className="dj-ai">
                   <button className="next" disabled={recommendBusy} onClick={() => askDj()}>
                     {recommendBusy ? 'Asking DJ…' : 'Ask DJ for next'}
@@ -2241,66 +2243,37 @@ export default function Home() {
                             setIsAnnouncing(true)
                             setPlaybackStatus(`Announcing next track with ${recommendation.dj}…`)
 
+                            let accepted = recommendedTrack
                             try {
                               const result = await executeQueueTransition({
                                 announcementText: formatted,
                                 voiceEnabled,
-                                stopPriorAudio: () => {
-                                  stopPlayback()
-                                },
-                                playAnnouncement: (opts) => playAnnouncement(opts),
+                                stopPriorAudio: stopPlayback,
+                                playAnnouncement,
                                 isStale: () => queueGeneration.current !== gen,
                                 changeTrack: async () => {
-                                  // Moving off the current track is a host
-                                  // 'skip' manipulation, matching the change()
-                                  // path; 'accept' stays server-recorded. It
-                                  // fires only when the transition proceeds
-                                  // past the staleness and announcement guards
-                                  // (review HIGH 2, #172), and only after
-                                  // party/current accepts the transition
-                                  // (issue #173), so a rejected room update
-                                  // records nothing.
-                                  const previous = partyRef.current?.currentTrack
+                                  accepted = await setCurrent(party, recommendedTrack)
                                   setRecommendation(undefined)
-                                  const activeKeys = keysRef.current
-                                  if (activeKeys?.host) {
-                                    try {
-                                      const targetDj = resolveNextRoomDj(
-                                        partyRef.current?.dj,
-                                        undefined,
-                                      )
-                                      const updated = await call<Party>(
-                                        'party/current',
-                                        activeKeys,
-                                        {
-                                          current: recommendedTrack,
-                                          dj: targetDj,
-                                        },
-                                      )
-                                      update(updated)
-                                      partyRef.current = updated
-                                      if (previous) emitManipulation('skip', previous.id)
-                                    } catch {
-                                      tell('Could not update this party.')
-                                    }
-                                  }
                                 },
-                                initiatePlayback: async () => {
-                                  const result = await initiateTrackPlayback({
-                                    uri: recommendedTrack.uri,
-                                    previewUrl: recommendedTrack.previewUrl,
+                                initiatePlayback: () =>
+                                  initiateTrackPlayback({
+                                    uri: accepted.uri,
+                                    previewUrl: accepted.previewUrl,
                                     deviceId: spotifyDeviceId.current,
-                                  })
-                                  setNeedsReconsent(result.needsReconsent === true)
-                                  return result
-                                },
-                                onStatus: (status) => setPlaybackStatus(status),
+                                  }),
+                                onStatus: setPlaybackStatus,
                               })
 
                               if (result.success && result.playback) {
                                 // Transport state follows the transition; no 'play'
                                 // telemetry here — the server records 'accept'.
-                                applyPlaybackResult(result.playback, recommendedTrack)
+                                applyPlaybackResult(result.playback, accepted)
+                              }
+                            } catch {
+                              if (gen === queueGeneration.current) {
+                                setAnnouncement(null)
+                                setPlaybackStatus('')
+                                tell('Could not update this party.')
                               }
                             } finally {
                               setIsAnnouncing(false)
@@ -2322,53 +2295,47 @@ export default function Home() {
                 <h3>{guest ? 'Make a request' : 'Up next'}</h3>
                 <small>{requestTracks.length} tracks</small>
               </div>
-              {!guest && party && (
+              <form
+                className="dj-create-form queue-form"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  void requestTrack()
+                }}
+              >
                 <label>
-                  DJ rotation
-                  <select
-                    value={preferences[preferenceKey] ?? ''}
-                    onChange={(event) =>
-                      setPreferences({ ...preferences, [preferenceKey]: event.target.value })
-                    }
-                  >
-                    <option value="">Follow DJ style</option>
-                    {genres.map((genre) => (
-                      <option key={genre}>{genre}</option>
-                    ))}
-                  </select>
+                  Song title
+                  <input
+                    aria-label={guest ? 'Request title' : 'Song title'}
+                    placeholder="e.g. Sun Room"
+                    value={requestTitle}
+                    onChange={(e) => setRequestTitle(e.target.value)}
+                    maxLength={255}
+                  />
                 </label>
-              )}
-              {guest && party && (
-                <div className="dj-create-form">
-                  <label>
-                    Song title
-                    <input
-                      aria-label="Request title"
-                      placeholder="e.g. Sun Room"
-                      value={requestTitle}
-                      onChange={(e) => setRequestTitle(e.target.value)}
-                      maxLength={255}
-                    />
-                  </label>
-                  <label>
-                    Artist
-                    <input
-                      aria-label="Request artist"
-                      placeholder="e.g. Mira Lane"
-                      value={requestArtist}
-                      onChange={(e) => setRequestArtist(e.target.value)}
-                      maxLength={255}
-                    />
-                  </label>
+                <label>
+                  Artist
+                  <input
+                    aria-label={guest ? 'Request artist' : 'Artist'}
+                    placeholder="e.g. Mira Lane"
+                    value={requestArtist}
+                    onChange={(e) => setRequestArtist(e.target.value)}
+                    maxLength={255}
+                  />
+                </label>
+                <button type="submit" className="play" disabled={requestBusy}>
+                  {requestBusy ? 'Resolving…' : guest ? 'Request +' : 'Add to queue'}
+                </button>
+                {!guest && !currentTrack && (
                   <button
-                    className="play"
+                    type="button"
+                    className="next"
                     disabled={requestBusy}
-                    onClick={() => void requestTrack()}
+                    onClick={() => void requestTrack(true)}
                   >
-                    {requestBusy ? 'Resolving…' : 'Request +'}
+                    Set opener
                   </button>
-                </div>
-              )}
+                )}
+              </form>
               {!guest && playing && !requestTracks.length && rotationStatus && (
                 <p role="status">{rotationStatus}</p>
               )}
@@ -2433,6 +2400,14 @@ export default function Home() {
               ))}
             </section>
           </div>
+          {!guest && (
+            <div className="invite">
+              <small>Ending the party clears the room, its queue and chat for everyone.</small>
+              <button disabled={busy} onClick={close}>
+                End party
+              </button>
+            </div>
+          )}
         </>
       )}
     </main>

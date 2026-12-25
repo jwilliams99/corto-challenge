@@ -39,7 +39,7 @@ test('the playback-event path and debounce window are canonical named constants'
   assert.equal(VOLUME_TELEMETRY_DEBOUNCE_MS, 500)
 })
 
-test('emitPlaybackEvent posts the strict MU0e payload with host room keys', async () => {
+test('playback telemetry selects the open room without sending a host key or a bearer', async () => {
   let url = ''
   let method = ''
   let body = ''
@@ -57,55 +57,46 @@ test('emitPlaybackEvent posts the strict MU0e payload with host room keys', asyn
     return Response.json({}, { status: 201 })
   }) as typeof fetch
 
-  const recorded = await emitPlaybackEvent(
-    { guest: 'g'.repeat(32), host: 'h'.repeat(32) },
-    'pause',
-    'sp-red-1',
-    fetcher,
-  )
+  const recorded = await emitPlaybackEvent('host-room', 'pause', 'sp-red-1', fetcher)
   assert.equal(recorded, true)
-  assert.equal(url, PLAYBACK_EVENTS_PATH)
+  assert.equal(url, PLAYBACK_EVENTS_PATH + '?room=host-room')
   assert.equal(method, 'POST')
   assert.equal(contentType, 'application/json')
-  assert.equal(authorization, 'Bearer ' + 'g'.repeat(32))
-  assert.equal(hostKey, 'h'.repeat(32))
+  assert.equal(authorization, '')
+  assert.equal(hostKey, '')
   // The MU0e input contract is strict: only kind and trackId travel from the
-  // client. Actor class, account and room are derived server-side and are
-  // never asserted by the UI (threat model 5).
+  // client in the body. The server verifies membership and derives the actor.
   assert.deepEqual(JSON.parse(body), { kind: 'pause', trackId: 'sp-red-1' })
 })
 
-test('emitPlaybackEvent with guest-only keys omits the host header', async () => {
+test('guest playback uses the admitted room, not the owner default or a saved invitation', async () => {
+  let url = ''
   let hostKey: string | null = 'sentinel'
-  let authorization = ''
-  const fetcher = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+  let authorization: string | null = 'sentinel'
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    url = String(input)
     const headers = new Headers(init?.headers as HeadersInit)
     hostKey = headers.get('x-host-key')
-    authorization = headers.get('authorization') ?? ''
+    authorization = headers.get('authorization')
     return Response.json({}, { status: 201 })
   }) as typeof fetch
 
-  const recorded = await emitPlaybackEvent({ guest: 'k'.repeat(32) }, 'skip', 'sp-sun-1', fetcher)
+  const recorded = await emitPlaybackEvent('invited&room', 'skip', 'sp-sun-1', fetcher)
   assert.equal(recorded, true)
-  assert.equal(authorization, 'Bearer ' + 'k'.repeat(32))
+  assert.equal(url, PLAYBACK_EVENTS_PATH + '?room=invited%26room')
+  assert.equal(authorization, null)
   assert.equal(hostKey, null, 'a joined guest never presents a host key')
 })
 
 test('emitPlaybackEvent never throws and reports failures honestly', async () => {
   const serverError = (async () =>
     Response.json({ error: 'boom' }, { status: 500 })) as typeof fetch
-  assert.equal(
-    await emitPlaybackEvent({ guest: 'g'.repeat(32) }, 'play', 't-1', serverError),
-    false,
-  )
+  assert.equal(await emitPlaybackEvent('room', 'play', 't-1', serverError), false)
 
   const networkFailure = (async () => {
     throw new Error('offline')
   }) as typeof fetch
-  assert.equal(
-    await emitPlaybackEvent({ guest: 'g'.repeat(32) }, 'volume', 't-1', networkFailure),
-    false,
-  )
+  assert.equal(await emitPlaybackEvent('room', 'volume', 't-1', networkFailure), false)
 })
 
 test('togglePauseResume pauses playing audio and emits the pause event', async () => {

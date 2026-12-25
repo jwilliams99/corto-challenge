@@ -101,10 +101,46 @@ test('appendDjMention inserts @<djName> affordance cleanly into input text', () 
   assert.equal(appendDjMention('Hey @Steel DJ', 'Steel DJ'), 'Hey @Steel DJ ')
 })
 
+const room = { id: 'room-1', dj: 'Roxy', revision: 1 }
+
+test('a stale chat suggestion never follows a different room or DJ', async () => {
+  for (const latest of [
+    { ...room, dj: 'Luna' },
+    { ...room, id: 'room-2' },
+  ]) {
+    const requests: string[] = []
+    const mockCall = async (path: string, roomId: string) => {
+      assert.equal(roomId, room.id)
+      requests.push(path)
+      if (path === 'party') return { ...latest, revision: 2 }
+      throw Object.assign(new Error('Queue revision conflict'), { status: 409 })
+    }
+    await assert.rejects(queueSuggestionAction(mockCall as never, room, sampleDjMsg.actionCard!))
+    assert.deepEqual(requests, ['party/requests', 'party'])
+  }
+})
+
+test('queueSuggestionAction retries a stale revision once for the same room and DJ', async () => {
+  const revisions: number[] = []
+  const mockCall = async (path: string, roomId: string, body?: { revision: number }) => {
+    assert.equal(roomId, room.id)
+    if (path === 'party') return { ...room, revision: 2 }
+    assert.equal(path, 'party/requests')
+    revisions.push(body!.revision)
+    if (body!.revision !== 2)
+      throw Object.assign(new Error('Queue revision conflict'), { status: 409 })
+    return { ...room, revision: 3, requests: ['sp-sun-1'] }
+  }
+  const result = await queueSuggestionAction(mockCall as never, room, sampleDjMsg.actionCard!)
+  assert.deepEqual(revisions, [1, 2])
+  assert.deepEqual(result.requests, ['sp-sun-1'])
+})
+
 test('queueSuggestionAction queues track through user-confirmed flow via party/requests', async () => {
   let calledPath = ''
   let calledBody: unknown = null
-  const mockCall = async (path: string, _keys: unknown, body: unknown) => {
+  const mockCall = async (path: string, roomId: string, body: unknown) => {
+    assert.equal(roomId, room.id)
     calledPath = path
     calledBody = body
     return { id: 'room-1', current: 'sp-red-1', requests: ['sp-sun-1'], revision: 2 }
@@ -116,22 +152,28 @@ test('queueSuggestionAction queues track through user-confirmed flow via party/r
     reason: 'Perfect vibe',
   }
 
-  const result = await queueSuggestionAction(mockCall as never, { host: 'key' }, card)
+  const result = await queueSuggestionAction(mockCall as never, room, card)
   assert.equal(calledPath, 'party/requests')
-  assert.deepEqual(calledBody, { track: sampleTrack })
+  assert.deepEqual(calledBody, { track: sampleTrack, revision: 1 })
   assert.equal(result.requests[0], 'sp-sun-1')
 })
 
 test('acceptRunningOrderAction queues all tracks through user-confirmed flow', async () => {
   const queuedTracks: string[] = []
-  const mockCall = async (path: string, _keys: unknown, body: { track: RoomTrack }) => {
+  const mockCall = async (
+    path: string,
+    roomId: string,
+    body: { track: RoomTrack; revision: number },
+  ) => {
     assert.equal(path, 'party/requests')
+    assert.equal(roomId, room.id)
+    assert.equal(body.revision, queuedTracks.length + 1)
     queuedTracks.push(body.track.id)
     return {
-      id: 'room-1',
+      ...room,
       current: 'sp-red-1',
       requests: [...queuedTracks],
-      revision: queuedTracks.length,
+      revision: queuedTracks.length + 1,
     }
   }
 
@@ -141,7 +183,7 @@ test('acceptRunningOrderAction queues all tracks through user-confirmed flow', a
     reason: 'Curated flow',
   }
 
-  const result = await acceptRunningOrderAction(mockCall as never, { host: 'key' }, card)
+  const result = await acceptRunningOrderAction(mockCall as never, room, card)
   assert.deepEqual(queuedTracks, ['sp-sun-1', 'sp-night-1'])
   assert.equal(result.requests.length, 2)
 })

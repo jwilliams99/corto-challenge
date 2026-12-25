@@ -97,7 +97,34 @@ test('room track schema accepts resolved real tracks and rejects everything else
   assert.equal(roomTrackSchema.safeParse({ ...resolvedTrack, previewUrl: null }).success, true)
 })
 
+test('room and resolved tracks accept optional artwork only from Spotify image hosts', () => {
+  for (const schema of [roomTrackSchema, resolvedSpotifyTrackSchema]) {
+    for (const albumArtUrl of [
+      'http://i.scdn.co/image/cover',
+      'https://i.scdn.co.example.org/image/cover',
+      'https://user@i.scdn.co/image/cover',
+      'https://i.scdn.co:8080/image/cover',
+      'data:image/png;base64,AAAA',
+      'invalid',
+    ]) {
+      assert.equal(schema.safeParse({ ...resolvedTrack, albumArtUrl }).success, false, albumArtUrl)
+    }
+    for (const albumArtUrl of [
+      null,
+      'https://i.scdn.co/image/cover',
+      'https://mosaic.spotifycdn.com/cover',
+    ]) {
+      assert.equal(schema.parse({ ...resolvedTrack, albumArtUrl }).albumArtUrl, albumArtUrl)
+    }
+  }
+})
+
 test('room and change schemas carry resolved tracks and accept any DJ name', () => {
+  assert.deepEqual(roomSchema.parse({ dj: 'Roxy' }), { dj: 'Roxy' })
+  assert.equal(roomSchema.safeParse({ dj: 'Roxy', current: null }).success, true)
+  assert.equal(changeSchema.safeParse({ track: null }).success, false)
+  assert.equal(updateCurrentSchema.safeParse({ dj: 'Luna', current: null }).success, false)
+  assert.equal(updateCurrentSchema.safeParse({ dj: 'Luna', revision: 2 }).success, true)
   assert.deepEqual(roomSchema.parse({ dj: 'Roxy', current: resolvedTrack }), {
     dj: 'Roxy',
     current: resolvedTrack,
@@ -152,6 +179,8 @@ test('party schema carries resolved track metadata beside queue IDs', () => {
   assert.equal(party.id, 'room-abc')
   assert.equal(party.currentTrack?.title, 'Since U Been Gone')
   assert.equal(party.requestTracks.length, 1)
+  assert.equal(partySchema.safeParse({ ...party, current: null, currentTrack: null }).success, true)
+  assert.equal(partySchema.safeParse({ ...party, current: '' }).success, false)
   assert.equal(
     partySchema.safeParse({
       id: 'room-abc',
@@ -329,7 +358,9 @@ test('centralized domain and protocol constants are exported and match invariant
   assert.equal(shared.MAX_CUSTOM_DJ_PROMPT_LENGTH, 4000)
   assert.equal(shared.MAX_DJ_REASON_LENGTH, 500)
   assert.equal(shared.MAX_HTTP_BODY_BYTES, 16384)
-  assert.equal(shared.PARTY_TTL_MS, 4 * 60 * 60 * 1000)
+  assert.equal(shared.INVITATION_TTL_MS, 4 * 60 * 60 * 1000)
+  assert.equal(shared.PENDING_RECOMMENDATION_TTL_MS, 4 * 60 * 60 * 1000)
+  assert.equal(shared.PARTY_SHARING_TTL_MS, 4 * 60 * 60 * 1000)
   assert.equal(shared.MAX_PENDING_OAUTH_STATES, 1000)
   assert.equal(shared.MAX_ACTIVE_ROOMS_PER_OWNER, 2)
   assert.equal(shared.MAX_TOTAL_ACTIVE_ROOMS, 100)
