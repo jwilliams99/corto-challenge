@@ -1,3 +1,4 @@
+import { trackCompletion } from './continuity.ts'
 // Poll for evidence of uninterrupted progress. A reset after a pause or seek is ambiguous.
 export const PLAYBACK_POLL_MS = 750
 const sampleWindow = 3000
@@ -320,13 +321,17 @@ export function relinked(trackUri: string, raw: unknown): unknown {
  * 2. Relinked copies of the track count as the track itself.
  * 3. If Spotify has moved past this track (autoplay, or a request it already
  *    queued), hand over: completion() stops tracking once the URI changes.
- * 4. Otherwise ask completion() whether the track reached its natural end.
+ * 4. Otherwise check for a natural end: PR #280's trackCompletion() rule
+ *    (proven with the real SDK), or completion()'s stricter evidence.
  */
 export function trackObserver(trackUri: string, options: TrackObserverOptions) {
   let signal: string | undefined
   const ended = completion(trackUri, (reported) => {
     signal = reported
   })
+  // PR #280's rule; b346d4f replaced it with completion() alone, which never
+  // confirmed a natural end with the real SDK, and the queue stopped advancing.
+  const natural = trackCompletion(trackUri)
   let finished = false
   const finish = (alreadyPlayingUri?: string) => {
     if (finished) return
@@ -367,7 +372,7 @@ export function trackObserver(trackUri: string, options: TrackObserverOptions) {
     if (next.advance) {
       record('handover', state)
       finish(next.alreadyPlayingUri)
-    } else if (ended(state, at, via)) {
+    } else if (natural(state, at) || ended(state, at, via)) {
       record('finished', state)
       finish()
     } else record('waiting', state)

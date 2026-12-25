@@ -1234,9 +1234,10 @@ try {
       duration: 205000,
       track_window: { current_track: { uri: 'spotify:track:sp-road-1' } },
     }
-    player.emit('player_state_changed', { ...state, paused: false, position: 204900 })
+    // A seek back to zero mid-song is not the end. (A pause at zero within a
+    // second of the predicted end is: PR #280's rule, which real Spotify needs.)
+    player.emit('player_state_changed', { ...state, paused: false, position: 150000 })
     player.emit('player_state_changed', { ...state, paused: true, position: 0 })
-    // A reset by itself might be a seek. Progress and a separate poll confirm a finish.
     const start = performance.now()
     for (const position of [202500, 203300, 204100, 204900]) {
       await new Promise((resolve) =>
@@ -1251,7 +1252,7 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 100))
   })
   assert.equal(await hostPage.locator('.hero h1').innerText(), 'Open Highway')
-  assert.equal(playRequests, playsBeforeFinish, 'a lone reset must not advance playback')
+  assert.equal(playRequests, playsBeforeFinish, 'a mid-song reset must not advance playback')
   await hostPage.evaluate(() => {
     const player = window.__encorePlayer
     player.state = { ...player.state, paused: true, position: 0 }

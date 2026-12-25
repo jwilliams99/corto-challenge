@@ -626,3 +626,36 @@ test('the track observer reports each observation and its outcome when traced', 
     ],
   )
 })
+
+// PR #280 (961ddaa) advanced the queue with trackCompletion(); b346d4f swapped
+// it for completion() alone, which needs dense, regular polls and never
+// confirmed a natural end with the real SDK. These cases fail without it.
+test('the track observer finishes from sparse real-SDK evidence, as PR #280 did', () => {
+  // Only the SDK's own events: playing from the start, then paused at zero.
+  const events = observe()
+  events.check(playing(0), 'event', 1000)
+  events.check(playing(0, true), 'event', 54100)
+  assert.deepEqual(events.finishes, [undefined], 'start and end events alone')
+  // Throttled background-tab polls, one every few seconds.
+  const throttled = observe()
+  for (const at of [40000, 44000, 48000, 52000]) throttled.check(playing(at), 'poll', at)
+  throttled.check(playing(0, true), 'poll', 53400)
+  assert.deepEqual(throttled.finishes, [undefined], 'throttled polls')
+  // Position held at the duration while paused also counts.
+  const held = observe()
+  held.check(playing(52000), 'poll', 52000)
+  held.check(playing(53000, true), 'event', 53050)
+  assert.deepEqual(held.finishes, [undefined], 'paused at the duration')
+})
+
+test('the track observer does not mistake a mid-song pause or an early stop for the end', () => {
+  const paused = observe()
+  paused.check(playing(10000), 'poll', 10000)
+  paused.check(playing(10500, true), 'event', 10500)
+  paused.check(playing(10500, true), 'poll', 60000)
+  assert.deepEqual(paused.finishes, [], 'mid-song pause')
+  const early = observe()
+  early.check(playing(10000), 'poll', 10000)
+  early.check(playing(0, true), 'event', 11000)
+  assert.deepEqual(early.finishes, [], 'reset to zero long before the predicted end')
+})
