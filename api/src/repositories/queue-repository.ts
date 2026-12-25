@@ -19,6 +19,20 @@ export type AddTrackResult = {
   requests: string[]
 }
 
+type RemovalOptions = { addedBy?: string; revision?: number }
+
+function checkRevision(current: number, expected?: number) {
+  if (expected !== undefined && current !== expected) {
+    throw Object.assign(new Error('Queue revision conflict'), { statusCode: 409 })
+  }
+}
+
+function checkWithdrawal(removed: boolean, addedBy?: string) {
+  if (!removed && addedBy !== undefined) {
+    throw Object.assign(new Error('Only your own requests can be withdrawn'), { statusCode: 403 })
+  }
+}
+
 export interface QueueRepository {
   getRequests(roomId: string, dj?: string): Promise<string[]>
   addTrack(
@@ -33,6 +47,7 @@ export interface QueueRepository {
     roomId: string,
     trackId: string,
     dj?: string,
+    options?: RemovalOptions,
   ): Promise<{ removed: boolean; revision: number; requests: string[] }>
   moveTrack(
     roomId: string,
@@ -51,36 +66,20 @@ export class KnexQueueRepository implements QueueRepository {
     this.db = db
   }
 
-  private async getRequestsTrx(
-    trx: Knex.Transaction,
-    roomId: string,
-    dj?: string,
-  ): Promise<string[]> {
+  private async getRequestsTrx(trx: Knex, roomId: string, dj?: string): Promise<string[]> {
     let query = trx('queue_items')
       .where({ room_id: roomId })
       .orderBy('position', 'asc')
       .orderBy('created_at', 'asc')
       .orderBy('id', 'asc')
       .select('track_id')
-    if (dj !== undefined) {
-      query = query.andWhere((b) => b.where({ dj }).orWhereNull('dj'))
-    }
+    if (dj !== undefined) query = query.andWhere({ dj })
     const rows = await query
     return rows.map((r) => String(r.track_id))
   }
 
   async getRequests(roomId: string, dj?: string): Promise<string[]> {
-    let query = this.db('queue_items')
-      .where({ room_id: roomId })
-      .orderBy('position', 'asc')
-      .orderBy('created_at', 'asc')
-      .orderBy('id', 'asc')
-      .select('track_id')
-    if (dj !== undefined) {
-      query = query.andWhere((b) => b.where({ dj }).orWhereNull('dj'))
-    }
-    const rows = await query
-    return rows.map((r) => String(r.track_id))
+    return this.getRequestsTrx(this.db, roomId, dj)
   }
 
   async addTrack(
@@ -96,35 +95,19 @@ export class KnexQueueRepository implements QueueRepository {
       if (!room) throw new Error('Room not found')
 
       const currentRevision = Number(room.revision)
-      if (expectedRevision !== undefined && currentRevision !== expectedRevision) {
-        const err = new Error('Queue revision conflict')
-        ;(err as Error & { statusCode: number }).statusCode = 409
-        throw err
-      }
+      checkRevision(currentRevision, expectedRevision)
 
-      // Suppress duplicate if track is currently playing
-      if (String(room.current_track) === trackId) {
-        const requests = await this.getRequestsTrx(trx, roomId, dj)
-        return { queued: false, revision: currentRevision, requests }
-      }
-
-      // Suppress duplicate if track is already in queue
-      let existingQuery = trx('queue_items').where({ room_id: roomId, track_id: trackId })
-      if (dj !== undefined) {
-        existingQuery = existingQuery.andWhere((b) => b.where({ dj }).orWhereNull('dj'))
-      }
-      const existing = await existingQuery.first()
-      if (existing) {
+      dj ??= String(room.dj)
+      if (room.current_track === trackId) {
         const requests = await this.getRequestsTrx(trx, roomId, dj)
         return { queued: false, revision: currentRevision, requests }
       }
 
       // Determine next position sequentially under lock
-      let maxPosQuery = trx('queue_items').where({ room_id: roomId })
-      if (dj !== undefined) {
-        maxPosQuery = maxPosQuery.andWhere((b) => b.where({ dj }).orWhereNull('dj'))
-      }
-      const maxPosRow = await maxPosQuery.max('position as maxPos').first()
+      const maxPosRow = await trx('queue_items')
+        .where({ room_id: roomId, dj })
+        .max('position as maxPos')
+        .first()
       const nextPos = (Number(maxPosRow?.maxPos) || 0) + 1
 
       const id = randomBytes(16).toString('base64url')
@@ -134,10 +117,10 @@ export class KnexQueueRepository implements QueueRepository {
           room_id: roomId,
           track_id: trackId,
           added_by: addedBy ?? null,
-          dj: dj ?? null,
+          dj,
           position: nextPos,
         })
-        .onConflict(['room_id', 'track_id'])
+        .onConflict(['room_id', 'dj', 'track_id'])
         .ignore()
         .returning('id')
 
@@ -163,9 +146,7 @@ export class KnexQueueRepository implements QueueRepository {
 
   async popTrack(roomId: string, trackId: string, dj?: string): Promise<string[]> {
     let query = this.db('queue_items').where({ room_id: roomId, track_id: trackId })
-    if (dj !== undefined) {
-      query = query.andWhere((b) => b.where({ dj }).orWhereNull('dj'))
-    }
+    if (dj !== undefined) query = query.andWhere({ dj })
     await query.delete()
     return this.getRequests(roomId, dj)
   }
@@ -174,17 +155,19 @@ export class KnexQueueRepository implements QueueRepository {
     roomId: string,
     trackId: string,
     dj?: string,
+    { addedBy, revision }: RemovalOptions = {},
   ): Promise<{ removed: boolean; revision: number; requests: string[] }> {
     return this.db.transaction(async (trx) => {
       const room = await trx('rooms').where({ id: roomId }).forUpdate().first()
       if (!room) throw new Error('Room not found')
 
-      let query = trx('queue_items').where({ room_id: roomId, track_id: trackId })
-      if (dj !== undefined) {
-        query = query.andWhere((b) => b.where({ dj }).orWhereNull('dj'))
-      }
-      const count = await query.delete()
       const currentRevision = Number(room.revision)
+      checkRevision(currentRevision, revision)
+      dj ??= String(room.dj)
+      const entry = trx('queue_items').where({ room_id: roomId, track_id: trackId, dj })
+      if (addedBy !== undefined) entry.andWhere({ added_by: addedBy })
+      const count = await entry.delete()
+      checkWithdrawal(count > 0, addedBy)
       if (count === 0) {
         const requests = await this.getRequestsTrx(trx, roomId, dj)
         return { removed: false, revision: currentRevision, requests }
@@ -215,19 +198,15 @@ export class KnexQueueRepository implements QueueRepository {
       if (!room) throw new Error('Room not found')
 
       const currentRevision = Number(room.revision)
-      if (expectedRevision !== undefined && currentRevision !== expectedRevision) {
-        const err = new Error('Queue revision conflict')
-        ;(err as Error & { statusCode: number }).statusCode = 409
-        throw err
-      }
+      checkRevision(currentRevision, expectedRevision)
 
-      const rows = await trx('queue_items')
-        .where({ room_id: roomId })
+      dj ??= String(room.dj)
+      const scopedRows = await trx('queue_items')
+        .where({ room_id: roomId, dj })
         .orderBy('position', 'asc')
         .orderBy('created_at', 'asc')
         .orderBy('id', 'asc')
-        .select('track_id', 'position', 'dj')
-      const scopedRows = dj !== undefined ? rows.filter((r) => r.dj === null || r.dj === dj) : rows
+        .select('id', 'track_id', 'position')
       const beforeIds = scopedRows.map((r) => String(r.track_id))
       const nextIds = moveRequest(beforeIds, trackId, beforeTrackId)
       if (!nextIds || nextIds === beforeIds) {
@@ -238,9 +217,7 @@ export class KnexQueueRepository implements QueueRepository {
       for (const row of scopedRows) {
         const position = positions.get(String(row.track_id))
         if (position !== undefined && position !== Number(row.position)) {
-          await trx('queue_items')
-            .where({ room_id: roomId, track_id: row.track_id })
-            .update({ position })
+          await trx('queue_items').where({ id: row.id }).update({ position })
         }
       }
 
@@ -286,13 +263,10 @@ export class InMemoryQueueRepository implements QueueRepository {
   ): Promise<AddTrackResult> {
     const room = this.roomRepo ? await this.roomRepo.findById(roomId) : null
     const currentRev = room ? room.revision : 1
-    if (expectedRevision !== undefined && currentRev !== expectedRevision) {
-      const err = new Error('Queue revision conflict')
-      ;(err as Error & { statusCode: number }).statusCode = 409
-      throw err
-    }
+    checkRevision(currentRev, expectedRevision)
 
-    if (room && String(room.currentTrack) === trackId) {
+    dj ??= room?.dj
+    if (room?.currentTrack === trackId) {
       const requests = await this.getRequests(roomId, dj)
       return { queued: false, revision: currentRev, requests }
     }
@@ -340,13 +314,20 @@ export class InMemoryQueueRepository implements QueueRepository {
     roomId: string,
     trackId: string,
     dj?: string,
+    { addedBy, revision }: RemovalOptions = {},
   ): Promise<{ removed: boolean; revision: number; requests: string[] }> {
+    const room = await this.roomRepo?.findById(roomId)
+    const currentRev = room?.revision ?? 1
+    checkRevision(currentRev, revision)
+    dj ??= room?.dj
     const list = this.items.get(roomId) ?? []
-    const room = this.roomRepo ? await this.roomRepo.findById(roomId) : null
-    const currentRev = room ? room.revision : 1
     const idx = list.findIndex(
-      (i) => i.trackId === trackId && (dj === undefined || i.dj === null || i.dj === dj),
+      (i) =>
+        i.trackId === trackId &&
+        (dj === undefined || i.dj === null || i.dj === dj) &&
+        (addedBy === undefined || i.addedBy === addedBy),
     )
+    checkWithdrawal(idx !== -1, addedBy)
     if (idx === -1) {
       return { removed: false, revision: currentRev, requests: await this.getRequests(roomId, dj) }
     }
@@ -368,11 +349,7 @@ export class InMemoryQueueRepository implements QueueRepository {
   ): Promise<{ moved: boolean; revision: number; requests: string[] }> {
     const room = this.roomRepo ? await this.roomRepo.findById(roomId) : null
     const currentRev = room ? room.revision : 1
-    if (expectedRevision !== undefined && currentRev !== expectedRevision) {
-      const err = new Error('Queue revision conflict')
-      ;(err as Error & { statusCode: number }).statusCode = 409
-      throw err
-    }
+    checkRevision(currentRev, expectedRevision)
 
     const beforeIds = await this.getRequests(roomId, dj)
     const nextIds = moveRequest(beforeIds, trackId, beforeTrackId)
@@ -381,9 +358,11 @@ export class InMemoryQueueRepository implements QueueRepository {
     }
 
     const items = this.items.get(roomId) ?? []
-    const byId = new Map(items.map((i) => [i.trackId, i]))
+    const inScope = (item: QueueItemRecord) =>
+      dj === undefined || item.dj === null || item.dj === dj
+    const byId = new Map(items.filter(inScope).map((i) => [i.trackId, i]))
     const reordered = nextIds.map((id, i) => ({ ...byId.get(id)!, position: i + 1 }))
-    this.items.set(roomId, reordered)
+    this.items.set(roomId, [...items.filter((item) => !inScope(item)), ...reordered])
 
     let nextRev = currentRev + 1
     if (this.roomRepo) {

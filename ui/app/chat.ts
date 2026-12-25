@@ -6,6 +6,7 @@ import {
   type DjChatMessage,
   type Party,
 } from '@encore/contracts'
+import { addRequest, type QueueTarget, type RoomApiCall } from './transport.ts'
 
 export type ChatConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
 
@@ -49,27 +50,20 @@ export function appendDjMention(text: string, djName: string): string {
   return `${text} ${mention} `
 }
 
-export type ChatApiCall<K = unknown> = <T>(
-  path: string,
-  keys?: K,
-  body?: object,
-  method?: string,
-) => Promise<T>
-
-export async function queueSuggestionAction<K>(
-  callApi: ChatApiCall<K>,
-  keys: K | undefined,
+export async function queueSuggestionAction(
+  callApi: RoomApiCall,
+  room: QueueTarget,
   actionCard: DjChatActionCard,
 ): Promise<Party> {
   if (actionCard.type !== 'queue_suggestion') {
     throw new Error('Action card is not a queue suggestion')
   }
-  return callApi<Party>('party/requests', keys, { track: actionCard.track })
+  return addRequest(callApi, room, actionCard.track)
 }
 
-export async function acceptRunningOrderAction<K>(
-  callApi: ChatApiCall<K>,
-  keys: K | undefined,
+export async function acceptRunningOrderAction(
+  callApi: RoomApiCall,
+  room: QueueTarget,
   actionCard: DjChatActionCard,
 ): Promise<Party> {
   if (actionCard.type !== 'running_order') {
@@ -77,7 +71,7 @@ export async function acceptRunningOrderAction<K>(
   }
   let latestParty: Party | null = null
   for (const track of actionCard.tracks) {
-    latestParty = await callApi<Party>('party/requests', keys, { track })
+    latestParty = await addRequest(callApi, latestParty ?? room, track)
   }
   if (!latestParty) {
     throw new Error('No tracks to queue in running order')
@@ -107,7 +101,6 @@ export class ChatClient {
   private typingClearTimer: ReturnType<typeof setTimeout> | null = null
   private reconnectDelay: number
   private readonly maxReconnectDelay: number
-  private djName: string
 
   private readonly options: ChatClientOptions
 
@@ -115,11 +108,6 @@ export class ChatClient {
     this.options = options
     this.reconnectDelay = options.reconnectDelayMs ?? 1000
     this.maxReconnectDelay = options.maxReconnectDelayMs ?? 10000
-    this.djName = options.djName
-  }
-
-  setDjName(name: string) {
-    this.djName = name
   }
 
   getStatus(): ChatConnectionStatus {
@@ -252,7 +240,7 @@ export class ChatClient {
 
     const addressed = isDjAddressed({
       text: trimmed,
-      djName: this.djName,
+      djName: this.options.djName,
       humansPresent: this.humansPresent,
     })
     if (addressed) {

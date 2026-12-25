@@ -100,7 +100,6 @@ test('KnexPlaybackEventRepository records, scopes, prunes and cascades playback 
       dj: 'Roxy',
       currentTrack: 'sp-red-1',
       revision: 1,
-      expiresAt: Date.now() + 3600000,
     })
 
     const recorded = await repo.recordEvent({

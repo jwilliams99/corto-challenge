@@ -27,15 +27,16 @@ function buildRecord(
   track: RoomTrack,
   source: RoomTrackSource,
   addedBy: string | null,
-  createdAt: string,
+  existing?: RoomTrackRecord,
 ): RoomTrackRecord {
   return {
     ...track,
+    albumArtUrl: track.albumArtUrl ?? existing?.albumArtUrl,
     previewUrl: track.previewUrl ?? null,
     genre: track.genre ?? null,
     source,
     addedBy,
-    createdAt,
+    createdAt: existing?.createdAt ?? new Date().toISOString(),
   }
 }
 
@@ -46,6 +47,7 @@ function mapRoomTrackRow(row: Record<string, unknown>): RoomTrackRecord {
     uri: String(row.uri),
     title: String(row.title),
     artist: String(row.artist),
+    ...(row.album_art_url == null ? {} : { albumArtUrl: String(row.album_art_url) }),
     previewUrl: row.preview_url == null ? null : String(row.preview_url),
     ...(row.duration_ms == null ? {} : { durationMs: Number(row.duration_ms) }),
     genre: row.genre == null ? null : String(row.genre),
@@ -79,6 +81,7 @@ export class KnexRoomTrackRepository implements RoomTrackRepository {
         uri: track.uri,
         title: track.title,
         artist: track.artist,
+        album_art_url: track.albumArtUrl ?? null,
         preview_url: track.previewUrl ?? null,
         duration_ms: track.durationMs ?? null,
         genre: track.genre ?? null,
@@ -91,6 +94,7 @@ export class KnexRoomTrackRepository implements RoomTrackRepository {
         'uri',
         'title',
         'artist',
+        ...(track.albumArtUrl ? ['album_art_url'] : []),
         'preview_url',
         'duration_ms',
         'genre',
@@ -115,7 +119,7 @@ export class KnexRoomTrackRepository implements RoomTrackRepository {
 }
 
 export class InMemoryRoomTrackRepository implements RoomTrackRepository {
-  // Keyed by room + track. Entries for rooms evicted by quota/TTL sweeps may
+  // Keyed by room + track. Entries for rooms evicted by quota may
   // orphan here; acceptable for the in-memory stack since DELETE /api/party
   // calls deleteByRoom explicitly.
   private readonly entries = new Map<string, RoomTrackRecord>()
@@ -131,13 +135,7 @@ export class InMemoryRoomTrackRepository implements RoomTrackRepository {
     addedBy?: string | null,
   ): Promise<RoomTrackRecord> {
     const key = this.key(roomId, track.id)
-    const existing = this.entries.get(key)
-    const record = buildRecord(
-      track,
-      source,
-      addedBy ?? null,
-      existing?.createdAt ?? new Date().toISOString(),
-    )
+    const record = buildRecord(track, source, addedBy ?? null, this.entries.get(key))
     this.entries.set(key, record)
     return record
   }
@@ -173,7 +171,20 @@ export const toRoomTrack = (record: RoomTrackRecord): RoomTrack => ({
   uri: record.uri,
   title: record.title,
   artist: record.artist,
+  ...(record.albumArtUrl ? { albumArtUrl: record.albumArtUrl } : {}),
   previewUrl: record.previewUrl ?? null,
   ...(record.durationMs === undefined ? {} : { durationMs: record.durationMs }),
   genre: record.genre ?? null,
 })
+
+// Track metadata belongs to the room, but an unplayed request belongs to its DJ.
+export function tracksForDj(
+  records: readonly RoomTrackRecord[],
+  requests: readonly string[],
+  currentId: string | null,
+): RoomTrack[] {
+  const active = new Set(requests)
+  return records
+    .filter((track) => track.source !== 'request' || track.id === currentId || active.has(track.id))
+    .map(toRoomTrack)
+}

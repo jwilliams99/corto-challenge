@@ -21,7 +21,7 @@ export type RecommendationInput = {
   djPrompt?: string | null
   candidates: readonly RoomTrack[]
   requests: readonly string[]
-  currentId: string
+  currentId: string | null
   currentTrack?: { id?: string; title: string; artist: string; genre?: string | null }
   evidence: readonly Evidence[]
   genreHistory?: readonly string[]
@@ -40,7 +40,7 @@ export function fallbackRecommendation(
     input.djStyle ?? '',
     input.candidates,
     input.requests,
-    input.currentId,
+    input.currentId ?? undefined,
   )
   if (!next) throw new Error('No playable candidate available')
   return {
@@ -126,7 +126,9 @@ export async function recommendNext(
           artist: input.currentTrack.artist,
           genre: input.currentTrack.genre ?? null,
         }
-      : { id: input.currentId },
+      : input.currentId
+        ? { id: input.currentId }
+        : null,
     genreHistory: input.genreHistory ?? [],
     requestedTrackIds: input.requests.filter((id) => candidateIds.has(id)),
     evidence: input.evidence.map((item) => ({

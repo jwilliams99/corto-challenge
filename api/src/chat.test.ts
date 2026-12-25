@@ -1,5 +1,6 @@
 import { startServer } from './server.ts'
 import { KnexRoomTrackRepository } from './repositories/room-track-repository.ts'
+import { KnexQueueRepository } from './repositories/queue-repository.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -26,11 +27,8 @@ import {
 } from './repositories/session-repository.ts'
 import { InMemoryRoomRepository, KnexRoomRepository } from './repositories/room-repository.ts'
 import {
-  InMemoryInvitationRepository,
-  KnexInvitationRepository,
-} from './repositories/invitation-repository.ts'
-import {
   InMemoryChatMessageRepository,
+  KnexChatMessageRepository,
   type ChatMessageRepository,
 } from './repositories/chat-message-repository.ts'
 import { createDb, createDbConfig, getDb, closeDb } from './db/connection.ts'
@@ -135,11 +133,17 @@ function buildClient(ws: WebSocket): Client {
   return client
 }
 
-function openChat(port: number, roomId: string | null, cookie?: string): Promise<Client> {
+function openChat(
+  port: number,
+  roomId: string | null,
+  cookie?: string,
+  origin?: string,
+): Promise<Client> {
   return new Promise((resolve, reject) => {
     const query = roomId === null ? '' : `?room=${encodeURIComponent(roomId)}`
     const ws = new WebSocket(`ws://127.0.0.1:${port}${CHAT_PATH}${query}`, {
       headers: cookie ? { cookie } : undefined,
+      origin,
     })
     ws.on('open', () => resolve(buildClient(ws)))
     ws.on('unexpected-response', (_req, res) => {
@@ -149,6 +153,12 @@ function openChat(port: number, roomId: string | null, cookie?: string): Promise
     })
     ws.on('error', reject)
   })
+}
+
+async function expectPolicyClose(client: Client) {
+  const outcome = await Promise.race([client.closed, client.waitForMessage()])
+  assert.ok('code' in outcome && outcome.code === 1008)
+  assert.deepEqual(client.messages, [])
 }
 
 async function expectUpgradeStatus(
@@ -180,7 +190,7 @@ function setupChatHub(options: HubOptions = {}) {
   const accountRepo = new InMemoryAccountRepository()
   const sessionRepo = new InMemorySessionRepository(accountRepo)
   const roomRepo = new InMemoryRoomRepository()
-  const invitationRepo = new InMemoryInvitationRepository()
+  const invitationRepo = roomRepo.invitations
   const auth = createAuth({
     clientId: 'cid',
     redirectUri: 'http://app.test/api/auth/spotify/callback',
@@ -191,7 +201,6 @@ function setupChatHub(options: HubOptions = {}) {
   const chat = createPartyChat({
     auth,
     roomRepo,
-    invitationRepo,
     clock,
     ...(options.presenceGraceMs === undefined ? {} : { presenceGraceMs: options.presenceGraceMs }),
     ...(options.rateLimitPerMinute === undefined
@@ -243,22 +252,22 @@ async function withChatServer<T>(
     return { cookie: `encore_session=${key}`, account: { id: account.id, name: account.name } }
   }
   const createRoom = async (ownerId: string, memberIds: string[], id?: string) => {
-    const room = await hub.roomRepo.create(
-      {
-        ...(id ? { id } : {}),
-        ownerId,
-        hostKey: randomBytes(12).toString('base64url'),
-        guestKey: randomBytes(12).toString('base64url'),
-        dj: 'Roxy',
-        currentTrack: 'sp-1',
-        revision: 1,
-        expiresAt: hub.now() + 3_600_000,
-      },
-      { now: hub.now() },
+    const guestKey = randomBytes(12).toString('base64url')
+    const room = await hub.roomRepo.create({
+      ...(id ? { id } : {}),
+      ownerId,
+      hostKey: randomBytes(12).toString('base64url'),
+      guestKey,
+      dj: 'Roxy',
+      currentTrack: null,
+    })
+    const invite = await hub.invitationRepo.createInvitation(
+      room.id,
+      guestKey,
+      hub.now() + 1_800_000,
     )
-    await hub.invitationRepo.recordMembership(room.id, ownerId, 'host')
     for (const memberId of memberIds) {
-      await hub.invitationRepo.recordMembership(room.id, memberId, 'guest')
+      await hub.invitationRepo.recordMembership(room.id, memberId, 'guest', invite.id)
     }
     return room.id
   }
@@ -322,7 +331,7 @@ test('party chat relays human and DJ messages to every member and the DJ pipelin
         assert.deepEqual(djMessage.mentions, ['Guest'])
       }
 
-      // DJ relay to an unknown or expired room is refused honestly.
+      // DJ relay to an unknown room is refused.
       assert.equal(await hub.chat.sendDjMessage('room-not-here', { text: 'hello' }), false)
     } finally {
       hostClient.ws.terminate()
@@ -331,7 +340,7 @@ test('party chat relays human and DJ messages to every member and the DJ pipelin
   })
 })
 
-test('party chat rejects unauthenticated, unknown-room, expired-room and non-member upgrades', async () => {
+test('party chat rejects unauthenticated, unknown-room, closed-room and non-member upgrades', async () => {
   await withChatServer({}, async ({ port, hub, signIn, createRoom }) => {
     const host = await signIn('Host')
     const stranger = await signIn('Stranger')
@@ -340,6 +349,7 @@ test('party chat rejects unauthenticated, unknown-room, expired-room and non-mem
     // Negative authorisation: no session cookie and a bogus cookie are 401.
     await expectUpgradeStatus(port, roomId, undefined, 401)
     await expectUpgradeStatus(port, roomId, 'encore_session=not-a-real-key', 401)
+    await assert.rejects(openChat(port, roomId, host.cookie, 'https://other.test'), { status: 403 })
 
     // Room binding: a missing room parameter is 400; unknown rooms are 404.
     await expectUpgradeStatus(port, null, host.cookie, 400)
@@ -349,28 +359,104 @@ test('party chat rejects unauthenticated, unknown-room, expired-room and non-mem
     // never grants room access.
     await expectUpgradeStatus(port, roomId, stranger.cookie, 403)
 
-    // Expired rooms are gone: findById with the clock rejects them as 404.
-    const expiredRoom = await hub.roomRepo.create(
-      {
-        id: 'room-expired',
-        ownerId: host.account.id,
-        hostKey: 'hk-expired',
-        guestKey: 'gk-expired',
-        dj: 'Roxy',
-        currentTrack: 'sp-1',
-        revision: 1,
-        expiresAt: hub.now() - 1000,
-      },
-      { now: hub.now() },
-    )
-    await hub.invitationRepo.recordMembership(expiredRoom.id, host.account.id, 'host')
-    await expectUpgradeStatus(port, expiredRoom.id, host.cookie, 404)
+    const closedRoom = await createRoom(host.account.id, [])
+    await hub.roomRepo.delete(closedRoom)
+    await expectUpgradeStatus(port, closedRoom, host.cookie, 404)
 
     // Positive control: the member still connects after all rejections.
     const client = await openChat(port, roomId, host.cookie)
     await client.waitForPresence(1)
     client.ws.terminate()
   })
+})
+
+test('revoked or expired guests lose live chat and cannot reconnect with a saved room ID', async () => {
+  for (const revoke of [true, false]) {
+    const chatMessageRepo = new InMemoryChatMessageRepository()
+    await withChatServer({ chatMessageRepo }, async ({ port, hub, signIn, createRoom }) => {
+      const host = await signIn('Host')
+      const guest = await signIn('Guest')
+      const id = await createRoom(host.account.id, [guest.account.id])
+      const client = await openChat(port, id, guest.cookie)
+      await client.waitForPresence(1)
+      if (revoke) await hub.invitationRepo.revokeByRoom(id)
+      else hub.advance(1_800_000)
+      await expectUpgradeStatus(port, id, guest.cookie, 403)
+      client.send('not allowed')
+      await hub.chat.sendDjMessage(id, { text: 'current members only' })
+      await expectPolicyClose(client)
+      assert.deepEqual(
+        (await chatMessageRepo.findByRoom(id)).map((m) => m.sender),
+        ['dj'],
+      )
+    })
+  }
+})
+
+test('a previous connection cannot inherit a replacement invitation or survive logout', async () => {
+  await withChatServer({}, async ({ port, hub, signIn, createRoom }) => {
+    const host = await signIn('Host')
+    const guest = await signIn('Guest')
+    const id = await createRoom(host.account.id, [guest.account.id])
+    const original = await openChat(port, id, guest.cookie)
+    await original.waitForPresence(1)
+    await hub.invitationRepo.revokeByRoom(id)
+    const fresh = await hub.invitationRepo.createInvitation(id, 'replacement', hub.now() + 60_000)
+    await hub.invitationRepo.recordMembership(id, guest.account.id, 'guest', fresh.id)
+    await hub.chat.sendDjMessage(id, { text: 'fresh admission only' })
+    await expectPolicyClose(original)
+
+    const current = await openChat(port, id, guest.cookie)
+    await current.waitForPresence(1)
+    await hub.sessionRepo.delete(guest.cookie.slice('encore_session='.length))
+    await hub.chat.sendDjMessage(id, { text: 'signed in only' })
+    await expectPolicyClose(current)
+  })
+})
+
+test('chat checks admission again when delayed history is ready for replay', async () => {
+  let deliver!: (messages: DjChatMessage[]) => void
+  const history = new Promise<DjChatMessage[]>((resolve) => {
+    deliver = resolve
+  })
+  const repo = new InMemoryChatMessageRepository()
+  repo.findByRoom = () => history
+  await withChatServer({ chatMessageRepo: repo }, async ({ port, hub, signIn, createRoom }) => {
+    const host = await signIn('Host')
+    const guest = await signIn('Guest')
+    const roomId = await createRoom(host.account.id, [guest.account.id])
+    const client = await openChat(port, roomId, guest.cookie)
+    await client.waitForPresence(1)
+    await hub.invitationRepo.revokeByRoom(roomId)
+    deliver([
+      {
+        id: 'historic',
+        roomId,
+        sender: 'dj',
+        senderId: 'Roxy',
+        senderName: 'Roxy',
+        text: 'members only',
+        mentions: [],
+        createdAt: new Date(hub.now()).toISOString(),
+      },
+    ])
+    await expectPolicyClose(client)
+  })
+})
+
+test('closed rooms and expired sessions stop live senders', async () => {
+  for (const close of [true, false]) {
+    await withChatServer({}, async ({ port, hub, signIn, createRoom }) => {
+      const host = await signIn('Host')
+      const id = await createRoom(host.account.id, [])
+      const client = await openChat(port, id, host.cookie)
+      await client.waitForPresence(1)
+      if (close) await hub.roomRepo.delete(id)
+      else hub.advance(3_600_000)
+      client.send('no longer authorised')
+      await expectPolicyClose(client)
+    })
+  }
 })
 
 test('party chat keeps room channels isolated with no cross-room scope leak', async () => {
@@ -621,6 +707,23 @@ test('party chat disconnects and reconnects cleanly with relay intact', async ()
   })
 })
 
+test('a delayed DJ reply is not relabelled or saved after a DJ switch', async () => {
+  const chatMessageRepo = new InMemoryChatMessageRepository()
+  await withChatServer({ chatMessageRepo }, async ({ hub, signIn, createRoom }) => {
+    const host = await signIn('Host')
+    const room = await createRoom(host.account.id, [])
+    const late = { dj: 'Roxy', text: 'Old reply' }
+    await hub.roomRepo.updateCurrentTrack(room, undefined, 'Luna', 1)
+    assert.equal(await hub.chat.sendDjMessage(room, late), false)
+    assert.deepEqual(await chatMessageRepo.findByRoom(room), [])
+    assert.equal(await hub.chat.sendDjMessage(room, { dj: 'Luna', text: 'New reply' }), true)
+    assert.deepEqual(
+      (await chatMessageRepo.findByRoom(room)).map((msg) => msg.dj),
+      ['Luna'],
+    )
+  })
+})
+
 test('party chat binds to persisted Postgres rooms, memberships and hashed session keys', async () => {
   // Isolated schema (the migrations.test.ts pattern) keeps this suite
   // independent of concurrent migrate.latest() calls and leaves no residue.
@@ -632,7 +735,6 @@ test('party chat binds to persisted Postgres rooms, memberships and hashed sessi
   const accountRepo = new KnexAccountRepository(testDb)
   const sessionRepo = new KnexSessionRepository(testDb)
   const roomRepo = new KnexRoomRepository(testDb)
-  const invitationRepo = new KnexInvitationRepository(testDb)
   const env = { ...process.env }
   Object.assign(process.env, {
     OPENROUTER_API_KEY: 'stub',
@@ -646,7 +748,8 @@ test('party chat binds to persisted Postgres rooms, memberships and hashed sessi
     { type: 'running_order', tracks: [{ id: 'sp-2' }, { id: 'sp-1' }] },
     { type: 'queue_suggestion', title: 'New', artist: 'Band' },
   ]
-  globalThis.fetch = async (url) => {
+  const modelRequests: string[] = []
+  globalThis.fetch = async (url, init) => {
     if (String(url).startsWith('https://accounts.spotify.com/'))
       return Response.json({ access_token: 'stub' })
     if (String(url).startsWith('https://api.spotify.com/'))
@@ -663,6 +766,7 @@ test('party chat binds to persisted Postgres rooms, memberships and hashed sessi
           ],
         },
       })
+    modelRequests.push(String(init?.body))
     const adaptation = actions.shift()
     return adaptation
       ? Response.json({
@@ -714,14 +818,35 @@ test('party chat binds to persisted Postgres rooms, memberships and hashed sessi
       dj: 'Roxy',
       currentTrack: 'sp-1',
       revision: 1,
-      expiresAt: now + 3_600_000,
     })
-    await invitationRepo.recordMembership(room.id, host.id, 'host')
-
     // Positive authorisation against persisted rooms and memberships.
     const hostClient = await openChat(port, room.id, `encore_session=${hostKey}`)
     await hostClient.waitForPresence(1)
     const tracks = new KnexRoomTrackRepository(testDb)
+    await new KnexChatMessageRepository(testDb).create({
+      id: 'luna-only',
+      roomId: room.id,
+      dj: 'Luna',
+      sender: 'human',
+      senderId: host.id,
+      senderName: host.name,
+      text: 'Luna conversation only',
+      mentions: [],
+      createdAt: new Date(now).toISOString(),
+    })
+    await tracks.upsert(
+      room.id,
+      {
+        id: 'sp-other',
+        title: 'Luna only',
+        artist: 'Band',
+        provider: 'spotify',
+        uri: 'spotify:track:sp-other',
+      },
+      'request',
+      host.id,
+    )
+    await new KnexQueueRepository(testDb).addTrack(room.id, 'sp-other', host.id, undefined, 'Luna')
     for (const [id, title] of [
       ['sp-1', 'First'],
       ['sp-2', 'Next'],
@@ -749,6 +874,8 @@ test('party chat binds to persisted Postgres rooms, memberships and hashed sessi
         for (const field of ['source', 'addedBy', 'createdAt']) assert.ok(!(field in track))
     }
     const echoed = await hostClient.waitForMessage((m) => m.sender === 'human')
+    assert.equal(modelRequests.length, 4)
+    assert.doesNotMatch(modelRequests.join(' '), /Luna conversation only/)
     assert.equal(echoed.roomId, room.id)
     assert.equal(echoed.senderName, 'Chat Host')
     hostClient.ws.terminate()

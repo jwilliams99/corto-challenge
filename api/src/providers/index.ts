@@ -4,6 +4,7 @@ import {
   MAX_SYNCED_PLAYLISTS,
   MAX_TRACKS_PER_PLAYLIST,
   PROVIDER_TIMEOUT_MS,
+  albumArtUrlSchema,
   listeningItemSchema,
   type ListeningItem,
 } from '@encore/contracts'
@@ -105,9 +106,10 @@ const spotifySearchSchema = z.object({
         artists: z.array(z.object({ name: z.string().min(1) })).min(1),
         album: z
           .object({
-            images: z.array(z.object({ url: z.string() })).optional(),
+            images: z.array(z.object({ url: albumArtUrlSchema }).nullable().catch(null)),
           })
-          .optional(),
+          .nullish()
+          .catch(null),
         preview_url: z.string().nullable().optional(),
         duration_ms: z.number().nonnegative(),
       }),
@@ -116,6 +118,8 @@ const spotifySearchSchema = z.object({
 })
 
 type SearchTrack = z.infer<typeof spotifySearchSchema>['tracks']['items'][number]
+
+const albumArt = (track: SearchTrack) => track.album?.images.find(Boolean)?.url ?? null
 
 const recordingKey = (value: string) =>
   value
@@ -201,7 +205,7 @@ export async function resolveSpotifyTrack(
       artist: item.artists[0].name.trim().slice(0, 200),
       previewUrl: item.preview_url ?? null,
       durationMs: item.duration_ms,
-      albumArtUrl: item.album?.images?.[0]?.url ?? null,
+      albumArtUrl: albumArt(item),
     }
   } catch (err) {
     console.error('Spotify track resolve error:', err)
@@ -393,5 +397,6 @@ export async function searchRotation(
     artist: hit.artists[0].name,
     previewUrl: hit.preview_url ?? null,
     durationMs: hit.duration_ms,
+    albumArtUrl: albumArt(hit),
   }
 }

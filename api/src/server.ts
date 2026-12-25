@@ -12,9 +12,8 @@ import { KnexSessionRepository } from './repositories/session-repository.ts'
 import { KnexListeningItemRepository } from './repositories/listening-item-repository.ts'
 import { KnexTrackPlayRepository } from './repositories/track-play-repository.ts'
 import { KnexRoomRepository } from './repositories/room-repository.ts'
-import { KnexInvitationRepository } from './repositories/invitation-repository.ts'
 import { KnexQueueRepository } from './repositories/queue-repository.ts'
-import { KnexRoomTrackRepository, toRoomTrack } from './repositories/room-track-repository.ts'
+import { KnexRoomTrackRepository, tracksForDj } from './repositories/room-track-repository.ts'
 import { KnexDjRepository, ensureInitialCustomDj } from './repositories/dj-repository.ts'
 import { KnexProfileRepository } from './repositories/profile-repository.ts'
 import {
@@ -26,7 +25,13 @@ import { KnexPlaybackEventRepository } from './repositories/playback-event-repos
 import { KnexPlaylistRepository } from './repositories/playlist-repository.ts'
 import { KnexChatMessageRepository } from './repositories/chat-message-repository.ts'
 import { KnexListeningEventRepository } from './repositories/listening-event-repository.ts'
-import { presetDjs, type DjChatMessage, type Evidence, type RoomTrack } from '@encore/contracts'
+import {
+  CHAT_MESSAGE_RETENTION_MS,
+  presetDjs,
+  type DjChatMessage,
+  type Evidence,
+  type RoomTrack,
+} from '@encore/contracts'
 import { createConversationalDjEngine } from './dj/conversational.ts'
 import { extractPlaylistPreferenceSignals } from './dj/playlist-evidence.ts'
 import { resolveSpotifyTrack } from './providers/index.ts'
@@ -57,7 +62,6 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   const listeningItemRepo = new KnexListeningItemRepository(db)
   const trackPlayRepo = new KnexTrackPlayRepository(db)
   const roomRepo = new KnexRoomRepository(db)
-  const invitationRepo = new KnexInvitationRepository(db)
   const queueRepo = new KnexQueueRepository(db)
   const roomTrackRepo = new KnexRoomTrackRepository(db)
   const djRepo = new KnexDjRepository(db)
@@ -83,7 +87,6 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     listeningItemRepo,
     trackPlayRepo,
     roomRepo,
-    invitationRepo,
     queueRepo,
     roomTrackRepo,
     djRepo,
@@ -178,7 +181,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     async onHumanMessage(message: DjChatMessage) {
       try {
         const room = await roomRepo.findById(message.roomId)
-        if (!room) return
+        if (!room || message.dj !== room.dj) return
         let djPrompt: string | null = null
         let djStyle = presetDjs.find((p) => p.dj === room.dj)?.style ?? ''
         try {
@@ -189,12 +192,20 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
         } catch {
           // Isolate custom DJ lookup
         }
-        const candidates = (await roomTrackRepo.findByRoom(room.id)).map(toRoomTrack)
-        const requests = await queueRepo.getRequests(room.id)
+        const requests = await queueRepo.getRequests(room.id, room.dj)
+        const candidates = tracksForDj(
+          await roomTrackRepo.findByRoom(room.id),
+          requests,
+          room.currentTrack,
+        )
         const currentRecord = candidates.find((r) => r.id === room.currentTrack)
-        const chatHistory = chatMessageRepo
-          ? await chatMessageRepo.findByRoom(room.id, { limit: 10 })
-          : []
+        const chatHistory = await chatMessageRepo.findByRoom(room.id, {
+          dj: room.dj,
+          sinceMs: Date.now() - CHAT_MESSAGE_RETENTION_MS,
+          // Keep the existing inference window separate from room replay until #265.
+          window: 'oldest',
+          limit: 10,
+        })
         const humansPresent = chatRef ? chatRef.humansPresent(room.id) : 1
         let playlistEvidence: Evidence[] | undefined
         if (playlistRepo && process.env.ENCORE_PLAYLIST_EVIDENCE_ENABLED === 'true') {
@@ -220,6 +231,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
         })
         if (reply && chatRef) {
           const delivered = await chatRef.sendDjMessage(room.id, {
+            dj: room.dj,
             text: reply.text,
             actionCard: reply.actionCard,
           })
@@ -236,7 +248,6 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   const partyChat = createPartyChat({
     auth,
     roomRepo,
-    invitationRepo,
     chatMessageRepo,
     djPipeline,
   })

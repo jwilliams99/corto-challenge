@@ -1219,18 +1219,163 @@ test('scope leak: room track metadata never crosses between rooms', async () => 
   assert.deepEqual(partyB.requestTracks, [])
 })
 
-test('room expiry and the hundred-room cap are enforced', async () => {
+test('PUT /api/party refuses unauthenticated, cross-origin and caller-selected rooms', async () => {
+  const stack = setup()
+  const path = '/api/party'
+  const method = 'PUT'
+  assert.equal((await stack.api(makeRequest(path, { method }))).status, 401)
+  const { sessionCookie: cookie } = await signIn(stack, 'visitor')
+  const other = await signIn(stack, 'other')
+  const { guest } = await createRoom(stack, other.sessionCookie)
+  const foreign = await (await stack.api(makeRequest(path, { cookie: other.sessionCookie }))).json()
+  const untrusted = makeRequest(path, { method, cookie })
+  untrusted.headers.set('origin', 'https://elsewhere.test')
+  assert.equal((await stack.api(untrusted)).status, 403)
+  for (const request of [
+    makeRequest(path, { method, cookie, token: guest }),
+    makeRequest(path, { method, cookie, hostKey: 'bogus' }),
+    makeRequest(`${path}?room=${foreign.id}`, { method, cookie }),
+    makeRequest(path, { method, cookie, body: { ownerId: other.account.id } }),
+  ])
+    assert.equal((await stack.api(request)).status, 400)
+  assert.equal((await stack.api(makeRequest(path, { cookie }))).status, 404)
+  assert.equal((await stack.api(makeRequest(`${path}?room=${foreign.id}`, { cookie }))).status, 404)
+})
+
+test('PUT /api/party opens one idle room, preserves the latest owned room and respects close', async () => {
+  const stack = setup()
+  const { sessionCookie: cookie, account } = await signIn(stack, 'listener')
+  const open = async (session = cookie) => {
+    const response = await stack.api(makeRequest('/api/party', { method: 'PUT', cookie: session }))
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  assert.equal((await stack.api(makeRequest('/api/party', { cookie }))).status, 404)
+  const [room, second, third] = await Promise.all([open(), open(), open()])
+  assert.ok(room.id)
+  assert.deepEqual(room, {
+    id: room.id,
+    dj: 'Roxy',
+    current: null,
+    currentTrack: null,
+    revision: 1,
+    requests: [],
+    requestTracks: [],
+  })
+  assert.deepEqual(second, room)
+  assert.deepEqual(third, room)
+  const { members } = await (await stack.api(makeRequest('/api/party/members', { cookie }))).json()
+  assert.equal(members.length, 1)
+  assert.equal(members[0].accountId, account.id)
+  assert.equal(members[0].role, 'host')
+  const { sessionCookie: other } = await signIn(stack, 'other')
+  assert.notEqual((await open(other)).id, room.id)
+  const queued = await stack.api(
+    makeRequest('/api/party/requests', {
+      cookie,
+      method: 'POST',
+      body: { track: sunTrack() },
+    }),
+  )
+  assert.equal(queued.status, 200)
+  const before = await queued.json()
+  assert.deepEqual(await open(), before)
+  const { guest } = await createRoom(stack, cookie, { dj: 'Luna', current: metalTrack() })
+  const latest = await (await stack.api(makeRequest('/api/party', { cookie, token: guest }))).json()
+  assert.deepEqual(await open(), latest)
+  assert.equal(
+    (await stack.api(makeRequest('/api/party', { cookie, method: 'DELETE' }))).status,
+    200,
+  )
+  assert.deepEqual(await open(), before)
+  assert.equal(
+    (await stack.api(makeRequest('/api/party', { cookie, method: 'DELETE' }))).status,
+    200,
+  )
+  assert.equal((await stack.api(makeRequest('/api/party', { cookie }))).status, 404)
+  const fresh = await open()
+  assert.notEqual(fresh.id, room.id)
+  assert.deepEqual(fresh.requests, [])
+})
+
+test('only the host can switch DJ without playing or losing the first request', async () => {
+  const stack = setup()
+  const { sessionCookie: cookie } = await signIn(stack, 'idle-host')
+  const guest = await signIn(stack, 'idle-guest')
+  const room = await (await stack.api(makeRequest('/api/party', { method: 'PUT', cookie }))).json()
+  const post = (path: string, body: unknown, options: RequestOptions = {}) =>
+    stack.api(makeRequest('/api/party/' + path, { cookie, method: 'POST', body, ...options }))
+  const { token } = await (await post('invitations', {})).json()
+  const invite = { cookie: guest.sessionCookie, token }
+  assert.equal((await post('current', { dj: 'Luna' }, invite)).status, 403)
+  assert.equal((await post('current', { dj: 'Roxy', current: sunTrack() }, invite)).status, 403)
+  assert.equal((await post('current', { dj: 'Luna', current: null })).status, 400)
+  assert.equal((await post('recommendation', {})).status, 409)
+  const queued = await post('requests', { track: sunTrack(), revision: 1 }, invite)
+  assert.equal(queued.status, 200)
+  assert.equal((await post('current', { dj: 'Luna', revision: 1 })).status, 409)
+  const change = async (dj: string, revision: number) => {
+    const result = await post('current', { dj, revision })
+    assert.equal(result.status, 200)
+    return result.json()
+  }
+  assert.deepEqual(await change('Luna', 2), { ...room, dj: 'Luna', revision: 3 })
+  assert.equal((await stack.api(makeRequest('/api/party/messages?dj=Roxy', invite))).status, 404)
+  assert.equal((await post('recommendation', {})).status, 409)
+  assert.deepEqual(await change('Roxy', 3), { ...(await queued.json()), revision: 4 })
+  const events = async () =>
+    (await (await stack.api(makeRequest('/api/playback/events', { cookie }))).json()).events
+  assert.deepEqual(await events(), [])
+  const suggestion = await (await post('recommendation', {})).json()
+  assert.deepEqual(suggestion.track, sunTrack())
+  const first = await post('current', { dj: 'Roxy', current: suggestion.track, revision: 4 })
+  assert.equal(first.status, 200)
+  const playing = await first.json()
+  assert.deepEqual(playing, { ...room, current: 'sp-sun-1', currentTrack: sunTrack(), revision: 5 })
+  assert.deepEqual(await change('Luna', 5), { ...playing, dj: 'Luna', revision: 6 })
+  assert.deepEqual(
+    (await events()).map((event: { kind: string }) => event.kind),
+    ['accept'],
+  )
+  const recovered = await stack.api(makeRequest('/api/party', invite))
+  assert.equal((await recovered.json()).id, room.id)
+})
+
+test('rooms outlive sessions and invitations without bypassing the hundred-room cap', async () => {
   const stack = setup()
   const first = await signIn(stack, 'a')
   const room = await createRoom(stack, first.sessionCookie)
-  stack.advance(60 * 60 * 1000)
-  const renewed = await signIn(stack, 'a')
-  stack.advance(3 * 60 * 60 * 1000 + 1)
-  const expired = await stack.api(
-    makeRequest('/api/party', { cookie: renewed.sessionCookie, token: room.guest }),
+  const guest = await signIn(stack, 'visitor')
+  const queued = await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: guest.sessionCookie,
+      token: room.guest,
+      body: { track: sunTrack() },
+    }),
   )
-  assert.equal(expired.status, 404)
-  for (let index = 0; index < 100; index++) {
+  assert.equal(queued.status, 200)
+  const before = await queued.json()
+  stack.advance(4 * 60 * 60 * 1000)
+  assert.equal(
+    (await stack.api(makeRequest('/api/party', { cookie: first.sessionCookie }))).status,
+    401,
+  )
+  const { sessionCookie: cookie } = await signIn(stack, 'visitor')
+  assert.equal(
+    (await stack.api(makeRequest('/api/party', { cookie, token: room.guest }))).status,
+    404,
+  )
+  assert.equal(
+    (await stack.api(makeRequest(`/api/party?room=${before.id}`, { cookie }))).status,
+    404,
+  )
+  stack.advance(365 * 24 * 60 * 60 * 1000)
+  const renewed = await signIn(stack, 'a')
+  const recovered = await stack.api(makeRequest('/api/party', { cookie: renewed.sessionCookie }))
+  assert.equal(recovered.status, 200)
+  assert.deepEqual(await recovered.json(), before)
+  for (let index = 1; index < 100; index++) {
     const user = await signIn(stack, `user-${index}`)
     const response = await stack.api(
       makeRequest('/api/party', {
@@ -1250,6 +1395,9 @@ test('room expiry and the hundred-room cap are enforced', async () => {
     }),
   )
   assert.equal(overLimit.status, 429)
+  const open = (cookie: string) => stack.api(makeRequest('/api/party', { method: 'PUT', cookie }))
+  assert.equal((await open(extraUser.sessionCookie)).status, 429)
+  assert.deepEqual(await (await open(renewed.sessionCookie)).json(), before)
 })
 
 function listeningHandler(
@@ -1589,6 +1737,33 @@ test('Spotify recent data is display-only and handles expiry and failure', async
   assert.deepEqual(await expired.json(), { error: 'Spotify listening data unavailable' })
 })
 
+test('queued artwork survives the first song, partial metadata and room recovery', async () => {
+  const stack = setup()
+  const { sessionCookie: cookie } = await signIn(stack, 'art-owner')
+  const open = () => stack.api(makeRequest('/api/party', { method: 'PUT', cookie }))
+  const room = await (await open()).json()
+  const albumArtUrl = 'https://i.scdn.co/image/sun'
+  const queued = await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie,
+      body: { track: sunTrack({ albumArtUrl }) },
+    }),
+  )
+  assert.equal((await queued.json()).requestTracks[0].albumArtUrl, albumArtUrl)
+  const current = await stack.api(
+    makeRequest('/api/party/current', {
+      method: 'POST',
+      cookie,
+      body: { dj: room.dj, current: sunTrack({ albumArtUrl: null }) },
+    }),
+  )
+  assert.equal((await current.json()).currentTrack.albumArtUrl, albumArtUrl)
+  const recovered = await (await open()).json()
+  assert.equal(recovered.id, room.id)
+  assert.equal(recovered.currentTrack.albumArtUrl, albumArtUrl)
+})
+
 test('recommendation falls back without consent or provider access', async () => {
   const stack = setup({ openRouter: { apiKey: 'test-key', model: 'test/model' } })
   const owner = await signIn(stack, 'owner')
@@ -1745,12 +1920,13 @@ test('recommendation validates and returns grounded model output', async () => {
   const keys = await createRoom(stack, owner.sessionCookie)
   await connectListenBrainz(stack, owner.sessionCookie, true)
   // Seed the queue so the model has a real candidate to propose
+  const candidate = sunTrack({ albumArtUrl: 'https://i.scdn.co/image/private-cover' })
   await stack.api(
     makeRequest('/api/party/requests', {
       method: 'POST',
       cookie: owner.sessionCookie,
       token: keys.guest,
-      body: { track: sunTrack() },
+      body: { track: candidate },
     }),
   )
   const response = await stack.api(
@@ -1765,7 +1941,7 @@ test('recommendation validates and returns grounded model output', async () => {
   assert.equal(response.status, 200)
   const data = await response.json()
   assert.equal(data.trackId, 'sp-sun-1')
-  assert.deepEqual(data.track, sunTrack())
+  assert.deepEqual(data.track, candidate)
   assert.equal(data.dj, 'Roxy')
   assert.match(data.reason, /Mira Lane/)
   assert.match(data.reason, /Sun Room/)
@@ -1789,6 +1965,7 @@ test('recommendation validates and returns grounded model output', async () => {
     genre: 'indie dance',
   })
   assert.equal(String(modelRequest.init?.body).includes('test-key'), false)
+  assert.doesNotMatch(String(modelRequest.init?.body), /albumArtUrl|private-cover/)
 })
 
 test('recommendation integrates custom DJ prompt, genre continuity, and real-song proposals', async () => {
@@ -1919,6 +2096,7 @@ test('recommendation resolves real-song proposal to Spotify URI or falls back on
                 uri: 'spotify:track:sp-kelly-1',
                 name: 'Since U Been Gone',
                 artists: [{ name: 'Kelly Clarkson' }],
+                album: { images: [{ url: 'https://i.scdn.co/image/kelly' }] },
                 preview_url: 'https://p.scdn.co/mp3-preview/kelly',
                 duration_ms: 188960,
               },
@@ -1953,6 +2131,7 @@ test('recommendation resolves real-song proposal to Spotify URI or falls back on
   assert.equal(data.track.title, 'Since U Been Gone')
   assert.equal(data.track.artist, 'Kelly Clarkson')
   assert.equal(data.track.previewUrl, 'https://p.scdn.co/mp3-preview/kelly')
+  assert.equal(data.track.albumArtUrl, 'https://i.scdn.co/image/kelly')
   assert.equal(data.track.durationMs, 188960)
   assert.equal(searchCalled, true)
 })
@@ -2721,6 +2900,7 @@ test('invitation lifecycle: issue, join records membership, expiry and revocatio
     }),
   )
   assert.equal(guestAccess.status, 200)
+  const { id } = await guestAccess.json()
 
   // Host checks room members
   const membersRes = await stack.api(
@@ -2768,6 +2948,42 @@ test('invitation lifecycle: issue, join records membership, expiry and revocatio
     404,
     'Original guest token must be rejected after invitation revocation',
   )
+  const history = () =>
+    stack.api(makeRequest(`/api/party/messages?room=${id}`, { cookie: guest.sessionCookie }))
+  assert.equal((await history()).status, 404, 'a saved room ID cannot bypass revocation')
+  const replacement = await stack.api(
+    makeRequest('/api/party/invitations', { cookie: host.sessionCookie, method: 'POST', body: {} }),
+  )
+  assert.equal(replacement.status, 201)
+  assert.equal((await history()).status, 404, 'issuing a new invite does not readmit former guests')
+  const { token: fresh } = await replacement.json()
+  const rejoined = await stack.api(
+    makeRequest('/api/party', { cookie: guest.sessionCookie, token: fresh }),
+  )
+  assert.equal(rejoined.status, 200)
+  assert.equal((await history()).status, 200)
+})
+
+test('explicit invitations and room IDs never fall back to an unrelated owned room', async () => {
+  const stack = setup()
+  const owner = await signIn(stack, 'owner')
+  const { sessionCookie: cookie } = await signIn(stack, 'visitor')
+  const keys = await createRoom(stack, owner.sessionCookie)
+  await createRoom(stack, cookie, { dj: 'Luna', current: sunTrack() })
+  const joined = await stack.api(makeRequest('/api/party', { cookie, token: keys.guest }))
+  const { id } = await joined.json()
+  const path = `/api/party?room=${id}`
+  for (const token of ['broken', 'x'.repeat(32)]) {
+    assert.equal((await stack.api(makeRequest(path, { cookie, token }))).status, 404)
+  }
+  assert.equal((await stack.api(makeRequest('/api/party?room=missing', { cookie }))).status, 404)
+  assert.equal(
+    (await stack.api(makeRequest('/api/party?room=missing', { cookie, token: keys.guest }))).status,
+    404,
+  )
+  assert.equal((await (await stack.api(makeRequest(path, { cookie }))).json()).id, id)
+  assert.equal((await stack.api(makeRequest(path, { method: 'DELETE', cookie }))).status, 403)
+  assert.equal((await (await stack.api(makeRequest('/api/party', { cookie }))).json()).dj, 'Luna')
 })
 
 test('invitation negative authorisation: guests cannot issue or revoke invitations', async () => {
@@ -2899,6 +3115,78 @@ test('queue mutations reject stale revisions with 409 Conflict and suppress conc
   const validBody = await validChange.json()
   assert.equal(validBody.current, 'sp-sun-1')
   assert.equal(validBody.revision, 3)
+})
+
+test('queue moves reject guests, stale revisions and invalid input without changing the order', async () => {
+  const stack = setup()
+  const { sessionCookie: cookie } = await signIn(stack, 'move-host')
+  const guest = await signIn(stack, 'move-guest')
+  const { guest: token } = await createRoom(stack, cookie)
+  for (const track of [sunTrack(), nightTrack()]) {
+    const response = await stack.api(
+      makeRequest('/api/party/requests', { method: 'POST', cookie, body: { track } }),
+    )
+    assert.equal(response.status, 200)
+  }
+  const move = (body: unknown, actor = cookie) =>
+    stack.api(
+      makeRequest('/api/party/requests/sp-night-1/move', {
+        method: 'POST',
+        cookie: actor,
+        token,
+        body,
+      }),
+    )
+  const target = { beforeTrackId: 'sp-sun-1', revision: 3 }
+  assert.equal((await move(target, guest.sessionCookie)).status, 403)
+  assert.equal((await move({ ...target, revision: 2 })).status, 409)
+  assert.equal((await move({ ...target, revision: '3' })).status, 400)
+  assert.equal((await move({ ...target, beforeTrackId: 1 })).status, 400)
+  const unchanged = await (await stack.api(makeRequest('/api/party', { cookie }))).json()
+  assert.equal(unchanged.revision, 3)
+  assert.deepEqual(unchanged.requests, ['sp-sun-1', 'sp-night-1'])
+  const moved = await move(target)
+  assert.equal(moved.status, 200)
+  const updated = await moved.json()
+  assert.equal(updated.revision, 4)
+  assert.deepEqual(updated.requests, ['sp-night-1', 'sp-sun-1'])
+})
+
+test('guests can withdraw only their own queue entries and only at a matching revision', async () => {
+  const stack = setup()
+  const host = await signIn(stack, 'withdraw-host')
+  const { sessionCookie: cookie } = await signIn(stack, 'withdraw-guest')
+  const { guest: token } = await createRoom(stack, host.sessionCookie)
+  const add = (actor: string, track: ReturnType<typeof realTrack>) =>
+    stack.api(
+      makeRequest('/api/party/requests', { method: 'POST', cookie: actor, token, body: { track } }),
+    )
+  await add(host.sessionCookie, sunTrack())
+  await add(cookie, sunTrack()) // A duplicate does not transfer ownership.
+  await add(cookie, nightTrack())
+  const remove = (id: string, revision: number) =>
+    stack.api(
+      makeRequest(`/api/party/requests/${id}`, {
+        method: 'DELETE',
+        cookie,
+        token,
+        body: { revision },
+      }),
+    )
+  assert.equal((await remove('sp-sun-1', 3)).status, 403)
+  assert.equal((await remove('sp-night-1', 2)).status, 409)
+  const withdrawn = await remove('sp-night-1', 3)
+  assert.equal(withdrawn.status, 200)
+  const room = await withdrawn.json()
+  assert.deepEqual(room.requests, ['sp-sun-1'])
+  assert.equal(room.revision, 4)
+  const { events } = await (await stack.api(makeRequest('/api/playback/events', { cookie }))).json()
+  assert.deepEqual(
+    events
+      .filter((event: { kind: string }) => event.kind === 'skip-suggestion')
+      .map((event: { trackId: string }) => event.trackId),
+    ['sp-night-1'],
+  )
 })
 
 test('DELETE /api/party/requests/:trackId removes track from queue and emits skip-suggestion telemetry', async () => {
@@ -4067,13 +4355,29 @@ test('POST /api/party/consensus ranks shared taste without mutating the queue', 
   assert.equal(consensus.consensusTrack?.id, 'sp-night-1')
   assert.equal(consensus.rankedCandidates[0]?.votes, 2)
   assert.equal(consensus.activeContributorsCount, 2)
+  const rotate = await stack.api(
+    makeRequest('/api/party/invitations', { method: 'POST', cookie: host.sessionCookie, body: {} }),
+  )
+  const { token } = await rotate.json()
+  await stack.api(makeRequest('/api/party', { cookie: guest.sessionCookie, token }))
+  const contributors = async (cookie: string) => {
+    const response = await stack.api(
+      makeRequest('/api/party/consensus', { method: 'POST', cookie, body: {} }),
+    )
+    assert.equal(response.status, 200)
+    return (await response.json()).activeContributorsCount
+  }
+  assert.equal(await contributors(host.sessionCookie), 1, 'a new invitation needs new consent')
+  stack.advance(4 * 60 * 60 * 1000)
+  const renewed = await signIn(stack, 'consensus-host')
+  assert.equal(await contributors(renewed.sessionCookie), 0, 'old room consent must expire')
   assert.deepEqual(consensus.rankedCandidates[0]?.contributorLabels, ['Guest 1', 'Guest 2'])
   assert.ok(!JSON.stringify(consensus).includes(host.account.id))
   assert.ok(!JSON.stringify(consensus).includes(guest.account.id))
   assert.ok(!JSON.stringify(consensus).includes(silent.account.id))
 
   const after = await (
-    await stack.api(makeRequest('/api/party', { cookie: host.sessionCookie, token: room.guest }))
+    await stack.api(makeRequest('/api/party', { cookie: renewed.sessionCookie }))
   ).json()
   assert.equal(after.current, before.current)
   assert.deepEqual(after.requests, before.requests)
@@ -4091,6 +4395,7 @@ test('host-only rotation resolves by genre, excluding current, without sending u
             name: id,
             uri: 'spotify:track:' + id,
             artists: [{ name: 'Band' }],
+            album: { images: [{ url: `https://i.scdn.co/image/${id}` }] },
             duration_ms: 120000,
           })),
         },
@@ -4121,5 +4426,7 @@ test('host-only rotation resolves by genre, excluding current, without sending u
   assert.equal((await ask(host.sessionCookie, 'arbitrary input')).status, 400)
   const response = await ask(host.sessionCookie)
   assert.equal(response.status, 200)
-  assert.equal((await response.json()).track.id, 'different')
+  const { track } = await response.json()
+  assert.equal(track.id, 'different')
+  assert.equal(track.albumArtUrl, 'https://i.scdn.co/image/different')
 })

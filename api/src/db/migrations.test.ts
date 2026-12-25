@@ -152,7 +152,6 @@ test('migration 0003 creates rooms, memberships, invitations and queue_items tab
       'dj',
       'current_track',
       'revision',
-      'expires_at',
       'created_at',
       'updated_at',
     ]) {
@@ -489,7 +488,7 @@ test('migration 0007 expands custom_djs.prompt to accommodate 4000 characters re
   })
 
   try {
-    await testDb.migrate.latest()
+    for (let i = 0; i < 7; i++) await testDb.migrate.up()
 
     const accountId = 'acc_mig_0007'
     await testDb('accounts').insert({
@@ -511,13 +510,7 @@ test('migration 0007 expands custom_djs.prompt to accommodate 4000 characters re
     assert.ok(inserted)
     assert.equal(inserted.prompt.length, 4000)
 
-    // Rollback of 0007 truncates and alters back to varchar(1000);
-    // 0008–0012 applied after it, so roll those back first
-    await testDb.migrate.down()
-    await testDb.migrate.down()
-    await testDb.migrate.down()
-    await testDb.migrate.down()
-    await testDb.migrate.down()
+    // Rollback of 0007 truncates and alters back to varchar(1000).
     await testDb.migrate.down()
     const rolledBack = await testDb('custom_djs').where({ id: 'dj_mig_0007' }).first()
     assert.ok(rolledBack)
@@ -759,7 +752,6 @@ test('migration 0010 creates chat_messages table reversibly', async () => {
       dj: 'Roxy',
       current_track: 'sp-1',
       revision: 1,
-      expires_at: Date.now() + 3600000,
     })
     await testDb('chat_messages').insert({
       id: 'msg_mig_0010',
@@ -907,6 +899,110 @@ test('migration 0012 adds dj column to queue_items and chat_messages reversibly'
     await testDb.migrate.latest()
     assert.equal(await testDb.schema.hasColumn('queue_items', 'dj'), true)
     assert.equal(await testDb.schema.hasColumn('chat_messages', 'dj'), true)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
+
+test('migration 0014 retains legacy requests under the active DJ and refuses a lossy rollback', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0014_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+  const testDb = createDb({ ...createDbConfig(), searchPath: [schemaName] })
+  try {
+    for (let i = 0; i < 13; i++) await testDb.migrate.up()
+    await testDb('accounts').insert({ id: 'owner', name: 'Host' })
+    await testDb('rooms').insert({
+      id: 'r',
+      owner_id: 'owner',
+      host_key: 'hk',
+      guest_key: 'gk',
+      dj: 'Luna',
+      current_track: 'sp-a',
+    })
+    const request = { room_id: 'r', track_id: 'sp-b', position: 2 }
+    await testDb('queue_items').insert({ ...request, id: 'original' })
+    await testDb.migrate.up()
+    assert.equal((await testDb('queue_items').first()).dj, 'Luna')
+    await assert.rejects(
+      testDb('queue_items').insert({ ...request, id: 'duplicate', dj: 'Luna' }),
+      { code: '23505' },
+    )
+    await testDb('queue_items').insert({ ...request, id: 'second', dj: 'Roxy' })
+    await assert.rejects(testDb.migrate.down(), /multiple DJs/)
+    assert.equal((await testDb('queue_items')).length, 2)
+    await testDb('queue_items').where({ id: 'second' }).delete()
+    await testDb.migrate.down()
+    await assert.rejects(testDb('queue_items').insert({ ...request, id: 'second', dj: 'Roxy' }), {
+      code: '23505',
+    })
+    await testDb.migrate.up()
+    assert.equal((await testDb('queue_items').first()).position, 2)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
+
+test('migration 0013 preserves existing rooms, bounds old invites and supports idle rooms', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0013_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+  const testDb = createDb({ ...createDbConfig(), searchPath: [schemaName] })
+  try {
+    for (let i = 0; i < 12; i++) await testDb.migrate.up()
+    await testDb('accounts').insert({ id: 'owner', name: 'Owner' })
+    const room = { id: 'room', owner_id: 'owner', host_key: 'hk', guest_key: 'gk', dj: 'Luna' }
+    await testDb('rooms').insert({ ...room, current_track: 'sp-1', expires_at: 1, revision: 7 })
+    await testDb('queue_items').insert({ id: 'q', room_id: 'room', track_id: 'sp-2', position: 1 })
+    const created = new Date('2026-01-01T00:00:00Z')
+    const distant = Date.parse('2126-01-01T00:00:00Z')
+    await testDb('rooms').insert({
+      ...room,
+      id: 'extended',
+      guest_key: 'extended-key',
+      current_track: 'sp-2',
+      expires_at: distant,
+    })
+    await testDb('invitations').insert({
+      id: 'legacy',
+      room_id: 'room',
+      token: 'hashed',
+      expires_at: distant,
+      created_at: created,
+    })
+    await testDb('invitations').insert({
+      id: 'extended',
+      room_id: 'extended',
+      token: 'hashed-extended',
+      expires_at: distant,
+      created_at: created,
+    })
+    await testDb.migrate.up()
+    assert.equal(await testDb.schema.hasColumn('rooms', 'expires_at'), false)
+    assert.equal(await testDb.schema.hasColumn('memberships', 'invitation_id'), true)
+    assert.equal(await testDb.schema.hasColumn('room_tracks', 'album_art_url'), true)
+    const saved = await testDb('rooms').where({ id: 'room' }).first()
+    assert.equal(saved.current_track, 'sp-1')
+    assert.equal(saved.revision, 7)
+    assert.equal((await testDb('queue_items').first()).track_id, 'sp-2')
+    const invite = await testDb('invitations').where({ id: 'legacy' }).first()
+    assert.equal(Number(invite.expires_at), 1)
+    const extended = await testDb('invitations').where({ id: 'extended' }).first()
+    assert.equal(Number(extended.expires_at), created.getTime() + 14_400_000)
+    await testDb('rooms').insert({ ...room, id: 'idle', guest_key: 'idle-key' })
+    assert.equal((await testDb('rooms').where({ id: 'idle' }).first()).current_track, null)
+    await assert.rejects(testDb.migrate.down(), /idle rooms/)
+    await testDb('rooms').where({ id: 'idle' }).update({ current_track: 'sp-3' })
+    await testDb.migrate.down()
+    assert.equal(await testDb.schema.hasColumn('rooms', 'expires_at'), true)
+    assert.equal(await testDb.schema.hasColumn('memberships', 'invitation_id'), false)
+    assert.equal(await testDb.schema.hasColumn('room_tracks', 'album_art_url'), false)
+    await testDb.migrate.latest()
+    assert.equal((await testDb('rooms')).length, 3)
   } finally {
     await testDb.destroy()
     await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)

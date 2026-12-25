@@ -489,7 +489,7 @@ test('playlist tracks seed rooms and queues through the real-track contract with
 
   // Attribution: the seeded opener is recorded as 'seed', the queued playlist
   // track as 'request' — the room-track sources stay honest.
-  const rooms = await stack.roomRepo.findActiveByOwner(owner.account.id, 0)
+  const rooms = await stack.roomRepo.findActiveByOwner(owner.account.id)
   assert.equal(rooms.length, 1)
   const records = await stack.roomTrackRepo.findByRoom(rooms[0].id)
   const seedRecord = records.find((record) => record.id === 'sp-low-1')

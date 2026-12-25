@@ -9,9 +9,11 @@ import { createEncoreServer } from '../../api/src/http.ts'
 import { createPartyChat } from '../../api/src/chat.ts'
 import { createConversationalDjEngine } from '../../api/src/dj/conversational.ts'
 import { InMemoryRoomRepository } from '../../api/src/repositories/room-repository.ts'
-import { InMemoryInvitationRepository } from '../../api/src/repositories/invitation-repository.ts'
 import { InMemoryQueueRepository } from '../../api/src/repositories/queue-repository.ts'
-import { InMemoryRoomTrackRepository } from '../../api/src/repositories/room-track-repository.ts'
+import {
+  InMemoryRoomTrackRepository,
+  tracksForDj,
+} from '../../api/src/repositories/room-track-repository.ts'
 import { InMemoryDjRepository } from '../../api/src/repositories/dj-repository.ts'
 import { InMemoryChatMessageRepository } from '../../api/src/repositories/chat-message-repository.ts'
 import { presetDjs } from '../../shared/src/index.ts'
@@ -37,9 +39,23 @@ const authFetcher = async (input, init) => {
   throw new Error('unexpected auth fetch ' + url)
 }
 
+async function expectCover(page, url) {
+  await page.waitForFunction(
+    (src) => {
+      const cover = document.querySelector('.hero img.album-art')
+      return cover?.src === src && cover.naturalWidth > 0
+    },
+    url,
+    { timeout: 5000 },
+  )
+}
+
 let modelBody = ''
 let rotationAvailable = false
 let lastPlayUrl = ''
+let playRequests = 0
+const redCover = 'https://i.scdn.co/image/red'
+const nightCover = 'https://i.scdn.co/image/night'
 let demoTokenRefusals = 0
 const apiFetcher = async (input, init) => {
   const url = String(input)
@@ -138,6 +154,7 @@ const apiFetcher = async (input, init) => {
               uri: 'spotify:track:sp-red-1',
               name: 'Red Lights',
               artists: [{ name: 'The Afterhours' }],
+              album: { images: [{ url: redCover }] },
               preview_url: 'https://p.scdn.co/mp3-preview/red',
               duration_ms: 210000,
             },
@@ -154,6 +171,7 @@ const apiFetcher = async (input, init) => {
               uri: 'spotify:track:sp-night-1',
               name: 'Two Past Midnight',
               artists: [{ name: 'The Afterhours' }],
+              album: { images: [{ url: nightCover }] },
               preview_url: 'https://p.scdn.co/mp3-preview/night',
               duration_ms: 228000,
             },
@@ -194,6 +212,7 @@ const apiFetcher = async (input, init) => {
   }
   if (url.includes('/api.spotify.com/v1/me/player/play')) {
     lastPlayUrl = url
+    playRequests++
     const authHeader = new Headers(init?.headers).get('authorization') ?? ''
     if (authHeader === 'Bearer at-scoped') {
       // Pre-scope-expansion session: upstream refuses with insufficient scope (issue #120).
@@ -250,7 +269,7 @@ const apiFetcher = async (input, init) => {
 }
 
 const roomRepo = new InMemoryRoomRepository()
-const invitationRepo = new InMemoryInvitationRepository()
+const invitationRepo = roomRepo.invitations
 const queueRepo = new InMemoryQueueRepository(roomRepo)
 const roomTrackRepo = new InMemoryRoomTrackRepository()
 const djRepo = new InMemoryDjRepository()
@@ -281,7 +300,6 @@ const encoreApi = createApi(auth, {
     authorizeUrl: base + '/api/auth/mock/meta-authorize',
   },
   roomRepo,
-  invitationRepo,
   queueRepo,
   roomTrackRepo,
   djRepo,
@@ -315,7 +333,7 @@ const djPipeline = {
   async onHumanMessage(message) {
     try {
       const room = await roomRepo.findById(message.roomId)
-      if (!room) return
+      if (!room || message.dj !== room.dj) return
       let djPrompt = null
       let djStyle = presetDjs.find((p) => p.dj === room.dj)?.style ?? ''
       try {
@@ -324,10 +342,18 @@ const djPipeline = {
         if (custom?.prompt) djPrompt = custom.prompt
         if (custom?.style) djStyle = custom.style
       } catch {}
-      const candidates = await roomTrackRepo.findByRoom(room.id)
-      const requests = await queueRepo.getRequests(room.id)
+      const requests = await queueRepo.getRequests(room.id, room.dj)
+      const candidates = tracksForDj(
+        await roomTrackRepo.findByRoom(room.id),
+        requests,
+        room.currentTrack,
+      )
       const currentRecord = candidates.find((r) => r.id === room.currentTrack)
-      const chatHistory = await chatMessageRepo.findByRoom(room.id, { limit: 10 })
+      const chatHistory = await chatMessageRepo.findByRoom(room.id, {
+        limit: 10,
+        dj: room.dj,
+        window: 'oldest',
+      })
       const humansPresent = partyChat ? partyChat.humansPresent(room.id) : 1
       const reply = await conversationalDj.handleMessage({
         message,
@@ -342,6 +368,7 @@ const djPipeline = {
       })
       if (reply && partyChat) {
         await partyChat.sendDjMessage(room.id, {
+          dj: room.dj,
           text: reply.text,
           actionCard: reply.actionCard,
         })
@@ -355,7 +382,6 @@ const djPipeline = {
 partyChat = createPartyChat({
   auth,
   roomRepo,
-  invitationRepo,
   chatMessageRepo,
   djPipeline,
 })
@@ -422,6 +448,10 @@ function installMockSpotifySdk() {
     emit(event, data) {
       for (const callback of this.listeners[event] ?? []) callback(data)
     }
+    getCurrentState() {
+      this.polls = (this.polls ?? 0) + 1
+      return Promise.resolve(this.state ?? null)
+    }
     connect() {
       this.options.getOAuthToken((token) => {
         window.__encorePlayerToken = token
@@ -452,9 +482,9 @@ function installMockSpotifySdk() {
 const { chromium, firefox } = await import('playwright')
 
 async function launchBrowser() {
-  for (const type of [chromium, firefox]) {
+  for (const [type, options] of [[chromium], [chromium, { channel: 'chrome' }], [firefox]]) {
     try {
-      return await type.launch()
+      return await type.launch(options)
     } catch {
       // try the next available browser
     }
@@ -487,8 +517,15 @@ async function launchBrowser() {
 }
 
 const browser = await launchBrowser()
+console.log('Browser:', browser.browserType().name(), browser.version())
 
 async function mockSpotify(context, code, outcome = 'approve') {
+  await context.route('https://i.scdn.co/image/**', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="red"/></svg>',
+    }),
+  )
   await context.addCookies([
     { name: 'e2e-code', value: outcome === 'deny' ? 'deny' : code, url: base },
   ])
@@ -542,7 +579,7 @@ async function readPlaybackEvents(page) {
 // disarmed synchronously so concurrent requests can never double-inject.
 async function failNextPartyCurrentOnce(page) {
   let armed = true
-  await page.route('**/api/party/current', (route) => {
+  await page.route('**/api/party/current*', (route) => {
     if (armed) {
       armed = false
       return route.fulfill({
@@ -564,18 +601,105 @@ function countHostSkips(events, trackId) {
 }
 
 try {
+  const invalidContext = await browser.newContext()
+  await mockSpotify(invalidContext, 'invalid-invite')
+  const invalidPage = await invalidContext.newPage()
+  const unexpectedOpens = []
+  invalidPage.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/party' && !request.headers().authorization)
+      unexpectedOpens.push(request.method())
+  })
+  await invalidPage.goto(`${base}/#invite=malformed`)
+  await invalidPage.getByRole('link', { name: /Continue with Spotify/ }).click()
+  await invalidPage.getByText('User invalid-invite').waitFor()
+  await invalidPage
+    .getByText('This invitation is invalid or has expired.')
+    .waitFor({ timeout: 5000 })
+  assert.deepEqual(unexpectedOpens, [], 'a malformed invite must not select an owned room')
+  assert.equal(await invalidPage.locator('.chat-pane').count(), 0)
+  await invalidContext.close()
+
   const hostContext = await browser.newContext({ viewport: { width: 1200, height: 900 } })
   await mockSpotify(hostContext, 'host')
   await hostContext.addInitScript(installMockSpeechSynthesis)
   await hostContext.addInitScript(installMockSpotifySdk)
   const hostPage = await hostContext.newPage()
   await hostPage.goto(base + '/')
+  await hostPage.evaluate(() => {
+    sessionStorage.setItem(
+      'encore-room-keys',
+      JSON.stringify({ guest: 'g'.repeat(32), host: 'h'.repeat(32) }),
+    )
+  })
+  await hostPage.route(
+    '**/api/party',
+    (route) => route.fulfill({ status: 503, json: { error: 'Room unavailable' } }),
+    { times: 1 },
+  )
   await hostPage.getByRole('link', { name: /Continue with Spotify/ }).click()
   await hostPage.getByRole('button', { name: 'Listening room', exact: true }).waitFor()
   await hostPage.getByText('Host Account').waitFor()
+  await hostPage.getByText('Could not open the listening room.').waitFor({ timeout: 5000 })
+  assert.equal(await hostPage.locator('.chat-pane').count(), 0)
+  const opened = hostPage.waitForResponse(
+    (res) => res.url() === `${base}/api/party` && res.request().method() === 'PUT',
+  )
+  await hostPage.getByRole('button', { name: 'Retry' }).click()
+  const response = await opened
+  assert.equal(response.status(), 200)
+  assert.equal(response.request().postData(), null)
+  assert.equal(response.request().headers().authorization, undefined)
+  assert.equal(response.request().headers()['x-host-key'], undefined)
+  const initialRoom = await response.json()
+  assert.equal(initialRoom.currentTrack, null)
+  assert.ok(initialRoom.id)
+  await hostPage.getByRole('heading', { name: 'Up next' }).waitFor()
+  await hostPage.getByLabel('Chat message').waitFor()
+  const hostPlay = hostPage.getByRole('button', { name: '▶ Play' })
+  assert.ok(await hostPlay.isDisabled())
+  assert.equal(await hostPage.locator('.hero h1').innerText(), 'No song yet')
+  assert.equal(await hostPage.evaluate(() => sessionStorage.getItem('encore-room-keys')), null)
+  assert.equal(lastPlayUrl, '', 'opening an idle room never starts playback')
+  assert.deepEqual(await readPlaybackEvents(hostPage), [])
   // First-time accounts surface their seeded custom DJ instead of static presets.
   await hostPage.getByText('Your DJs').waitFor()
   await hostPage.getByRole('button', { name: 'Roxy', exact: true }).waitFor()
+  await hostPage.getByLabel('Chat message').fill('Before the opener')
+  await hostPage.getByRole('button', { name: 'Send', exact: true }).click()
+  await hostPage.locator('.chat-message-human').getByText('Before the opener').waitFor()
+  await hostPage.getByRole('button', { name: 'Queue suggestion' }).click()
+  await hostPage.locator('.queue .track').getByText('Sun Room').waitFor()
+  assert.deepEqual(
+    { title: await hostPage.locator('.hero h1').innerText(), playable: await hostPlay.isEnabled() },
+    { title: 'Sun Room', playable: true },
+    'the idle host player must recognise the first queued song',
+  )
+  assert.equal(playRequests, 0)
+  const reopened = hostPage.waitForResponse(
+    (res) => res.request().method() === 'PUT' && res.url() === `${base}/api/party`,
+  )
+  await hostPage.reload()
+  const recovered = await (await reopened).json()
+  assert.equal(recovered.id, initialRoom.id)
+  assert.equal(recovered.currentTrack, null)
+  await hostPage.locator('.queue .track').getByText('Sun Room').waitFor()
+  assert.equal(await hostPage.locator('.hero h2').innerText(), 'Mira Lane')
+  assert.ok(await hostPlay.isEnabled())
+  assert.equal(playRequests, 0, 'reloading a queued room must not start playback')
+  await hostPage.locator('.chat-message-human').getByText('Before the opener').waitFor()
+
+  // A stale removal must not be retried against another revision or DJ.
+  const removalUrl = `${base}/api/party/requests/sp-sun-1?room=${recovered.id}`
+  await hostPage.route(
+    removalUrl,
+    (route) => route.fulfill({ status: 409, json: { error: 'Queue revision conflict' } }),
+    { times: 1 },
+  )
+  const removal = hostPage.waitForRequest(removalUrl)
+  await hostPage.locator('.queue').getByRole('button', { name: 'Remove' }).click()
+  assert.deepEqual((await removal).postDataJSON(), { revision: recovered.revision })
+  await hostPage.getByText('Queue revision conflict').waitFor()
+  await hostPage.locator('.queue .track').getByText('Sun Room').waitFor()
 
   await hostPage.locator('nav').getByRole('button', { name: 'Music', exact: true }).click()
   await hostPage.getByText('Spotify Song').waitFor()
@@ -627,7 +751,7 @@ try {
   await hostPage.getByText(/1 \/ 3 DJ slots used/).waitFor()
 
   await hostPage.getByRole('button', { name: 'Host room' }).click()
-  await hostPage.getByText('Steel DJ selected. Seed an opener to start the party.').waitFor()
+  await hostPage.getByText('Room DJ set to Steel DJ.').waitFor()
   await hostPage.getByRole('button', { name: 'Steel DJ', exact: true }).waitFor()
   await hostPage.getByText('Steel DJ’s mix').waitFor()
   // Custom DJs replace static preset buttons in the room when present.
@@ -640,21 +764,36 @@ try {
   // Steel DJ hosting.
   await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
 
-  // Room entry: seed the opener with a resolved real track (MU0a flow)
-  await hostPage.getByLabel('Opener title').fill('Red Lights')
-  await hostPage.getByLabel('Opener artist').fill('The Afterhours')
+  assert.equal(await hostPage.locator('.queue .track').count(), 0)
+  assert.equal(await hostPage.getByText('Before the opener').count(), 0)
+  assert.ok(await hostPlay.isDisabled(), 'the previous DJ’s queue is no longer available')
+  assert.equal(await hostPage.locator('.hero h1').innerText(), 'No song yet')
+  assert.equal(playRequests, 0, 'switching DJ must not start playback')
+  assert.ok((await readPlaybackEvents(hostPage)).every((event) => event.kind === 'queue-add'))
+  // An optional opener updates the same room, even after a failed lookup.
+  await hostPage.getByLabel('Song title', { exact: true }).fill('Red Lights')
+  await hostPage.getByLabel('Artist', { exact: true }).fill('The Afterhours')
   await hostPage.route(
     '**/api/spotify/resolve',
     (route) => route.fulfill({ status: 502, json: { error: 'Spotify access unavailable' } }),
     { times: 1 },
   )
-  await hostPage.getByRole('button', { name: 'Resolve & start party' }).click()
+  await hostPage.getByRole('button', { name: 'Set opener' }).click()
   await hostPage
     .getByText('Spotify access unavailable. Reconnect Spotify and try again.')
     .waitFor({ timeout: 5000 })
-  await hostPage.getByRole('button', { name: 'Resolve & start party' }).click()
+  await hostPage.getByLabel('Chat message').waitFor()
+  await hostPage.getByRole('button', { name: 'Set opener' }).click()
   await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
-  await hostPage.getByText(/Party started\./).waitFor()
+  await expectCover(hostPage, redCover)
+  assert.equal(await hostPage.getByLabel('Invite link').count(), 0)
+  const resume = hostPage.waitForResponse(
+    (res) => res.request().method() === 'PUT' && res.url() === `${base}/api/party`,
+  )
+  await hostPage.goto(base + '/')
+  assert.equal((await (await resume).json()).id, initialRoom.id)
+  await expectCover(hostPage, redCover)
+  assert.equal(playRequests, 0, 'choosing and recovering an opener do not start audio')
   await hostPage.getByText('Steel DJ’s mix').waitFor()
 
   await hostPage.getByRole('button', { name: 'Ask DJ for next' }).click()
@@ -690,6 +829,7 @@ try {
   await hostPage.getByText('Could not update this party.').waitFor()
   await hostPage.waitForTimeout(1000) // let a wrongly fired skip POST land
   const eventsAfterFailedQueue = await readPlaybackEvents(hostPage)
+  assert.equal(playRequests, 0, 'a rejected recommendation must not initiate Spotify playback')
   assert.equal(
     countHostSkips(eventsAfterFailedQueue, 'sp-red-1'),
     0,
@@ -710,6 +850,7 @@ try {
     .waitFor()
   await hostPage.getByText('Playing via Spotify Web Playback (Premium)').waitFor()
   await hostPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
+  await expectCover(hostPage, nightCover)
   // MU0b: playback targets the in-browser SDK device, fed by the session-bound token endpoint.
   assert.ok(
     lastPlayUrl.includes('device_id=e2e-device'),
@@ -814,10 +955,20 @@ try {
     route.fulfill({ status: 200, contentType: 'audio/wav', body: silentWav() }),
   )
   const guestPage = await guestContext.newPage()
+  const guestOpens = []
+  guestPage.on('request', (req) => {
+    if (req.method() === 'PUT' || req.url().endsWith('/api/spotify/player-token'))
+      guestOpens.push(req.method())
+  })
   await guestPage.goto(`${base}/#invite=${invite}`)
   await guestPage.getByRole('link', { name: /Continue with Spotify/ }).click()
   await guestPage.getByText('Guest Account').waitFor({ state: 'attached' })
   await guestPage.getByText('Make a request').waitFor()
+  assert.equal(await guestPage.evaluate(() => sessionStorage.getItem('encore-invite')), null)
+  await guestPage.reload()
+  await guestPage.getByText('Make a request').waitFor()
+  await expectCover(guestPage, nightCover)
+  assert.deepEqual(guestOpens, [], 'an admitted guest must never open an owner room or SDK')
   // Issue #139: the guest sees the room hosted by the custom DJ.
   await guestPage.getByText(/Host selection · Steel DJ/).waitFor()
   await guestPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
@@ -858,12 +1009,12 @@ try {
   await hostPage.locator('.queue').getByText('Red Lights').waitFor()
 
   // Phase 8 MU7: guest opts into room taste sharing; host reads consensus and queues.
-  // MetaBrainz OAuth redirects away from the invite hash, so rejoin after connecting.
+  // A provider redirect must preserve the guest room without replaying the invitation.
   await guestPage.locator('nav').getByRole('button', { name: 'Music', exact: true }).click()
   await guestPage.getByLabel(/Share my recent listens/).check()
   await guestPage.getByRole('link', { name: 'Connect with MetaBrainz' }).click()
   await guestPage.getByText('ListenBrainz connected with AI sharing on.').waitFor()
-  await guestPage.goto(`${base}/#invite=${invite}`)
+  await guestPage.getByRole('button', { name: 'Listening room', exact: true }).click()
   await guestPage.getByText('Make a request').waitFor()
   await guestPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
   await guestPage.getByLabel('Share my taste with room DJ').check()
@@ -893,11 +1044,14 @@ try {
   // path). Red Lights may already have a historical host skip from the earlier
   // DJ Queue transition, so compare against a baseline taken just before Next.
   const redSkipsBeforeNext = countHostSkips(await readPlaybackEvents(hostPage), 'sp-red-1')
+  const playsBeforeNext = playRequests
   await failNextPartyCurrentOnce(hostPage)
   await hostPage.getByRole('button', { name: 'Next ↠' }).click()
   await hostPage.getByText('Could not update this party.').waitFor()
   await hostPage.waitForTimeout(1000) // let a wrongly fired skip POST land
   const eventsAfterFailedNext = await readPlaybackEvents(hostPage)
+  assert.equal(playRequests, playsBeforeNext, 'a rejected Next must not play the requested track')
+  await expectCover(hostPage, redCover)
   assert.equal(
     countHostSkips(eventsAfterFailedNext, 'sp-red-1'),
     redSkipsBeforeNext,
@@ -908,6 +1062,11 @@ try {
   )
   await hostPage.getByRole('button', { name: 'Next ↠' }).click()
   await hostPage.locator('.hero h1').getByText('Open Highway').waitFor()
+  assert.equal(
+    await hostPage.locator('.hero img.album-art').count(),
+    0,
+    'do not reuse the prior cover',
+  )
   let eventsAfterNext = await readPlaybackEvents(hostPage)
   for (
     let attempt = 0;
@@ -1016,7 +1175,8 @@ try {
   // A queued listener request takes precedence. After natural completion the
   // next DJ pick should already be queued while the new song is still playing.
   rotationAvailable = true
-  await hostPage.evaluate(() => {
+  const playsBeforeFinish = playRequests
+  await hostPage.evaluate(async () => {
     const player = window.__encorePlayer
     const state = {
       duration: 205000,
@@ -1024,10 +1184,157 @@ try {
     }
     player.emit('player_state_changed', { ...state, paused: false, position: 204900 })
     player.emit('player_state_changed', { ...state, paused: true, position: 0 })
+    // A reset by itself might be a seek. Progress and a separate poll confirm a finish.
+    const start = performance.now()
+    for (const position of [202500, 203300, 204100, 204900]) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, start + position - 202500 - performance.now()),
+      )
+      player.state = { ...state, paused: false, position }
+      player.emit('player_state_changed', player.state)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  })
+  assert.equal(await hostPage.locator('.hero h1').innerText(), 'Open Highway')
+  assert.equal(playRequests, playsBeforeFinish, 'a lone reset must not advance playback')
+  await hostPage.evaluate(() => {
+    const player = window.__encorePlayer
+    player.state = { ...player.state, paused: true, position: 0 }
+    player.emit('player_state_changed', player.state)
   })
   await hostPage.locator('.hero h1').getByText('Sun Room').waitFor({ timeout: 5000 })
   await hostPage.locator('.queue .track').getByText('Continuity').waitFor({ timeout: 5000 })
+  // Spotify can still report the old paused track after the next play request.
+  await hostPage.evaluate(() => {
+    const player = window.__encorePlayer
+    player.polls = 0
+    player.emit('player_state_changed', player.state)
+  })
+  await hostPage.waitForFunction(() => window.__encorePlayer.polls >= 2, null, { timeout: 5000 })
+  assert.equal(await hostPage.locator('.hero h1').innerText(), 'Sun Room', 'ignore late SDK resets')
   await guestPage.locator('.hero h1').getByText('Sun Room').waitFor()
+  assert.equal(
+    playRequests,
+    playsBeforeFinish + 1,
+    'advance exactly once after the confirmed finish',
+  )
+  await hostPage.evaluate(() => {
+    const player = window.__encorePlayer
+    player.state = {
+      duration: 180000,
+      position: 100,
+      paused: false,
+      track_window: { current_track: { uri: 'spotify:track:continuity' } },
+    }
+    player.emit('player_state_changed', player.state)
+  })
+  await hostPage.locator('.hero h1').getByText('Continuity').waitFor({ timeout: 5000 })
+  assert.equal(
+    playRequests,
+    playsBeforeFinish + 1,
+    'never restart a queued song Spotify already started',
+  )
+  await hostPage.getByLabel('Song title', { exact: true }).fill('Red Lights')
+  await hostPage.getByLabel('Artist', { exact: true }).fill('The Afterhours')
+  await hostPage.getByRole('button', { name: 'Add to queue' }).click()
+  await hostPage.locator('.queue .track').getByText('Red Lights').waitFor()
+  await hostPage.evaluate(() => {
+    const player = window.__encorePlayer
+    player.state = {
+      duration: 210000,
+      position: 100,
+      paused: false,
+      track_window: { current_track: { uri: 'spotify:track:sp-red-1' } },
+    }
+    player.emit('player_state_changed', player.state)
+  })
+  await hostPage.locator('.hero h1').getByText('Red Lights').waitFor({ timeout: 5000 })
+  await expectCover(hostPage, redCover)
+  assert.equal(playRequests, playsBeforeFinish + 1, 'the handover stays armed for the next track')
+  const revoked = await hostPage.evaluate(async (id) => {
+    const response = await fetch(`/api/party/invitations?room=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    })
+    return response.status
+  }, initialRoom.id)
+  assert.equal(revoked, 200)
+  await guestPage.getByText('This invitation is invalid or has expired.').waitFor({ timeout: 6000 })
+  assert.equal(await guestPage.locator('.chat-pane').count(), 0)
+  assert.deepEqual(guestOpens, [], 'revocation must not switch the guest to an owned room')
+
+  // Without an opener, Play follows the queue but only the host can start it.
+  await hostPage.getByRole('button', { name: 'End party' }).click()
+  await hostPage.getByRole('button', { name: 'Open my room' }).click()
+  const playsBeforeQueue = playRequests
+  const queued = hostPage.locator('.queue .track')
+  await hostPage.getByLabel('Song title', { exact: true }).fill('Two Past Midnight')
+  await hostPage.getByLabel('Artist', { exact: true }).fill('The Afterhours')
+  await hostPage.getByRole('button', { name: 'Add to queue' }).click()
+  await expectCover(hostPage, nightCover)
+  await queued.getByRole('button', { name: 'Remove' }).click()
+  await queued.waitFor({ state: 'detached' })
+  assert.ok(await hostPlay.isDisabled())
+  assert.equal(await hostPage.locator('.hero img.album-art').count(), 0)
+
+  for (const [title, artist] of [
+    ['Sun Room', 'Mira Lane'],
+    ['Red Lights', 'The Afterhours'],
+  ]) {
+    await hostPage.getByLabel('Song title', { exact: true }).fill(title)
+    await hostPage.getByLabel('Artist', { exact: true }).fill(artist)
+    await hostPage.getByRole('button', { name: 'Add to queue' }).click()
+    await queued.getByText(title).waitFor()
+  }
+  assert.equal(await hostPage.locator('.hero h1').innerText(), 'Sun Room')
+  const move = hostPage.waitForResponse('**/api/party/requests/sp-red-1/move*')
+  await queued.last().dragTo(queued.first())
+  const reordered = await (await move).json()
+  assert.equal(reordered.currentTrack, null)
+  await hostPage.getByText('Moved Red Lights.').waitFor()
+  await expectCover(hostPage, redCover)
+  assert.equal(await hostPage.locator('.hero h1').innerText(), 'Red Lights')
+  assert.equal(
+    await hostPage.locator('.hero .spotify-resolved-badge a').getAttribute('href'),
+    'https://open.spotify.com/track/sp-red-1',
+  )
+  await hostPage.getByRole('button', { name: /Invite friends/ }).click()
+  const waitingGuest = await guestContext.newPage()
+  await waitingGuest.goto(await hostPage.getByLabel('Invite link').inputValue())
+  await waitingGuest.locator('.queue .track').getByText('Red Lights').waitFor()
+  assert.ok(await waitingGuest.getByRole('button', { name: '▶ Play' }).isDisabled())
+  await waitingGuest.close()
+
+  const selectionUrl = `${base}/api/party/current?room=${reordered.id}`
+  const eventsBeforePlay = await readPlaybackEvents(hostPage)
+  await hostPage.route(
+    selectionUrl,
+    (route) => route.fulfill({ status: 409, json: { error: 'Queue revision conflict' } }),
+    { times: 1 },
+  )
+  await hostPlay.click()
+  await hostPage.getByText('Could not update this party.').waitFor()
+  assert.equal(playRequests, playsBeforeQueue, 'a rejected selection must not start audio')
+  assert.deepEqual(await readPlaybackEvents(hostPage), eventsBeforePlay)
+  assert.equal(await queued.count(), 2)
+
+  const selected = hostPage.waitForResponse(selectionUrl)
+  const started = hostPage.waitForRequest(`${base}/api/spotify/play`)
+  await hostPlay.click()
+  const selection = await selected
+  assert.equal(selection.request().postDataJSON().revision, reordered.revision)
+  const playingRoom = await selection.json()
+  assert.equal(playingRoom.current, 'sp-red-1')
+  assert.deepEqual(playingRoom.requests, ['sp-sun-1'])
+  assert.equal((await started).postDataJSON().uri, 'spotify:track:sp-red-1')
+  await hostPage.getByRole('button', { name: 'Ⅱ Pause' }).waitFor()
+  assert.equal(playRequests, playsBeforeQueue + 1)
+  assert.equal(await hostPage.locator('.hero h1').innerText(), 'Red Lights')
+  assert.deepEqual(
+    (await readPlaybackEvents(hostPage))
+      .filter((event) => event.roomId === reordered.id && ['play', 'skip'].includes(event.kind))
+      .map((event) => [event.kind, event.trackId]),
+    [['play', 'sp-red-1']],
+  )
 
   // MU0b: a pre-scope-expansion session gets honest labelling and a re-consent prompt,
   // and room exit disposes the SDK device cleanly.
@@ -1040,10 +1347,19 @@ try {
   await scopedPage.goto(base + '/')
   await scopedPage.getByRole('link', { name: /Continue with Spotify/ }).click()
   await scopedPage.getByText('User scoped').waitFor()
-  await scopedPage.getByLabel('Opener title').fill('Red Lights')
-  await scopedPage.getByLabel('Opener artist').fill('The Afterhours')
-  await scopedPage.getByRole('button', { name: 'Resolve & start party' }).click()
+  await scopedPage.getByLabel('Song title', { exact: true }).fill('Red Lights')
+  await scopedPage.getByLabel('Artist', { exact: true }).fill('The Afterhours')
+  await scopedPage.getByRole('button', { name: 'Add to queue' }).click()
+  await scopedPage.locator('.queue .track').getByText('Red Lights').waitFor()
+  await expectCover(scopedPage, redCover)
+  const playsBeforeSelection = playRequests
+  await scopedPage.getByRole('button', { name: 'Next ↠' }).click()
+  await scopedPage.locator('.queue .track').waitFor({ state: 'detached' })
   await scopedPage.locator('.hero h1').getByText('Red Lights').waitFor()
+  assert.equal(playRequests, playsBeforeSelection, 'Next alone still selects without playing')
+  await expectCover(scopedPage, redCover)
+  await scopedPage.reload()
+  await expectCover(scopedPage, redCover)
   await scopedPage.waitForFunction(() => window.__encorePlayerToken === 'at-scoped')
   await scopedPage.getByRole('button', { name: '▶ Play' }).click()
   // MU0c / issue #163: with preview media blocked, the UI degrades honestly
@@ -1052,11 +1368,15 @@ try {
   await scopedPage.getByRole('link', { name: /Update Spotify permissions/ }).waitFor()
   await scopedPage.getByRole('button', { name: 'End party' }).click()
   await scopedPage.getByText('Party closed. The link has expired.').waitFor()
+  assert.equal(await scopedPage.locator('.chat-pane').count(), 0)
   assert.equal(
     await scopedPage.evaluate(() => window.__encoreDisconnected),
     true,
     'room exit must disconnect the SDK device',
   )
+  await scopedPage.getByRole('button', { name: 'Open my room' }).click()
+  await scopedPage.getByLabel('Chat message').waitFor()
+  assert.equal(await scopedPage.locator('.hero img.album-art').count(), 0)
 
   // MU0b: sign-out disposes the host SDK device cleanly.
   await hostPage.getByRole('button', { name: 'Sign out' }).click()
@@ -1109,9 +1429,9 @@ try {
   // MU0b: demo mode refuses player tokens honestly, never loads the SDK and labels
   // its simulated playback correctly (zero external calls).
   await demoPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
-  await demoPage.getByLabel('Opener title').fill('Solar Echoes')
-  await demoPage.getByLabel('Opener artist').fill('Nigel Stanford')
-  await demoPage.getByRole('button', { name: 'Resolve & start party' }).click()
+  await demoPage.getByLabel('Song title', { exact: true }).fill('Solar Echoes')
+  await demoPage.getByLabel('Artist', { exact: true }).fill('Nigel Stanford')
+  await demoPage.getByRole('button', { name: 'Set opener' }).click()
   await demoPage.locator('.hero h1').getByText('Solar Echoes').waitFor()
   await demoPage.getByRole('button', { name: '▶ Play' }).click()
   await demoPage.getByText('Playing in Evaluator Demo Mode (Simulated Spotify Playback)').waitFor()

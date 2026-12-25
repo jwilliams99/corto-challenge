@@ -4,7 +4,9 @@ export const MAX_CUSTOM_DJS_PER_ACCOUNT = 3
 export const MAX_CUSTOM_DJ_PROMPT_LENGTH = 4000
 export const MAX_DJ_REASON_LENGTH = 500
 export const MAX_HTTP_BODY_BYTES = 16384
-export const PARTY_TTL_MS = 4 * 60 * 60 * 1000
+export const INVITATION_TTL_MS = 4 * 60 * 60 * 1000
+export const PENDING_RECOMMENDATION_TTL_MS = 4 * 60 * 60 * 1000
+export const PARTY_SHARING_TTL_MS = 4 * 60 * 60 * 1000
 export const MAX_PENDING_OAUTH_STATES = 1000
 export const MAX_ACTIVE_ROOMS_PER_OWNER = 2
 export const MAX_TOTAL_ACTIVE_ROOMS = 100
@@ -25,6 +27,21 @@ export const previewSchema = z.object({
 })
 export type Preview = z.infer<typeof previewSchema>
 
+// Keep display artwork within the Spotify hosts allowed by the image policy.
+export const albumArtUrlSchema = z
+  .string()
+  .max(2048)
+  .refine((value) => {
+    const url = URL.parse(value)
+    return (
+      url?.protocol === 'https:' &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      (url.hostname.endsWith('.scdn.co') || url.hostname.endsWith('.spotifycdn.com'))
+    )
+  })
+
 // Resolved, playable real tracks. Rooms carry Spotify tracks only (MU0a); the
 // provider policy keeps display data, AI evidence and playable audio separate.
 export const roomTrackSchema = z
@@ -37,7 +54,7 @@ export const roomTrackSchema = z
     previewUrl: z.string().url().nullable().optional(),
     durationMs: z.number().int().nonnegative().optional(),
     genre: z.string().min(1).max(64).nullable().optional(),
-    albumArtUrl: z.string().url().nullable().optional(),
+    albumArtUrl: albumArtUrlSchema.nullish(),
   })
   .strict()
 export type RoomTrack = z.infer<typeof roomTrackSchema>
@@ -80,15 +97,24 @@ export function moveRequest(
   next.splice(to, 0, trackId)
   return next
 }
-export const roomSchema = z.object({ dj: djNameSchema, current: roomTrackSchema }).strict()
+export const roomSchema = z
+  .object({ dj: djNameSchema, current: roomTrackSchema.nullish() })
+  .strict()
 export const changeSchema = z.object({ track: roomTrackSchema }).strict()
 export const changeSchemaWithRevision = changeSchema
   .extend({ revision: z.number().int().nonnegative().optional() })
   .strict()
+const queueRevisionSchema = changeSchemaWithRevision.pick({ revision: true })
+export const moveRequestSchema = queueRevisionSchema.extend({
+  beforeTrackId: roomTrackSchema.shape.id.nullish(),
+})
+export const removeRequestSchema = queueRevisionSchema.extend({
+  trackId: roomTrackSchema.shape.id.optional(),
+})
 export const updateCurrentSchema = z
   .object({
     dj: djNameSchema,
-    current: roomTrackSchema,
+    current: roomTrackSchema.optional(),
     revision: z.number().int().nonnegative().optional(),
   })
   .strict()
@@ -97,7 +123,7 @@ export const partySchema = z
     // Stable room id so room-scoped clients (insights, telemetry) target the
     // viewed party rather than an owner-wide newest-room heuristic.
     id: z.string().min(1).max(64),
-    current: z.string().min(1).max(64),
+    current: z.string().min(1).max(64).nullable(),
     currentTrack: roomTrackSchema.nullable(),
     dj: djNameSchema,
     requests: z.array(z.string().min(1).max(64)),
@@ -180,7 +206,7 @@ export const resolvedSpotifyTrackSchema = z.object({
   artist: z.string().min(1).max(255),
   previewUrl: z.string().url().nullable().optional(),
   durationMs: z.number().int().nonnegative().optional(),
-  albumArtUrl: z.string().url().nullable().optional(),
+  albumArtUrl: albumArtUrlSchema.nullish(),
 })
 export type ResolvedSpotifyTrack = z.infer<typeof resolvedSpotifyTrackSchema>
 

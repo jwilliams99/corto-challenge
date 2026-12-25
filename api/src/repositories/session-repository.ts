@@ -22,6 +22,7 @@ export type CreateSessionInput = {
 export interface SessionRepository {
   create(key: string, data: CreateSessionInput): Promise<void>
   find(key: string, now: number): Promise<SessionData | null>
+  isActive(digest: string, accountId: string, now: number): Promise<boolean>
   updateTokens(key: string, access: string, refresh: string, tokenExpires: number): Promise<void>
   delete(key: string): Promise<void>
   sweepExpired(now: number): Promise<void>
@@ -116,11 +117,20 @@ export class KnexSessionRepository implements SessionRepository {
     })
   }
 
-  async find(key: string, now: number): Promise<SessionData | null> {
-    const row = await this.db('sessions')
-      .join('accounts', 'accounts.id', 'sessions.account_id')
-      .where('sessions.key', hashSessionKey(key))
+  private activeSession(digest: string, now: number) {
+    return this.db('sessions')
+      .where('sessions.key', digest)
       .andWhere('sessions.expires_at', '>', now)
+  }
+
+  async isActive(digest: string, accountId: string, now: number): Promise<boolean> {
+    const row = await this.activeSession(digest, now).where({ account_id: accountId }).first('key')
+    return !!row
+  }
+
+  async find(key: string, now: number): Promise<SessionData | null> {
+    const row = await this.activeSession(hashSessionKey(key), now)
+      .join('accounts', 'accounts.id', 'sessions.account_id')
       .select(
         'sessions.key',
         'sessions.access_token as access',
@@ -206,14 +216,23 @@ export class InMemorySessionRepository implements SessionRepository {
     this.sessions.set(hashSessionKey(key), { ...data })
   }
 
-  async find(key: string, now: number): Promise<SessionData | null> {
-    const hashedKey = hashSessionKey(key)
-    const session = this.sessions.get(hashedKey)
+  private activeSession(digest: string, now: number) {
+    const session = this.sessions.get(digest)
     if (!session) return null
     if (session.expires <= now) {
-      this.sessions.delete(hashedKey)
+      this.sessions.delete(digest)
       return null
     }
+    return session
+  }
+
+  async isActive(digest: string, accountId: string, now: number): Promise<boolean> {
+    return this.activeSession(digest, now)?.accountId === accountId
+  }
+
+  async find(key: string, now: number): Promise<SessionData | null> {
+    const session = this.activeSession(hashSessionKey(key), now)
+    if (!session) return null
     const account = await this.accounts.findById(session.accountId)
     if (!account) return null
     return {

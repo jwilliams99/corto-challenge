@@ -2,7 +2,6 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createApi } from './api.ts'
 import { InMemoryRoomRepository } from './repositories/room-repository.ts'
-import { InMemoryInvitationRepository } from './repositories/invitation-repository.ts'
 import { InMemoryQueueRepository } from './repositories/queue-repository.ts'
 import { InMemoryRoomTrackRepository } from './repositories/room-track-repository.ts'
 import { InMemoryTrackPlayRepository } from './repositories/track-play-repository.ts'
@@ -48,18 +47,16 @@ test('party close purges room chat messages and users can read and delete their 
   }
 
   const roomRepo = new InMemoryRoomRepository()
-  const invitationRepo = new InMemoryInvitationRepository()
   const queueRepo = new InMemoryQueueRepository(roomRepo)
   const roomTrackRepo = new InMemoryRoomTrackRepository()
   const trackPlayRepo = new InMemoryTrackPlayRepository()
   const playbackEventRepo = new InMemoryPlaybackEventRepository()
-  const chatMessageRepo = new InMemoryChatMessageRepository(roomRepo, invitationRepo)
+  const chatMessageRepo = new InMemoryChatMessageRepository(roomRepo, roomRepo.invitations)
 
   const now = Date.now()
   const api = createApi(auth, {
     clock: () => now,
     roomRepo,
-    invitationRepo,
     queueRepo,
     roomTrackRepo,
     trackPlayRepo,
@@ -78,7 +75,7 @@ test('party close purges room chat messages and users can read and delete their 
   user = guest
   const roomRes = await api(request('/api/party', { token: guestToken }))
   assert.equal(roomRes.status, 200)
-  const activeRooms = await roomRepo.findActiveByOwner(host.id, now)
+  const activeRooms = await roomRepo.findActiveByOwner(host.id)
   const roomId = activeRooms[0].id
 
   // Create messages in Room A directly via repo
@@ -160,18 +157,16 @@ test('bulk message deletion is scoped to the active room (#196)', async () => {
   }
 
   const roomRepo = new InMemoryRoomRepository()
-  const invitationRepo = new InMemoryInvitationRepository()
   const queueRepo = new InMemoryQueueRepository(roomRepo)
   const roomTrackRepo = new InMemoryRoomTrackRepository()
   const trackPlayRepo = new InMemoryTrackPlayRepository()
   const playbackEventRepo = new InMemoryPlaybackEventRepository()
-  const chatMessageRepo = new InMemoryChatMessageRepository(roomRepo, invitationRepo)
+  const chatMessageRepo = new InMemoryChatMessageRepository(roomRepo, roomRepo.invitations)
 
   const now = Date.now()
   const api = createApi(auth, {
     clock: () => now,
     roomRepo,
-    invitationRepo,
     queueRepo,
     roomTrackRepo,
     trackPlayRepo,
@@ -189,7 +184,7 @@ test('bulk message deletion is scoped to the active room (#196)', async () => {
   // Guest joins Room A
   user = guest
   await api(request('/api/party', { token: guestTokenA }))
-  const activeRoomsA = await roomRepo.findActiveByOwner(host.id, now)
+  const activeRoomsA = await roomRepo.findActiveByOwner(host.id)
   const roomAId = activeRoomsA[0].id
 
   // Create Room B (owned by guest)
@@ -203,7 +198,7 @@ test('bulk message deletion is scoped to the active room (#196)', async () => {
     }),
   )
   assert.equal(createResB.status, 201)
-  const guestRooms = await roomRepo.findActiveByOwner(guest.id, now)
+  const guestRooms = await roomRepo.findActiveByOwner(guest.id)
   const roomBId = guestRooms[0].id
 
   // Guest creates messages in both rooms

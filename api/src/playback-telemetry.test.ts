@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createApi, type PendingRecommendation } from './api.ts'
 import { InMemoryTrackPlayRepository } from './repositories/track-play-repository.ts'
-import { PARTY_TTL_MS, PLAYBACK_EVENT_RETENTION_MS } from '@encore/contracts'
+import { PENDING_RECOMMENDATION_TTL_MS, PLAYBACK_EVENT_RETENTION_MS } from '@encore/contracts'
 import type { Auth } from './auth.ts'
 
 const base = 'http://localhost'
@@ -297,7 +297,7 @@ test('accepted DJ recommendations attribute as recommendation source with accept
   assert.equal(events[0].kind, 'accept')
 })
 
-test('room expiry sweeps an unaccepted pending recommendation (#159)', async () => {
+test('an unaccepted pending recommendation expires independently of the room (#159)', async () => {
   let now = 0
   const pendingRecommendations = new Map<string, PendingRecommendation>()
   const stack = setup({ clock: () => now, pendingRecommendations })
@@ -315,11 +315,9 @@ test('room expiry sweeps an unaccepted pending recommendation (#159)', async () 
   assert.equal(recommendationResponse.status, 200)
   assert.equal(pendingRecommendations.size, 1, 'the issued recommendation is held for the room')
 
-  // The room expires with the party TTL without any current-track transition;
-  // the lifecycle sweep must clear the pending entry along with the room.
-  now += PARTY_TTL_MS + 1
+  now += PENDING_RECOMMENDATION_TTL_MS
   const after = await stack.api(request('/api/party'))
-  assert.equal(after.status, 404, 'the expired room is gone')
+  assert.equal(after.status, 200, 'the room remains open')
   assert.equal(pendingRecommendations.size, 0, 'expiry without acceptance clears the entry')
 })
 

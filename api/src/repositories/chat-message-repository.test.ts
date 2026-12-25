@@ -6,6 +6,7 @@ import { KnexAccountRepository } from './account-repository.ts'
 import { KnexRoomRepository, InMemoryRoomRepository } from './room-repository.ts'
 import { KnexInvitationRepository, InMemoryInvitationRepository } from './invitation-repository.ts'
 import {
+  type ChatMessageRepository,
   KnexChatMessageRepository,
   InMemoryChatMessageRepository,
 } from './chat-message-repository.ts'
@@ -22,40 +23,59 @@ const makeMessage = (overrides: Partial<DjChatMessage> = {}): DjChatMessage => (
   ...overrides,
 })
 
-test('InMemoryChatMessageRepository: scope-leak, retention, deletion and secret redaction', async () => {
+async function checkReplayWindow(repo: ChatMessageRepository, roomId: string, senderId: string) {
+  const start = Date.now() - 1000
+  const message = (id: string, offset: number, dj = 'Roxy') =>
+    makeMessage({ id, roomId, senderId, dj, createdAt: new Date(start + offset).toISOString() })
+  await repo.create(message('c', 2))
+  await repo.create(message('b', 1))
+  await repo.create(message('a', 1))
+  await repo.create(message('deleted', 3))
+  await repo.deleteMessage('deleted', senderId)
+  await repo.create(message('other', 4, 'Luna'))
+
+  const options = { dj: 'Roxy', sinceMs: start + 1, limit: 2 }
+  const replay = await repo.findForMember(roomId, senderId, options)
+  assert.deepEqual(
+    replay.map((m) => m.id),
+    ['b', 'c'],
+  )
+  assert.deepEqual(await repo.findByRoom(roomId, options), replay)
+  assert.deepEqual(await repo.findByRoom(roomId, { ...options, limit: 0 }), [])
+  const original = await repo.findByRoom(roomId, { ...options, window: 'oldest' })
+  assert.deepEqual(
+    original.map((m) => m.id),
+    ['a', 'b'],
+  )
+}
+
+test('InMemoryChatMessageRepository: scope-leak, retention, deletion and secret redaction', async (t) => {
   const roomRepo = new InMemoryRoomRepository()
   const invitationRepo = new InMemoryInvitationRepository()
   const repo = new InMemoryChatMessageRepository(roomRepo, invitationRepo)
 
-  const roomA = await roomRepo.create(
-    {
-      id: 'room-a',
-      ownerId: 'acc-host-a',
-      hostKey: 'hk-a',
-      guestKey: 'gk-a',
-      dj: 'Roxy',
-      currentTrack: 'sp-1',
-      revision: 1,
-      expiresAt: Date.now() + 3600000,
-    },
-    { now: Date.now() },
-  )
+  const roomA = await roomRepo.create({
+    id: 'room-a',
+    ownerId: 'acc-host-a',
+    hostKey: 'hk-a',
+    guestKey: 'gk-a',
+    dj: 'Roxy',
+    currentTrack: 'sp-1',
+    revision: 1,
+  })
   await invitationRepo.recordMembership(roomA.id, 'acc-host-a', 'host')
-  await invitationRepo.recordMembership(roomA.id, 'acc-guest-a', 'guest')
+  const invite = await invitationRepo.createInvitation(roomA.id, 'gk-a', Date.now() + 3600000)
+  await invitationRepo.recordMembership(roomA.id, 'acc-guest-a', 'guest', invite.id)
 
-  const roomB = await roomRepo.create(
-    {
-      id: 'room-b',
-      ownerId: 'acc-host-b',
-      hostKey: 'hk-b',
-      guestKey: 'gk-b',
-      dj: 'Luna',
-      currentTrack: 'sp-2',
-      revision: 1,
-      expiresAt: Date.now() + 3600000,
-    },
-    { now: Date.now() },
-  )
+  const roomB = await roomRepo.create({
+    id: 'room-b',
+    ownerId: 'acc-host-b',
+    hostKey: 'hk-b',
+    guestKey: 'gk-b',
+    dj: 'Luna',
+    currentTrack: 'sp-2',
+    revision: 1,
+  })
   await invitationRepo.recordMembership(roomB.id, 'acc-host-b', 'host')
 
   // Create messages in Room A
@@ -100,6 +120,8 @@ test('InMemoryChatMessageRepository: scope-leak, retention, deletion and secret 
 
   const guestARead = await repo.findForMember('room-a', 'acc-guest-a')
   assert.equal(guestARead.length, 2)
+  await invitationRepo.revokeByRoom(roomA.id)
+  await assert.rejects(repo.findForMember(roomA.id, 'acc-guest-a'), { statusCode: 403 })
 
   // 2. Negative authorisation: Stranger cannot read messages for Room A (rejected with 403)
   await assert.rejects(
@@ -228,9 +250,13 @@ test('InMemoryChatMessageRepository: scope-leak, retention, deletion and secret 
   assert.ok(!msgWithSecret.text.includes(spotifyTokenFixture))
   assert.ok(!msgWithSecret.text.includes('secret_access_token_fixture_value_abc123'))
   assert.ok(msgWithSecret.text.includes('[REDACTED]'))
+
+  await t.test('replay returns the newest visible messages in chronological order', () =>
+    checkReplayWindow(repo, roomA.id, roomA.ownerId),
+  )
 })
 
-test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in PostgreSQL', async () => {
+test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in PostgreSQL', async (t) => {
   const db = getDb()
   const schemaName = 'cmr_test_' + Date.now()
   await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
@@ -251,35 +277,28 @@ test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in 
     const hostB = await accountRepo.upsertBySpotifyId('sp-host-b', 'Host B')
     const stranger = await accountRepo.upsertBySpotifyId('sp-stranger', 'Stranger')
 
-    const roomA = await roomRepo.create(
-      {
-        id: 'room-pg-a',
-        ownerId: hostA.id,
-        hostKey: 'hk-pga',
-        guestKey: 'gk-pga',
-        dj: 'Roxy',
-        currentTrack: 'sp-1',
-        revision: 1,
-        expiresAt: Date.now() + 3600000,
-      },
-      { now: Date.now() },
-    )
+    const roomA = await roomRepo.create({
+      id: 'room-pg-a',
+      ownerId: hostA.id,
+      hostKey: 'hk-pga',
+      guestKey: 'gk-pga',
+      dj: 'Roxy',
+      currentTrack: 'sp-1',
+      revision: 1,
+    })
     await invitationRepo.recordMembership(roomA.id, hostA.id, 'host')
-    await invitationRepo.recordMembership(roomA.id, guestA.id, 'guest')
+    const invite = await invitationRepo.createInvitation(roomA.id, 'gk-pga', Date.now() + 3600000)
+    await invitationRepo.recordMembership(roomA.id, guestA.id, 'guest', invite.id)
 
-    const roomB = await roomRepo.create(
-      {
-        id: 'room-pg-b',
-        ownerId: hostB.id,
-        hostKey: 'hk-pgb',
-        guestKey: 'gk-pgb',
-        dj: 'Luna',
-        currentTrack: 'sp-2',
-        revision: 1,
-        expiresAt: Date.now() + 3600000,
-      },
-      { now: Date.now() },
-    )
+    const roomB = await roomRepo.create({
+      id: 'room-pg-b',
+      ownerId: hostB.id,
+      hostKey: 'hk-pgb',
+      guestKey: 'gk-pgb',
+      dj: 'Luna',
+      currentTrack: 'sp-2',
+      revision: 1,
+    })
     await invitationRepo.recordMembership(roomB.id, hostB.id, 'host')
 
     // Insert messages
@@ -323,6 +342,8 @@ test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in 
 
     const guestARead = await repo.findForMember(roomA.id, guestA.id)
     assert.equal(guestARead.length, 2)
+    await invitationRepo.revokeByRoom(roomA.id)
+    await assert.rejects(repo.findForMember(roomA.id, guestA.id), { statusCode: 403 })
 
     // Negative authorisation: stranger read rejected
     await assert.rejects(
@@ -429,6 +450,10 @@ test('KnexChatMessageRepository: scope-leak, retention, deletion and cascade in 
 
     // Room B messages intact
     assert.ok((await repo.findForMember(roomB.id, hostB.id)).length >= 1)
+
+    await t.test('replay returns the newest visible messages in chronological order', () =>
+      checkReplayWindow(repo, roomA.id, hostA.id),
+    )
 
     // Room cascade: deleting room cascades to chat_messages
     await testDb('rooms').where({ id: roomB.id }).delete()
