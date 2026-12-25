@@ -1336,6 +1336,27 @@ try {
     [['play', 'sp-red-1']],
   )
 
+  // When a song ends, Spotify usually autoplays an unrelated track. The room
+  // must still advance to its next request instead of leaving autoplay running.
+  const playsBeforeAutoplay = playRequests
+  const advanced = hostPage.waitForRequest(`${base}/api/spotify/play`)
+  await hostPage.evaluate(() => {
+    const player = window.__encorePlayer
+    player.state = {
+      duration: 200000,
+      position: 1500,
+      paused: false,
+      track_window: {
+        current_track: { uri: 'spotify:track:spotify-autoplay' },
+        previous_tracks: [{ uri: 'spotify:track:sp-red-1' }],
+      },
+    }
+    player.emit('player_state_changed', player.state)
+  })
+  assert.equal((await advanced).postDataJSON().uri, 'spotify:track:sp-sun-1')
+  await hostPage.locator('.hero h1').getByText('Sun Room').waitFor({ timeout: 5000 })
+  assert.equal(playRequests, playsBeforeAutoplay + 1, 'advance once past Spotify autoplay')
+
   // MU0b: a pre-scope-expansion session gets honest labelling and a re-consent prompt,
   // and room exit disposes the SDK device cleanly.
   const scopedContext = await browser.newContext({ viewport: { width: 1200, height: 900 } })

@@ -48,7 +48,7 @@ import {
   executeQueueTransition,
 } from './announcements'
 import { type RotationMemory, rotation } from './continuity'
-import { completion, PLAYBACK_POLL_MS, transportLabel } from './completion'
+import { completion, handover, PLAYBACK_POLL_MS, transportLabel } from './completion'
 import { ChatPane } from './chat-pane'
 import {
   authMessage,
@@ -675,6 +675,9 @@ export default function Home() {
     if (result.mode === 'spotify-sdk' && result.playing && !guest) {
       const ended = completion(track.uri)
       const checkState = (state: unknown, via: 'event' | 'poll' = 'event') => {
+        // A null state (device briefly unavailable) is not evidence; passing it
+        // on would discard the progress completion() needs.
+        if (!state) return
         const s = state as {
           paused?: boolean
           track_window?: {
@@ -695,13 +698,14 @@ export default function Home() {
               : { uri: currentUri, url: art },
           )
         }
-        if (
-          s?.paused === false &&
-          currentUri &&
-          currentUri !== track.uri &&
-          partyRef.current?.requestTracks.some((t) => t.uri === currentUri)
+        // Spotify moved past this track (autoplay, or a request it already
+        // queued): completion() no longer tracks it, so hand over here.
+        const next = handover(
+          track.uri,
+          state,
+          partyRef.current?.requestTracks.map((t) => t.uri) ?? [],
         )
-          finish(currentUri)
+        if (next.advance) finish(next.alreadyPlayingUri)
         else if (ended(state, performance.now(), via)) finish()
       }
       sdkState.current = checkState

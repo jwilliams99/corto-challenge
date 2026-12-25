@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { completion } from './completion.ts'
+import { completion, handover } from './completion.ts'
 
 test('only a progressing track at its natural end completes once', () => {
   const state = (position: number, paused = false, uri = 'one') => ({
@@ -436,4 +436,50 @@ test('long track reset requires valid duration and fresh samples even after a te
     assert.equal(detect(end, 242375, 'poll'), !interruption)
     assert.equal(detect(end, 242500, 'poll'), false)
   }
+})
+
+// Spotify plays one track per command. At its natural end the SDK either
+// autoplays an unrelated track or moves to a track it already queued, and the
+// completion engine stops tracking once the current URI changes. The handover
+// check must catch both, or the room never advances to its next request.
+const sdk = (current: string | undefined, previous: string[] = [], paused = false) => ({
+  paused,
+  position: 1000,
+  duration: 200000,
+  track_window: {
+    current_track: current ? { uri: current } : undefined,
+    previous_tracks: previous.map((uri) => ({ uri })),
+  },
+})
+
+test('handover advances when Spotify autoplays past the finished track', () => {
+  const finished = 'spotify:track:finished'
+  assert.deepEqual(handover(finished, sdk('spotify:track:radio', [finished]), []), {
+    advance: true,
+  })
+  // Autoplay may already have paused on the new track; it still left ours.
+  assert.deepEqual(handover(finished, sdk('spotify:track:radio', [finished], true), []), {
+    advance: true,
+  })
+})
+
+test('handover adopts a queued request that Spotify is already playing', () => {
+  const finished = 'spotify:track:finished'
+  const queued = 'spotify:track:queued'
+  assert.deepEqual(handover(finished, sdk(queued, [finished]), [queued]), {
+    advance: true,
+    alreadyPlayingUri: queued,
+  })
+})
+
+test('handover waits while the room track is still current or the state is unknown', () => {
+  const track = 'spotify:track:now'
+  assert.deepEqual(handover(track, sdk(track, ['spotify:track:before']), []), { advance: false })
+  assert.deepEqual(handover(track, null, []), { advance: false })
+  assert.deepEqual(handover(track, sdk(undefined, [track]), []), { advance: false })
+  // A different track without ours in history is not our completion, for
+  // example another app took over the device before ours ever played.
+  assert.deepEqual(handover(track, sdk('spotify:track:other', ['spotify:track:x']), []), {
+    advance: false,
+  })
 })

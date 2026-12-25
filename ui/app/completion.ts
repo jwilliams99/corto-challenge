@@ -235,6 +235,28 @@ export function completion(uri: string, report?: (signal: ResetSignal) => void) 
   }
 }
 
+export type Handover = { advance: false } | { advance: true; alreadyPlayingUri?: string }
+
+// completion() stops tracking once the SDK's current track changes, so a track
+// that ends into Spotify autoplay, or into a track Spotify already queued, is
+// caught here instead. Unknown states never decide anything.
+export function handover(trackUri: string, raw: unknown, queuedUris: readonly string[]): Handover {
+  const state = raw as {
+    paused?: boolean
+    track_window?: {
+      current_track?: { uri?: string }
+      previous_tracks?: Array<{ uri?: string } | null>
+    }
+  } | null
+  const current = state?.track_window?.current_track?.uri
+  if (!state || !current || current === trackUri) return { advance: false }
+  if (state.paused === false && queuedUris.includes(current)) {
+    return { advance: true, alreadyPlayingUri: current }
+  }
+  const history = state.track_window?.previous_tracks ?? []
+  return history.some((entry) => entry?.uri === trackUri) ? { advance: true } : { advance: false }
+}
+
 // Spotify play commands target one device. Never send a newer PUT until the
 // preceding command settles, and re-check ownership just before dispatch.
 export function serialStarts() {
