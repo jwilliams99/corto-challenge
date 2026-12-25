@@ -504,6 +504,22 @@ function installMockSpotifySdk() {
       this.endTimer = setTimeout(() => this.live?.(), duration)
       this.emit('player_state_changed', this.live())
     }
+    // Real Spotify can be this sparse: a "playing" event at the start, no
+    // usable poll readings, then one "paused at zero" event at the end. The
+    // strict completion() detector cannot confirm that; PR #280's rule can.
+    playSparse(uri, duration) {
+      const track_window = { current_track: { uri }, previous_tracks: [] }
+      // Polls report nothing (null), never a stale earlier song.
+      this.live = () => null
+      this.state = null
+      clearTimeout(this.endTimer)
+      this.emit('player_state_changed', { paused: false, position: 0, duration, track_window })
+      this.endTimer = setTimeout(
+        () =>
+          this.emit('player_state_changed', { paused: true, position: 0, duration, track_window }),
+        duration,
+      )
+    }
     connect() {
       this.options.getOAuthToken((token) => {
         window.__encorePlayerToken = token
@@ -1467,9 +1483,10 @@ try {
   })
   await firstShort
   await hostPage.locator('.hero h1').getByText('You Suffer', { exact: true }).waitFor()
-  // "You Suffer" plays to its natural end; the room must start Pt. 2 itself.
+  // "You Suffer" plays to its natural end with only real-Spotify-sparse
+  // evidence (start and end events); the room must start Pt. 2 itself.
   const secondShort = playOf(youSufferPt2, 15000)
-  await hostPage.evaluate((uri) => window.__encorePlayer.playLive(uri, 4933), youSuffer)
+  await hostPage.evaluate((uri) => window.__encorePlayer.playSparse(uri, 4933), youSuffer)
   await secondShort
   await hostPage.locator('.hero h1').getByText('You Suffer Pt. 2').waitFor()
   // Pt. 2 ends with nothing queued: playback stops cleanly, without replaying.
