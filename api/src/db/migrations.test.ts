@@ -1,6 +1,21 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { MAX_CUSTOM_DJS_PER_ACCOUNT } from '@encore/contracts'
+import { z } from 'zod'
+import {
+  MAX_CHAT_MESSAGE_LENGTH,
+  MAX_CUSTOM_DJ_PROMPT_LENGTH,
+  MAX_CUSTOM_DJS_PER_ACCOUNT,
+  createDjInputSchema,
+  djChatMessageSchema,
+  djNameSchema,
+  djTrackEventSchema,
+  listeningItemSchema,
+  muteTrackInputSchema,
+  playlistSchema,
+  playlistTrackSchema,
+  roomTrackSchema,
+  updateDjInputSchema,
+} from '@encore/contracts'
 import { createDb, createDbConfig, getDb, closeDb } from './connection.ts'
 
 test('migration 0001 creates accounts, sessions and listening_connections tables reversibly', async () => {
@@ -1056,6 +1071,140 @@ test('migration 0015 raises the custom DJ ceiling from 3 to 20 and refuses a los
     await testDb.migrate.up()
     await addDjs(4, 20)
     assert.equal((await testDb('custom_djs')).length, 20)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
+
+test('bounded columns are at least as wide as the validation limits that feed them', async () => {
+  // Column widths are storage ceilings: a value that passes validation but
+  // exceeds its column fails at the database with a 500 instead of a 400.
+  // Raising a limit past its column needs a migration, never just a config
+  // or schema change.
+  const maxLengthOf = (schema: z.ZodType): number | null => {
+    let current: z.ZodType = schema
+    while (current instanceof z.ZodOptional || current instanceof z.ZodNullable) {
+      current = current.unwrap() as z.ZodType
+    }
+    return current instanceof z.ZodString ? current.maxLength : null
+  }
+  const bounded: Array<[table: string, column: string, label: string, schema: z.ZodType]> = [
+    ['custom_djs', 'name', 'createDjInputSchema.name', createDjInputSchema.shape.name],
+    ['custom_djs', 'name', 'updateDjInputSchema.name', updateDjInputSchema.shape.name],
+    ['custom_djs', 'style', 'createDjInputSchema.style', createDjInputSchema.shape.style],
+    ['custom_djs', 'style', 'updateDjInputSchema.style', updateDjInputSchema.shape.style],
+    ['rooms', 'dj', 'djNameSchema', djNameSchema],
+    ['queue_items', 'dj', 'djNameSchema', djNameSchema],
+    ['chat_messages', 'dj', 'djNameSchema', djNameSchema],
+    ['rooms', 'current_track', 'roomTrackSchema.id', roomTrackSchema.shape.id],
+    ['queue_items', 'track_id', 'roomTrackSchema.id', roomTrackSchema.shape.id],
+    ['room_tracks', 'track_id', 'roomTrackSchema.id', roomTrackSchema.shape.id],
+    ['room_tracks', 'uri', 'roomTrackSchema.uri', roomTrackSchema.shape.uri],
+    ['room_tracks', 'title', 'roomTrackSchema.title', roomTrackSchema.shape.title],
+    ['room_tracks', 'artist', 'roomTrackSchema.artist', roomTrackSchema.shape.artist],
+    ['room_tracks', 'genre', 'roomTrackSchema.genre', roomTrackSchema.shape.genre],
+    [
+      'spotify_playlist_tracks',
+      'provider_track_id',
+      'playlistTrackSchema.id',
+      playlistTrackSchema.shape.id,
+    ],
+    ['spotify_playlist_tracks', 'uri', 'playlistTrackSchema.uri', playlistTrackSchema.shape.uri],
+    [
+      'spotify_playlist_tracks',
+      'title',
+      'playlistTrackSchema.title',
+      playlistTrackSchema.shape.title,
+    ],
+    [
+      'spotify_playlist_tracks',
+      'artist',
+      'playlistTrackSchema.artist',
+      playlistTrackSchema.shape.artist,
+    ],
+    [
+      'spotify_playlist_tracks',
+      'preview_url',
+      'playlistTrackSchema.previewUrl',
+      playlistTrackSchema.shape.previewUrl,
+    ],
+    ['spotify_playlists', 'name', 'playlistSchema.name', playlistSchema.shape.name],
+    [
+      'spotify_playlists',
+      'provider_playlist_id',
+      'playlistSchema.providerPlaylistId',
+      playlistSchema.shape.providerPlaylistId,
+    ],
+    [
+      'chat_messages',
+      'sender_name',
+      'djChatMessageSchema.senderName',
+      djChatMessageSchema.shape.senderName,
+    ],
+    [
+      'chat_messages',
+      'sender_id',
+      'djChatMessageSchema.senderId',
+      djChatMessageSchema.shape.senderId,
+    ],
+    ['chat_messages', 'room_id', 'djChatMessageSchema.roomId', djChatMessageSchema.shape.roomId],
+    ['listening_items', 'title', 'listeningItemSchema.title', listeningItemSchema.shape.title],
+    ['listening_items', 'artist', 'listeningItemSchema.artist', listeningItemSchema.shape.artist],
+    [
+      'muted_tracks',
+      'track_id',
+      'muteTrackInputSchema.trackId',
+      muteTrackInputSchema.shape.trackId,
+    ],
+    ['muted_tracks', 'title', 'muteTrackInputSchema.title', muteTrackInputSchema.shape.title],
+    ['muted_tracks', 'artist', 'muteTrackInputSchema.artist', muteTrackInputSchema.shape.artist],
+    ['muted_tracks', 'reason', 'muteTrackInputSchema.reason', muteTrackInputSchema.shape.reason],
+    ['dj_track_events', 'track_id', 'djTrackEventSchema.trackId', djTrackEventSchema.shape.trackId],
+    ['dj_track_events', 'room_id', 'djTrackEventSchema.roomId', djTrackEventSchema.shape.roomId],
+    ['dj_track_events', 'dj_id', 'djTrackEventSchema.djId', djTrackEventSchema.shape.djId],
+  ]
+  // Long free text must stay in unbounded columns.
+  const unbounded: Array<[table: string, column: string, limit: number]> = [
+    ['chat_messages', 'text', MAX_CHAT_MESSAGE_LENGTH],
+    ['custom_djs', 'prompt', MAX_CUSTOM_DJ_PROMPT_LENGTH],
+  ]
+
+  const db = getDb()
+  const schemaName = 'mig_test_widths_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+  const testDb = createDb({ ...createDbConfig(), searchPath: [schemaName] })
+  try {
+    await testDb.migrate.latest()
+    const rows: Array<{ table_name: string; column_name: string; width: number | null }> =
+      await testDb('information_schema.columns')
+        .where({ table_schema: schemaName })
+        .select('table_name', 'column_name', { width: 'character_maximum_length' })
+    const widthOf = (table: string, column: string) => {
+      const row = rows.find((r) => r.table_name === table && r.column_name === column)
+      assert.ok(row, `${table}.${column} must exist`)
+      return row.width
+    }
+
+    const problems: string[] = []
+    for (const [table, column, label, schema] of bounded) {
+      const width = widthOf(table, column)
+      const limit = maxLengthOf(schema)
+      if (width === null) continue
+      if (limit === null) {
+        problems.push(`${label} has no max length but ${table}.${column} is varchar(${width})`)
+      } else if (limit > width) {
+        problems.push(`${label} allows ${limit} but ${table}.${column} is varchar(${width})`)
+      }
+    }
+    for (const [table, column, limit] of unbounded) {
+      const width = widthOf(table, column)
+      if (width !== null && width < limit) {
+        problems.push(`${table}.${column} is varchar(${width}) but must hold ${limit}`)
+      }
+    }
+    assert.deepEqual(problems, [])
   } finally {
     await testDb.destroy()
     await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)

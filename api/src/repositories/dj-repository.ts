@@ -35,19 +35,25 @@ export async function ensureInitialCustomDj(
   }
 }
 
+export type CreateDjOptions = {
+  // The account's allowance from entitlementsFor(); never above the database
+  // ceiling MAX_CUSTOM_DJS_PER_ACCOUNT, which the trigger enforces regardless.
+  maxDjs?: number
+}
+
 export interface DjRepository {
   listByAccount(accountId: string): Promise<DjRecord[]>
   findById(id: string, accountId: string): Promise<DjRecord | null>
-  create(accountId: string, input: CreateDjInput): Promise<DjRecord>
+  create(accountId: string, input: CreateDjInput, options?: CreateDjOptions): Promise<DjRecord>
   update(id: string, accountId: string, input: UpdateDjInput): Promise<DjRecord | null>
   delete(id: string, accountId: string): Promise<boolean>
   countByAccount(accountId: string): Promise<number>
 }
 
-function createDjLimitError(): Error & { statusCode: number } {
-  const err = new Error(
-    `Maximum of ${MAX_CUSTOM_DJS_PER_ACCOUNT} custom DJs per account exceeded`,
-  ) as Error & { statusCode: number }
+function createDjLimitError(limit: number): Error & { statusCode: number } {
+  const err = new Error(`Maximum of ${limit} custom DJs per account exceeded`) as Error & {
+    statusCode: number
+  }
   err.statusCode = 400
   return err
 }
@@ -91,21 +97,34 @@ export class KnexDjRepository implements DjRepository {
     return row ? mapDjRow(row) : null
   }
 
-  async create(accountId: string, input: CreateDjInput): Promise<DjRecord> {
-    const count = await this.countByAccount(accountId)
-    if (count >= MAX_CUSTOM_DJS_PER_ACCOUNT) throw createDjLimitError()
+  async create(
+    accountId: string,
+    input: CreateDjInput,
+    options: CreateDjOptions = {},
+  ): Promise<DjRecord> {
+    const maxDjs = Math.min(
+      options.maxDjs ?? MAX_CUSTOM_DJS_PER_ACCOUNT,
+      MAX_CUSTOM_DJS_PER_ACCOUNT,
+    )
     const id = randomBytes(16).toString('base64url')
     try {
-      const [row] = await this.db('custom_djs')
-        .insert({
-          id,
-          account_id: accountId,
-          name: input.name.trim(),
-          prompt: input.prompt?.trim() || null,
-          style: input.style?.trim() || 'General',
-        })
-        .returning('*')
-      return mapDjRow(row)
+      return await this.db.transaction(async (trx) => {
+        // Same lock the trigger takes, so concurrent creates for the last slot
+        // serialise and the allowance holds at any value.
+        await trx('accounts').where({ id: accountId }).forUpdate().first('id')
+        const [{ count }] = await trx('custom_djs').where({ account_id: accountId }).count()
+        if (Number(count) >= maxDjs) throw createDjLimitError(maxDjs)
+        const [row] = await trx('custom_djs')
+          .insert({
+            id,
+            account_id: accountId,
+            name: input.name.trim(),
+            prompt: input.prompt?.trim() || null,
+            style: input.style?.trim() || 'General',
+          })
+          .returning('*')
+        return mapDjRow(row)
+      })
     } catch (err: unknown) {
       if (
         (err as Error & { code?: string })?.code === '23505' ||
@@ -170,9 +189,16 @@ export class InMemoryDjRepository implements DjRepository {
     return { ...dj }
   }
 
-  async create(accountId: string, input: CreateDjInput): Promise<DjRecord> {
-    const count = await this.countByAccount(accountId)
-    if (count >= MAX_CUSTOM_DJS_PER_ACCOUNT) throw createDjLimitError()
+  async create(
+    accountId: string,
+    input: CreateDjInput,
+    options: CreateDjOptions = {},
+  ): Promise<DjRecord> {
+    const maxDjs = Math.min(
+      options.maxDjs ?? MAX_CUSTOM_DJS_PER_ACCOUNT,
+      MAX_CUSTOM_DJS_PER_ACCOUNT,
+    )
+    if ((await this.countByAccount(accountId)) >= maxDjs) throw createDjLimitError(maxDjs)
     const trimmedName = input.name.trim().toLowerCase()
     for (const dj of this.djs.values()) {
       if (dj.accountId === accountId && dj.name.toLowerCase() === trimmedName) {

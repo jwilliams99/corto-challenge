@@ -25,4 +25,19 @@ export default tseslint.config(
       '@typescript-eslint/no-explicit-any': 'warn',
     },
   },
+  {
+    // Server settings are read only through config() in api/src/config/.
+    files: ['api/src/**/*.ts'],
+    ignores: ['api/src/config/**', 'api/src/**/*.test.ts'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'process',
+          property: 'env',
+          message: 'Read settings through config() from api/src/config/index.ts.',
+        },
+      ],
+    },
+  },
 )

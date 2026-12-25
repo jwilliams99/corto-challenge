@@ -1,0 +1,91 @@
+import {
+  CHAT_MESSAGE_RETENTION_MS,
+  CHAT_RATE_LIMIT_PER_MINUTE,
+  DJ_INFERENCE_RATE_LIMIT_PER_ROOM_PER_MINUTE,
+  DJ_INFERENCE_RATE_LIMIT_PER_USER_PER_MINUTE,
+  INVITATION_TTL_MS,
+  MAX_ACTIVE_ROOMS_PER_OWNER,
+  MAX_CHAT_MESSAGES_PER_ROOM,
+  MAX_CUSTOM_DJS_PER_ACCOUNT,
+  MAX_PENDING_OAUTH_STATES,
+  MAX_TOTAL_ACTIVE_ROOMS,
+  OPENROUTER_TIMEOUT_MS,
+  PARTY_SHARING_TTL_MS,
+  PENDING_RECOMMENDATION_TTL_MS,
+  PLAYBACK_EVENT_RETENTION_MS,
+  PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE,
+  PLAYLIST_RETENTION_MS,
+  PRESENCE_SETTLE_GRACE_MS,
+  PROVIDER_TIMEOUT_MS,
+  SESSION_TTL_MS,
+} from '@encore/contracts'
+import type { EncoreConfig } from './schema.ts'
+
+// Built-in values: the app runs with no config file and no optional
+// environment variables. Limits come from the shared constants so that
+// `shared` stays the single source of default values.
+export const DEFAULT_TIER = 'free'
+
+export function defaultConfig(): EncoreConfig {
+  return {
+    server: { env: 'development', host: '127.0.0.1', port: 3000, logFormat: 'json' },
+    database: {
+      url: '',
+      host: '127.0.0.1',
+      port: 5433,
+      user: 'encore',
+      password: '',
+      name: 'encore',
+    },
+    secrets: {
+      tokenKey: '',
+      openRouterApiKey: '',
+      spotifyClientId: '',
+      spotifyClientSecret: '',
+      metabrainzClientId: '',
+      metabrainzClientSecret: '',
+    },
+    auth: { sessionTtlMs: SESSION_TTL_MS, maxPendingOauthStates: MAX_PENDING_OAUTH_STATES },
+    rooms: {
+      invitationTtlMs: INVITATION_TTL_MS,
+      maxTotalActive: MAX_TOTAL_ACTIVE_ROOMS,
+      pendingRecommendationTtlMs: PENDING_RECOMMENDATION_TTL_MS,
+      partySharingTtlMs: PARTY_SHARING_TTL_MS,
+    },
+    chat: {
+      presenceGraceMs: PRESENCE_SETTLE_GRACE_MS,
+      retentionMs: CHAT_MESSAGE_RETENTION_MS,
+      maxMessagesPerRoom: MAX_CHAT_MESSAGES_PER_ROOM,
+    },
+    dj: {
+      model: '',
+      operatorPrompt: '',
+      openRouterTimeoutMs: OPENROUTER_TIMEOUT_MS,
+      playlistEvidenceEnabled: false,
+    },
+    providers: {
+      timeoutMs: PROVIDER_TIMEOUT_MS,
+      spotifyApiBase: 'https://api.spotify.com',
+      spotifyAccountsBase: 'https://accounts.spotify.com',
+      listenBrainzApiBase: 'https://api.listenbrainz.org',
+    },
+    spotify: { redirectUri: '' },
+    metabrainz: { redirectUri: 'http://127.0.0.1:3000/api/auth/musicbrainz/callback' },
+    retention: {
+      playlistMs: PLAYLIST_RETENTION_MS,
+      playbackEventMs: PLAYBACK_EVENT_RETENTION_MS,
+    },
+    defaultTier: DEFAULT_TIER,
+    tiers: {
+      [DEFAULT_TIER]: {
+        maxActiveRooms: MAX_ACTIVE_ROOMS_PER_OWNER,
+        maxCustomDjs: MAX_CUSTOM_DJS_PER_ACCOUNT,
+        chatRatePerMinute: CHAT_RATE_LIMIT_PER_MINUTE,
+        djInferencePerUserPerMinute: DJ_INFERENCE_RATE_LIMIT_PER_USER_PER_MINUTE,
+        djInferencePerRoomPerMinute: DJ_INFERENCE_RATE_LIMIT_PER_ROOM_PER_MINUTE,
+        playerTokenRatePerMinute: PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE,
+        features: { playlistEvidence: true },
+      },
+    },
+  }
+}

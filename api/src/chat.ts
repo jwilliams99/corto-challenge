@@ -3,11 +3,7 @@ import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer } from 'ws'
 import {
-  CHAT_MESSAGE_RETENTION_MS,
-  CHAT_RATE_LIMIT_PER_MINUTE,
-  MAX_CHAT_MESSAGES_PER_ROOM,
   MAX_HTTP_BODY_BYTES,
-  PRESENCE_SETTLE_GRACE_MS,
   djChatMessageSchema,
   djChatRequestSchema,
   djChatResponseSchema,
@@ -17,6 +13,8 @@ import {
   type DjChatResponse,
 } from '@encore/contracts'
 import { isTrustedOrigin, type createAuth } from './auth.ts'
+import { config } from './config/index.ts'
+import { entitlementsFor } from './entitlements.ts'
 import type { RoomRepository } from './repositories/room-repository.ts'
 import { roomAccessId } from './repositories/invitation-repository.ts'
 import type { ChatMessageRepository } from './repositories/chat-message-repository.ts'
@@ -41,10 +39,6 @@ export type PartyChatOptions = {
   roomRepo: RoomRepository
   chatMessageRepo?: ChatMessageRepository
   clock?: () => number
-  presenceGraceMs?: number
-  rateLimitPerMinute?: number
-  retentionMs?: number
-  maxMessagesPerRoom?: number
   djPipeline?: DjPipelineSink
 }
 
@@ -65,6 +59,8 @@ type Connection = {
   isActive: () => Promise<boolean>
   // Per-connection minute bucket, mirroring the MU0b player-token pattern.
   bucket: { minute: number; count: number }
+  // The account's allowance, resolved once when the connection opens.
+  rateLimitPerMinute: number
 }
 
 const upgradeReasons: Record<number, string> = {
@@ -79,10 +75,6 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
   const { auth, roomRepo, chatMessageRepo, djPipeline } = options
   const invitationRepo = roomRepo.invitations
   const clock = options.clock ?? Date.now
-  const presenceGraceMs = options.presenceGraceMs ?? PRESENCE_SETTLE_GRACE_MS
-  const rateLimitPerMinute = options.rateLimitPerMinute ?? CHAT_RATE_LIMIT_PER_MINUTE
-  const retentionMs = options.retentionMs ?? CHAT_MESSAGE_RETENTION_MS
-  const maxMessagesPerRoom = options.maxMessagesPerRoom ?? MAX_CHAT_MESSAGES_PER_ROOM
 
   // Frame payloads are capped at the canonical HTTP body limit; oversized
   // frames are closed with 1009 at the protocol layer (threat model 6).
@@ -176,7 +168,7 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
     const minute = Math.floor(clock() / 60000)
     const count = connection.bucket.minute === minute ? connection.bucket.count + 1 : 1
     connection.bucket = { minute, count }
-    if (count > rateLimitPerMinute) {
+    if (count > connection.rateLimitPerMinute) {
       send(connection.socket, {
         type: 'error',
         code: 'rate_limited',
@@ -262,7 +254,7 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
       settled.delete(connection.accountId)
       if (settled.size === 0) pendingDepartures.delete(connection.roomId)
       void broadcast(connection.roomId, presenceFrame(connection.roomId))
-    }, presenceGraceMs)
+    }, config().chat.presenceGraceMs)
     settled.set(connection.accountId, timer)
   }
 
@@ -272,6 +264,7 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
     roomId: string,
     accessId: string,
     isActive: () => Promise<boolean>,
+    rateLimitPerMinute: number,
   ) => {
     const connection: Connection = {
       socket,
@@ -280,6 +273,7 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
       accessId,
       isActive,
       bucket: { minute: -1, count: 0 },
+      rateLimitPerMinute,
     }
     let room = connections.get(roomId)
     if (!room) {
@@ -326,10 +320,10 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
         try {
           const room = await authorisedRoom(connection)
           if (!room) return
-          const sinceMs = clock() - retentionMs
+          const sinceMs = clock() - config().chat.retentionMs
           const history = await chatMessageRepo.findByRoom(roomId, {
             sinceMs,
-            limit: maxMessagesPerRoom,
+            limit: config().chat.maxMessagesPerRoom,
             dj: room.dj,
           })
           if ((await authorisedRoom(connection))?.dj !== room.dj) return
@@ -366,8 +360,9 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
         const accessId = await roomAccessId(room, session.account.id, invitationRepo, clock())
         if (!accessId) return reject(socket, 403)
         if (socket.destroyed) return
+        const { chatRatePerMinute } = await entitlementsFor(session.account.id)
         wss.handleUpgrade(request, socket, head, (ws) =>
-          attach(ws, session.account, room.id, accessId, session.isActive),
+          attach(ws, session.account, room.id, accessId, session.isActive, chatRatePerMinute),
         )
       } catch (err) {
         console.error('Encore: party chat upgrade failed:', err)

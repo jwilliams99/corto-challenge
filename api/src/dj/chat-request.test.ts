@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { djChatActionCardSchema, type DjChatMessage } from '@encore/contracts'
 import { createConversationalDjEngine } from './conversational.ts'
 import { resolveSpotifyTrack } from '../providers/index.ts'
+import { resetConfigForTesting, setConfigForTesting } from '../config/index.ts'
 
 const request = (text: string) => ({
   message: {
@@ -18,12 +19,13 @@ const request = (text: string) => ({
   humansPresent: 2,
   djName: 'Steel DJ',
 })
-test('direct requests use Spotify, respect addressing and limit, and never invoke a model', async () => {
+test('direct requests use Spotify, respect addressing and limit, and never invoke a model', async (t) => {
   const searches: string[] = []
   let modelCalls = 0
+  setConfigForTesting({ tiers: { free: { djInferencePerUserPerMinute: 2 } } })
+  t.after(resetConfigForTesting)
   const engine = createConversationalDjEngine({
     openRouter: { apiKey: 'test', model: 'mock' },
-    maxInferencePerUserPerMinute: 2,
     fetcher: async () => {
       modelCalls++
       return new Response(null, { status: 500 })

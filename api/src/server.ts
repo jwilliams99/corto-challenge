@@ -3,6 +3,8 @@ import { resolve } from 'node:path'
 import type { Server } from 'node:http'
 import type { Knex } from 'knex'
 import { createApi } from './api.ts'
+import { config, ConfigError, configSources } from './config/index.ts'
+import { entitlementsFor } from './entitlements.ts'
 import { createAuth } from './auth.ts'
 import { createPartyChat, type PartyChat } from './chat.ts'
 import { getDb, closeDb } from './db/connection.ts'
@@ -25,13 +27,7 @@ import { KnexPlaybackEventRepository } from './repositories/playback-event-repos
 import { KnexPlaylistRepository } from './repositories/playlist-repository.ts'
 import { KnexChatMessageRepository } from './repositories/chat-message-repository.ts'
 import { KnexListeningEventRepository } from './repositories/listening-event-repository.ts'
-import {
-  CHAT_MESSAGE_RETENTION_MS,
-  presetDjs,
-  type DjChatMessage,
-  type Evidence,
-  type RoomTrack,
-} from '@encore/contracts'
+import { presetDjs, type DjChatMessage, type Evidence, type RoomTrack } from '@encore/contracts'
 import { createConversationalDjEngine } from './dj/conversational.ts'
 import { extractPlaylistPreferenceSignals } from './dj/playlist-evidence.ts'
 import { resolveSpotifyTrack } from './providers/index.ts'
@@ -51,6 +47,13 @@ export type RunningServer = Server & {
 }
 
 export async function startServer(options: ServerOptions = {}): Promise<RunningServer> {
+  // Load and validate configuration before touching the database or network.
+  const settings = config()
+  const sources = configSources()
+  console.log(
+    `Encore: configuration from ${sources.file ?? 'built-in defaults'}` +
+      (sources.env.length ? `; environment overrides: ${sources.env.join(', ')}` : ''),
+  )
   const db = options.db ?? getDb()
   const [batchNo, log] = await db.migrate.latest()
   if (log.length > 0) {
@@ -74,9 +77,10 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   const chatMessageRepo = new KnexChatMessageRepository(db)
   const listeningEventRepo = new KnexListeningEventRepository(db)
 
+  const openRouter = { apiKey: settings.secrets.openRouterApiKey, model: settings.dj.model }
   const auth = createAuth({
-    clientId: process.env.SPOTIFY_CLIENT_ID ?? '',
-    redirectUri: process.env.SPOTIFY_REDIRECT_URI ?? '',
+    clientId: settings.secrets.spotifyClientId,
+    redirectUri: settings.spotify.redirectUri,
     accountRepo,
     sessionRepo,
     onAccountReady: async (account) => {
@@ -98,16 +102,11 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     playlistRepo,
     chatMessageRepo,
     listeningEventRepo,
-    openRouter: {
-      apiKey: process.env.OPENROUTER_API_KEY ?? '',
-      model: process.env.OPENROUTER_MODEL ?? '',
-    },
+    openRouter,
     metaBrainz: {
-      clientId: process.env.METABRAINZ_CLIENT_ID ?? '',
-      clientSecret: process.env.METABRAINZ_CLIENT_SECRET ?? '',
-      redirectUri:
-        process.env.METABRAINZ_REDIRECT_URI ??
-        'http://127.0.0.1:3000/api/auth/musicbrainz/callback',
+      clientId: settings.secrets.metabrainzClientId,
+      clientSecret: settings.secrets.metabrainzClientSecret,
+      redirectUri: settings.metabrainz.redirectUri,
     },
   })
   // MU1: the WebSocket party chat transport shares this HTTP server through
@@ -115,22 +114,22 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   // MU2 wires the conversational DJ engine onto its pipeline entry point.
   let serverTokenCache: { token: string; expiresAt: number } | null = null
   const getServerSpotifyToken = async (): Promise<string | null> => {
-    const clientId = process.env.SPOTIFY_CLIENT_ID
-    const clientSecret = process.env.SPOTIFY_CLIENT_SECRET
+    const clientId = settings.secrets.spotifyClientId
+    const clientSecret = settings.secrets.spotifyClientSecret
     if (!clientId || !clientSecret) return null
     const now = Date.now()
     if (serverTokenCache && serverTokenCache.expiresAt > now + 60000) {
       return serverTokenCache.token
     }
     try {
-      const response = await fetch('https://accounts.spotify.com/api/token', {
+      const response = await fetch(`${settings.providers.spotifyAccountsBase}/api/token`, {
         method: 'POST',
         headers: {
           'content-type': 'application/x-www-form-urlencoded',
           authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`,
         },
         body: new URLSearchParams({ grant_type: 'client_credentials' }),
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(settings.providers.timeoutMs),
       })
       if (!response.ok) return null
       const data = (await response.json()) as { access_token?: string; expires_in?: number }
@@ -167,13 +166,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   }
 
   const conversationalDj = createConversationalDjEngine({
-    openRouter: {
-      apiKey: process.env.OPENROUTER_API_KEY ?? '',
-      model: process.env.OPENROUTER_MODEL ?? '',
-    },
-    operatorPrompt: process.env.ENCORE_OPERATOR_PROMPT,
+    openRouter,
     resolveTrack,
-    playlistEvidenceEnabled: process.env.ENCORE_PLAYLIST_EVIDENCE_ENABLED === 'true',
   })
 
   let chatRef: PartyChat | null = null
@@ -201,14 +195,15 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
         const currentRecord = candidates.find((r) => r.id === room.currentTrack)
         const chatHistory = await chatMessageRepo.findByRoom(room.id, {
           dj: room.dj,
-          sinceMs: Date.now() - CHAT_MESSAGE_RETENTION_MS,
+          sinceMs: Date.now() - settings.chat.retentionMs,
           // Keep the existing inference window separate from room replay until #265.
           window: 'oldest',
           limit: 10,
         })
         const humansPresent = chatRef ? chatRef.humansPresent(room.id) : 1
         let playlistEvidence: Evidence[] | undefined
-        if (playlistRepo && process.env.ENCORE_PLAYLIST_EVIDENCE_ENABLED === 'true') {
+        const ownerAccess = await entitlementsFor(room.ownerId)
+        if (playlistRepo && ownerAccess.features.playlistEvidence) {
           try {
             const playlists = await playlistRepo.findByAccount(room.ownerId)
             const signals = extractPlaylistPreferenceSignals(playlists)
@@ -228,6 +223,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
           currentTrack: currentRecord ?? null,
           chatHistory,
           playlistEvidence,
+          roomOwnerId: room.ownerId,
         })
         if (reply && chatRef) {
           const delivered = await chatRef.sendDjMessage(room.id, {
@@ -254,8 +250,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   chatRef = partyChat
   const server = createEncoreServer(api, { onUpgrade: partyChat.handleUpgrade }) as RunningServer
   server.chat = partyChat
-  const port = options.port ?? Number(process.env.PORT || 3000)
-  const host = options.host ?? (process.env.HOST || '127.0.0.1')
+  const port = options.port ?? settings.server.port
+  const host = options.host ?? settings.server.host
 
   let stopping = false
   server.stop = async () => {
@@ -315,7 +311,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   startServer().catch((err) => {
-    console.error('Encore: failed to start server:', err)
+    // A configuration mistake needs its message, not a stack trace.
+    console.error('Encore: failed to start server:', err instanceof ConfigError ? err.message : err)
     process.exit(1)
   })
 }

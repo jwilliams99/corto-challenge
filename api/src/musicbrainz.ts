@@ -7,6 +7,7 @@ import {
   buildStateCookie,
   prunePendingStates,
 } from './oauth.ts'
+import { config } from './config/index.ts'
 
 export type MetaBrainzOptions = {
   clientId: string
@@ -105,14 +106,14 @@ export function createMetaBrainz(options: MetaBrainzOptions) {
           client_secret: clientSecret,
           code_verifier: saved.verifier,
         }),
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(config().providers.timeoutMs),
       })
       if (!response.ok) return fail('failed')
       const token = (await response.json()) as { access_token?: unknown }
       if (typeof token.access_token !== 'string' || !token.access_token) return fail('failed')
       const profileResponse = await fetcher(userInfoUrl, {
         headers: { authorization: `Bearer ${token.access_token}` },
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(config().providers.timeoutMs),
       })
       if (!profileResponse.ok) return fail('failed')
       const profile = (await profileResponse.json()) as { username?: unknown; sub?: unknown }

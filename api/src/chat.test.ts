@@ -16,6 +16,7 @@ import {
 import { createAuth } from './auth.ts'
 import { createEncoreServer } from './http.ts'
 import { CHAT_PATH, createPartyChat, type DjPipelineSink } from './chat.ts'
+import { resetConfigForTesting, setConfigForTesting } from './config/index.ts'
 import {
   InMemoryAccountRepository,
   KnexAccountRepository,
@@ -185,6 +186,15 @@ type HubOptions = {
 }
 
 function setupChatHub(options: HubOptions = {}) {
+  // Limits come from configuration; each test starts from the defaults.
+  setConfigForTesting({
+    ...(options.presenceGraceMs === undefined
+      ? {}
+      : { chat: { presenceGraceMs: options.presenceGraceMs } }),
+    ...(options.rateLimitPerMinute === undefined
+      ? {}
+      : { tiers: { free: { chatRatePerMinute: options.rateLimitPerMinute } } }),
+  })
   let now = 1_750_000_000_000
   const clock = () => now
   const accountRepo = new InMemoryAccountRepository()
@@ -202,10 +212,6 @@ function setupChatHub(options: HubOptions = {}) {
     auth,
     roomRepo,
     clock,
-    ...(options.presenceGraceMs === undefined ? {} : { presenceGraceMs: options.presenceGraceMs }),
-    ...(options.rateLimitPerMinute === undefined
-      ? {}
-      : { rateLimitPerMinute: options.rateLimitPerMinute }),
     ...(options.djPipeline === undefined ? {} : { djPipeline: options.djPipeline }),
     ...(options.chatMessageRepo === undefined ? {} : { chatMessageRepo: options.chatMessageRepo }),
   })
@@ -735,12 +741,9 @@ test('party chat binds to persisted Postgres rooms, memberships and hashed sessi
   const accountRepo = new KnexAccountRepository(testDb)
   const sessionRepo = new KnexSessionRepository(testDb)
   const roomRepo = new KnexRoomRepository(testDb)
-  const env = { ...process.env }
-  Object.assign(process.env, {
-    OPENROUTER_API_KEY: 'stub',
-    OPENROUTER_MODEL: 'stub',
-    SPOTIFY_CLIENT_ID: 'stub',
-    SPOTIFY_CLIENT_SECRET: 'stub',
+  setConfigForTesting({
+    secrets: { openRouterApiKey: 'stub', spotifyClientId: 'stub', spotifyClientSecret: 'stub' },
+    dj: { model: 'stub' },
   })
   const originalFetch = globalThis.fetch
   const actions = [
@@ -886,7 +889,7 @@ test('party chat binds to persisted Postgres rooms, memberships and hashed sessi
     await expectUpgradeStatus(port, room.id, undefined, 401)
   } finally {
     globalThis.fetch = originalFetch
-    process.env = env
+    resetConfigForTesting()
     await server.stop()
     await testDb.destroy()
     await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)

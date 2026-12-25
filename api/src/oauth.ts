@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { MAX_PENDING_OAUTH_STATES } from '@encore/contracts'
+import { config } from './config/index.ts'
 
 export const randomBase64Url = (bytes = 32): string => randomBytes(bytes).toString('base64url')
 
@@ -32,7 +32,7 @@ export function buildStateCookie(options: {
 export function prunePendingStates<T extends { expires: number }>(
   pending: Map<string, T>,
   now: number,
-  maxCapacity = MAX_PENDING_OAUTH_STATES,
+  maxCapacity = config().auth.maxPendingOauthStates,
 ): void {
   for (const [key, value] of pending) {
     if (value.expires <= now) pending.delete(key)

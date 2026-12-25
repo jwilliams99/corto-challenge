@@ -2,7 +2,6 @@ import { z } from 'zod'
 import {
   GENRE_CONTINUITY_PROMPT,
   MAX_DJ_REASON_LENGTH,
-  OPENROUTER_TIMEOUT_MS,
   modelProposalSchema,
   presetDjs,
   type Evidence,
@@ -10,6 +9,7 @@ import {
   type Recommendation,
   type RoomTrack,
 } from '@encore/contracts'
+import { config as encoreConfig } from '../config/index.ts'
 import { fallbackRotation } from './index.ts'
 import { extractFacts, verifyClaims } from '../insights/verifier.ts'
 import { renderVerifiedReason } from '../insights/renderer.ts'
@@ -171,7 +171,7 @@ export async function recommendNext(
           { role: 'user', content: JSON.stringify(payload) },
         ],
       }),
-      signal: AbortSignal.timeout(config.timeoutMs ?? OPENROUTER_TIMEOUT_MS),
+      signal: AbortSignal.timeout(config.timeoutMs ?? encoreConfig().dj.openRouterTimeoutMs),
     })
   } catch {
     return fallbackRecommendation(

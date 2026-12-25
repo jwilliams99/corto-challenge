@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { Knex } from 'knex'
+import { MAX_LISTENING_TEXT_LENGTH } from '@encore/contracts'
 
 export type ListeningItemRecord = {
   id: string
@@ -69,8 +70,8 @@ export class KnexListeningItemRepository implements ListeningItemRepository {
     let count = 0
     for (const item of items) {
       const id = randomBytes(16).toString('base64url')
-      const title = item.title.trim().slice(0, 200)
-      const artist = item.artist.trim().slice(0, 200)
+      const title = item.title.trim().slice(0, MAX_LISTENING_TEXT_LENGTH)
+      const artist = item.artist.trim().slice(0, MAX_LISTENING_TEXT_LENGTH)
       const itemKey = item.id.trim().slice(0, 128)
       const playedAt = parseValidDate(item.playedAt)
       await this.db('listening_items')

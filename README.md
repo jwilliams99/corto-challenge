@@ -78,6 +78,18 @@ npm run test:e2e   # browser checks (requires a Playwright browser)
 
 The server applies Knex migrations at startup. Migration `0013` preserves existing rooms and requires guests to rejoin with a valid invitation. Migration `0014` allows the same song in different DJs’ queues. Before rolling back, resolve duplicate songs across DJs in each room and choose a track for every idle room. Rolling back `0013` removes saved artwork and restores timed room expiry.
 
+## Configuration
+
+The server reads every setting through one validated, read-only interface (`config()` in `api/src/config/`). Values come from three layers, each overriding the one before:
+
+1. Built-in defaults, taken from the shared constants. The app runs with no configuration file.
+2. An optional YAML file: `config/encore.yaml`, or the path in `ENCORE_CONFIG`. Copy `config/encore.example.yaml`, which lists every setting with its default. The local file is gitignored because it may hold a private operator prompt. Compose mounts `./config` read-only into the container.
+3. Environment variables. Each setting maps to `ENCORE_` plus its key path in upper snake case; for example, `chat.presenceGraceMs` becomes `ENCORE_CHAT_PRESENCE_GRACE_MS`. The existing names (`HOST`, `PORT`, `POSTGRES_*`, `SPOTIFY_*`, `OPENROUTER_*` and so on) keep working.
+
+Secrets and database settings come from the environment only; the server refuses to start if the file contains them. Unknown keys and invalid values also stop startup, with an error that names the setting and where it came from, but never its value. The startup log lists which file and variables applied. Changes take effect on restart.
+
+Per-account limits (active rooms, custom DJs, chat, DJ and player-token rates, and playlist evidence) are grouped into tiers. Every account currently uses `defaultTier` (`free`). A tier can tighten a limit but never exceed what the database enforces; for example, `maxCustomDjs` cannot exceed 20. Schema-bound limits such as message, prompt and title lengths, and playlist sizes, are deliberately not configurable: raising one needs a migration, and a test checks every bounded column against its validation limit.
+
 ## Local deployment
 
 Per project invariants in `AGENTS.md`, building and running the Encore application locally for deployment purposes must proceed exclusively through Docker Compose. Bare-metal host execution (`npm run build` + `npm start`) is strictly prohibited for deployment to ensure containerised reproducibility and prevent uncommitted artefacts or environment drift from leaking into runs. Host-level Node/npm commands are reserved for quality gates and developer verification (`npm run check` and `npm run test:e2e`).

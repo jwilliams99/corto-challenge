@@ -1,18 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
-  CHAT_MESSAGE_RETENTION_MS,
-  INVITATION_TTL_MS,
-  MAX_CHAT_MESSAGES_PER_ROOM,
-  MAX_CUSTOM_DJS_PER_ACCOUNT,
   MAX_CUSTOM_DJ_PROMPT_LENGTH,
   MAX_PLAYBACK_EVENTS_PER_PAGE,
-  MAX_TOTAL_ACTIVE_ROOMS,
-  PARTY_SHARING_TTL_MS,
-  PENDING_RECOMMENDATION_TTL_MS,
-  PLAYBACK_EVENT_RETENTION_MS,
-  PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE,
-  PLAYLIST_RETENTION_MS,
-  PROVIDER_TIMEOUT_MS,
   changeSchemaWithRevision,
   connectionStatusSchema,
   createDjInputSchema,
@@ -56,8 +45,9 @@ import {
   type Recommendation,
   type RoomTrack,
 } from '@encore/contracts'
+import { config } from './config/index.ts'
+import { entitlementsFor } from './entitlements.ts'
 import {
-  isPlaylistEvidenceEnabled,
   extractPlaylistPreferenceSignals,
   auditEvidenceCategories,
 } from './dj/playlist-evidence.ts'
@@ -181,7 +171,6 @@ export type ApiOptions = {
   // (#159, #162); production callers use the defaults.
   playerTokenBuckets?: Map<string, PlayerTokenBucket>
   pendingRecommendations?: Map<string, PendingRecommendation>
-  playlistEvidenceEnabled?: boolean
 }
 
 const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
@@ -500,7 +489,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const respondRecommendation = (roomId: string, recommendation: Recommendation, nowMs: number) => {
     pendingRecommendations.set(roomId, {
       trackId: recommendation.track?.id ?? recommendation.trackId,
-      expires: nowMs + PENDING_RECOMMENDATION_TTL_MS,
+      expires: nowMs + config().rooms.pendingRecommendationTtlMs,
     })
     return Response.json(recommendationSchema.parse(recommendation))
   }
@@ -682,7 +671,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     // Account-scoped playback telemetry: users read and delete only their own
     // events; retention pruning runs on both paths.
     if (path === '/api/playback/events' && req.method === 'GET') {
-      await playbackEventRepo.deleteOlderThan(clock() - PLAYBACK_EVENT_RETENTION_MS)
+      await playbackEventRepo.deleteOlderThan(clock() - config().retention.playbackEventMs)
       const requested = Number(url.searchParams.get('limit'))
       const limit =
         Number.isInteger(requested) && requested > 0
@@ -701,7 +690,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (!id && req.method === 'GET') {
         await seedInitialDjIfNeeded(account.id)
         const djs = await djRepo.listByAccount(account.id)
-        return Response.json({ djs, total: djs.length, maxAllowed: MAX_CUSTOM_DJS_PER_ACCOUNT })
+        const { maxCustomDjs } = await entitlementsFor(account.id)
+        return Response.json({ djs, total: djs.length, maxAllowed: maxCustomDjs })
       }
       if (!id && req.method === 'POST') {
         if (!isJson(req)) return error(415, 'Send JSON')
@@ -712,8 +702,9 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             return error(400, `DJ prompt cannot exceed ${MAX_CUSTOM_DJ_PROMPT_LENGTH} characters`)
           return error(400, 'Invalid DJ details')
         }
+        const { maxCustomDjs } = await entitlementsFor(account.id)
         try {
-          const dj = await djRepo.create(account.id, parsed.data)
+          const dj = await djRepo.create(account.id, parsed.data, { maxDjs: maxCustomDjs })
           return Response.json(dj, { status: 201 })
         } catch (err: unknown) {
           if (
@@ -726,10 +717,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             (err as Error & { statusCode?: number }).statusCode === 400 ||
             (err as Error).message?.includes('custom DJs per account')
           ) {
-            return error(
-              400,
-              `Maximum of ${MAX_CUSTOM_DJS_PER_ACCOUNT} custom DJs per account reached`,
-            )
+            return error(400, `Maximum of ${maxCustomDjs} custom DJs per account reached`)
           }
           throw err
         }
@@ -804,7 +792,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       const bucket = playerTokenBuckets.get(account.id)
       const count = bucket?.minute === minute ? bucket.count + 1 : 1
       playerTokenBuckets.set(account.id, { minute, count })
-      if (count > PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE) {
+      if (count > (await entitlementsFor(account.id)).playerTokenRatePerMinute) {
         return new Response(
           JSON.stringify({ error: 'Too many player token requests; retry shortly' }),
           {
@@ -828,8 +816,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (!accessToken) return error(502, 'Spotify access unavailable')
       try {
         const playUrl = parsed.data.deviceId
-          ? `https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(parsed.data.deviceId)}`
-          : 'https://api.spotify.com/v1/me/player/play'
+          ? `${config().providers.spotifyApiBase}/v1/me/player/play?device_id=${encodeURIComponent(parsed.data.deviceId)}`
+          : `${config().providers.spotifyApiBase}/v1/me/player/play`
         const playRes = await fetcher(playUrl, {
           method: 'PUT',
           headers: {
@@ -837,7 +825,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             'content-type': 'application/json',
           },
           body: JSON.stringify({ uris: [parsed.data.uri] }),
-          signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+          signal: AbortSignal.timeout(config().providers.timeoutMs),
         })
         if (!playRes.ok) {
           const reason = await classifyPlayFailure(playRes)
@@ -871,10 +859,13 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         const accessToken = await auth.accessToken(req)
         if (!accessToken) return error(502, 'Spotify access unavailable')
         try {
-          const spotifyRes = await fetcher('https://api.spotify.com/v1/me/tracks?limit=50', {
-            headers: { authorization: `Bearer ${accessToken}` },
-            signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
-          })
+          const spotifyRes = await fetcher(
+            `${config().providers.spotifyApiBase}/v1/me/tracks?limit=50`,
+            {
+              headers: { authorization: `Bearer ${accessToken}` },
+              signal: AbortSignal.timeout(config().providers.timeoutMs),
+            },
+          )
           if (!spotifyRes.ok) return error(502, 'Failed to fetch Spotify liked songs')
           const data = (await spotifyRes.json()) as {
             items?: Array<{
@@ -956,7 +947,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       }
       if (path === '/api/library/playlists' && req.method === 'GET') {
         // Retention pruning runs on the read path, mirroring playback events.
-        await playlistRepo.deleteOlderThan(now - PLAYLIST_RETENTION_MS)
+        await playlistRepo.deleteOlderThan(now - config().retention.playlistMs)
         const records = await playlistRepo.findByAccount(account.id)
         return Response.json(
           playlistsResponseSchema.parse({
@@ -1196,7 +1187,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (!path.startsWith('/api/party')) return missing()
     if (req.method === 'POST' && !isJson(req)) return error(415, 'Send JSON')
     const now = clock()
-    prunePendingStates(pendingRecommendations, now, MAX_TOTAL_ACTIVE_ROOMS)
+    prunePendingStates(pendingRecommendations, now, config().rooms.maxTotalActive)
     prunePendingStates(partySharing, now, partySharing.size)
     if (path === '/api/party' && (req.method === 'PUT' || req.method === 'POST')) {
       const reuseLatest = req.method === 'PUT'
@@ -1226,13 +1217,21 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             dj: parsed.data.dj,
             currentTrack: parsed.data.current?.id ?? null,
           },
-          { reuseLatest },
+          {
+            reuseLatest,
+            maxPerOwner: (await entitlementsFor(account.id)).maxActiveRooms,
+            maxTotal: config().rooms.maxTotalActive,
+          },
         )
         if (reuseLatest) return Response.json(await partyState(created))
         if (parsed.data.current) {
           await roomTrackRepo.upsert(created.id, parsed.data.current, 'seed', account.id)
         }
-        await invitationRepo.createInvitation(created.id, guest, now + INVITATION_TTL_MS)
+        await invitationRepo.createInvitation(
+          created.id,
+          guest,
+          now + config().rooms.invitationTtlMs,
+        )
         return Response.json({ guest, host }, { status: 201 })
       } catch (err: unknown) {
         if ((err as Error & { statusCode?: number }).statusCode === 429) {
@@ -1270,7 +1269,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (path === '/api/party/playback/events' && req.method === 'POST') {
       const parsed = playbackEventInputSchema.safeParse(await readJson(req))
       if (!parsed.success) return error(400, 'Invalid playback event')
-      await playbackEventRepo.deleteOlderThan(now - PLAYBACK_EVENT_RETENTION_MS)
+      await playbackEventRepo.deleteOlderThan(now - config().retention.playbackEventMs)
       const record = await playbackEventRepo.recordEvent({
         roomId: room.id,
         accountId: account.id,
@@ -1284,7 +1283,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (!isHost) return error(403, 'Host access required')
       await invitationRepo.revokeByRoom(room.id)
       const newInvite = token()
-      const expiresAt = now + INVITATION_TTL_MS
+      const expiresAt = now + config().rooms.invitationTtlMs
       await invitationRepo.createInvitation(room.id, newInvite, expiresAt)
       await roomRepo.rotateGuestKey(room.id, newInvite)
       return Response.json({ token: newInvite, expiresAt }, { status: 201 })
@@ -1329,13 +1328,13 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       (path === '/api/party/messages' || path === '/api/party/chat/messages') &&
       req.method === 'GET'
     ) {
-      await chatMessageRepo.deleteOlderThan(now - CHAT_MESSAGE_RETENTION_MS)
+      await chatMessageRepo.deleteOlderThan(now - config().chat.retentionMs)
       const requestedDj = url.searchParams.get('dj') || room.dj
       if (requestedDj !== room.dj) return missing()
       const messages = await chatMessageRepo.findForMember(room.id, account.id, {
         now,
-        sinceMs: now - CHAT_MESSAGE_RETENTION_MS,
-        limit: MAX_CHAT_MESSAGES_PER_ROOM,
+        sinceMs: now - config().chat.retentionMs,
+        limit: config().chat.maxMessagesPerRoom,
         dj: room.dj,
       })
       return Response.json({ messages })
@@ -1585,7 +1584,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         revision: snapshot.revision,
       }
       // Decision B: Playlist preference evidence ingestion behind kill-switch
-      const playlistEnabled = isPlaylistEvidenceEnabled(options.playlistEvidenceEnabled)
+      const playlistEnabled = (await entitlementsFor(account.id)).features.playlistEvidence
       let playlistEvidence: Evidence[] = []
       if (playlistEnabled && playlistRepo) {
         try {
@@ -1842,7 +1841,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         if (!accessId) return missing()
         partySharing.set(key, {
           accessId,
-          expires: now + PARTY_SHARING_TTL_MS,
+          expires: now + config().rooms.partySharingTtlMs,
           itemKeys: parsed.data.itemKeys,
         })
       } else {

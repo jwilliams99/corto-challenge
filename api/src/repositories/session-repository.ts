@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import type { Knex } from 'knex'
 import type { Account } from './account-repository.ts'
 import { hashSecret } from './crypto.ts'
+import { config, DEV_FALLBACK_SECRET } from '../config/index.ts'
 
 export type SessionData = {
   account: Account
@@ -30,26 +31,13 @@ export interface SessionRepository {
 
 export const hashSessionKey = hashSecret
 
-export const DEV_FALLBACK_SECRET = 'encore-dev-token-encryption-secret-32b'
-
-export function resolveTokenEncryptionKey(env: NodeJS.ProcessEnv = process.env): Buffer {
-  const key = env.ENCORE_TOKEN_KEY?.trim()
-  const isProd = env.NODE_ENV === 'production'
-  if (!key) {
-    if (isProd) {
-      throw new Error('ENCORE_TOKEN_KEY is required in production')
-    }
-    if (env.NODE_ENV !== 'test') {
-      console.warn(
-        'encore: ENCORE_TOKEN_KEY unset; using development fallback encryption key. Never use in production.',
-      )
-    }
-    return createHash('sha256').update(DEV_FALLBACK_SECRET).digest()
-  }
-  if (key === DEV_FALLBACK_SECRET && isProd) {
-    throw new Error('ENCORE_TOKEN_KEY cannot use the placeholder dev secret in production')
-  }
-  return createHash('sha256').update(key).digest()
+// The production rules (required, placeholder rejected) and the development
+// fallback warning run once when configuration loads.
+export function resolveTokenEncryptionKey(tokenKey: string = config().secrets.tokenKey): Buffer {
+  const key = tokenKey.trim()
+  return createHash('sha256')
+    .update(key || DEV_FALLBACK_SECRET)
+    .digest()
 }
 
 export function encryptToken(plain: string, key = resolveTokenEncryptionKey()): string {

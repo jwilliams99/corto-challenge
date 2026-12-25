@@ -266,24 +266,13 @@ test('decryptToken warns once with a non-sensitive diagnostic and returns null w
   }
 })
 
-test('resolveTokenEncryptionKey fails fast when key is missing in production', () => {
-  assert.throws(
-    () => resolveTokenEncryptionKey({ NODE_ENV: 'production' }),
-    /ENCORE_TOKEN_KEY is required in production/,
-  )
-  assert.throws(
-    () =>
-      resolveTokenEncryptionKey({
-        NODE_ENV: 'production',
-        ENCORE_TOKEN_KEY: 'encore-dev-token-encryption-secret-32b',
-      }),
-    /ENCORE_TOKEN_KEY cannot use the placeholder dev secret in production/,
-  )
-})
-
-test('resolveTokenEncryptionKey resolves custom key when provided', () => {
-  const key = resolveTokenEncryptionKey({ ENCORE_TOKEN_KEY: 'my-custom-prod-token-secret-123456' })
-  assert.equal(key.length, 32)
+test('resolveTokenEncryptionKey derives a 32-byte key and falls back only when unset', () => {
+  const custom = resolveTokenEncryptionKey('my-custom-prod-token-secret-123456')
+  assert.equal(custom.length, 32)
+  assert.deepEqual(resolveTokenEncryptionKey('  my-custom-prod-token-secret-123456  '), custom)
+  const fallback = resolveTokenEncryptionKey('')
+  assert.equal(fallback.length, 32)
+  assert.notDeepEqual(fallback, custom)
 })
 
 test('KnexSessionRepository invalidates sessions and returns null when key rotation fails decryption', async () => {

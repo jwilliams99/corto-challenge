@@ -1,0 +1,69 @@
+# Encore server configuration: example overrides.
+#
+# Copy to config/encore.yaml (gitignored) and uncomment what you need, or point
+# ENCORE_CONFIG at another file. Precedence, lowest to highest:
+#   built-in defaults → this file → environment variables
+# Every value below is the built-in default. Unknown keys are rejected at
+# startup, and changes take effect on restart.
+#
+# Environment overrides use the key path in upper snake case with an ENCORE_
+# prefix, for example chat.presenceGraceMs → ENCORE_CHAT_PRESENCE_GRACE_MS and
+# tiers.free.chatRatePerMinute → ENCORE_TIERS_FREE_CHAT_RATE_PER_MINUTE.
+#
+# Secrets and database settings are environment-only (.env) and this file
+# rejects them. That covers ENCORE_TOKEN_KEY, OPENROUTER_API_KEY, SPOTIFY_CLIENT_ID,
+# SPOTIFY_CLIENT_SECRET, METABRAINZ_CLIENT_ID, METABRAINZ_CLIENT_SECRET,
+# DATABASE_URL and POSTGRES_*. Server host, port, NODE_ENV and LOG_FORMAT also
+# come from the environment.
+
+# auth:
+#   sessionTtlMs: 14400000            # 4 hours
+#   maxPendingOauthStates: 1000
+
+# rooms:
+#   invitationTtlMs: 14400000         # 4 hours; new invitations only
+#   maxTotalActive: 100               # across all owners
+#   pendingRecommendationTtlMs: 14400000
+#   partySharingTtlMs: 14400000
+
+# chat:
+#   presenceGraceMs: 5000             # departures settle after this window
+#   retentionMs: 86400000             # 24 hours of replayable history
+#   maxMessagesPerRoom: 100
+
+# dj:
+#   model: ''                         # or OPENROUTER_MODEL
+#   operatorPrompt: ''                # platform layer, at most 2000 characters; or ENCORE_OPERATOR_PROMPT
+#   openRouterTimeoutMs: 15000
+#   playlistEvidenceEnabled: false    # global kill-switch; or ENCORE_PLAYLIST_EVIDENCE_ENABLED
+
+# providers:
+#   timeoutMs: 10000
+#   spotifyApiBase: https://api.spotify.com
+#   spotifyAccountsBase: https://accounts.spotify.com
+#   listenBrainzApiBase: https://api.listenbrainz.org
+
+# spotify:
+#   redirectUri: ''                   # or SPOTIFY_REDIRECT_URI
+
+# metabrainz:
+#   redirectUri: http://127.0.0.1:3000/api/auth/musicbrainz/callback
+
+# retention:
+#   playlistMs: 2592000000            # 30 days
+#   playbackEventMs: 2592000000       # 30 days
+
+# Per-account limits. Every account currently resolves to defaultTier. A tier
+# named here that is not built in starts from the free tier's values.
+# maxCustomDjs cannot exceed 20, the ceiling the database enforces.
+# defaultTier: free
+# tiers:
+#   free:
+#     maxActiveRooms: 2
+#     maxCustomDjs: 20
+#     chatRatePerMinute: 30
+#     djInferencePerUserPerMinute: 5
+#     djInferencePerRoomPerMinute: 10
+#     playerTokenRatePerMinute: 12
+#     features:
+#       playlistEvidence: true          # also needs dj.playlistEvidenceEnabled
