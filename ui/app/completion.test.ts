@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { completion } from './completion.ts'
+import { completion, handover, PLAYBACK_POLL_MS, trackObserver } from './completion.ts'
 
 test('only a progressing track at its natural end completes once', () => {
   const state = (position: number, paused = false, uri = 'one') => ({
@@ -437,3 +437,139 @@ test('long track reset requires valid duration and fresh samples even after a te
     assert.equal(detect(end, 242500, 'poll'), false)
   }
 })
+
+// Spotify plays one track per command. At its natural end the SDK either
+// autoplays an unrelated track or moves to a track it already queued, and the
+// completion engine stops tracking once the current URI changes. The handover
+// check must catch both, or the room never advances to its next request.
+const sdk = (current: string | undefined, previous: string[] = [], paused = false) => ({
+  paused,
+  position: 1000,
+  duration: 200000,
+  track_window: {
+    current_track: current ? { uri: current } : undefined,
+    previous_tracks: previous.map((uri) => ({ uri })),
+  },
+})
+
+test('handover advances when Spotify autoplays past the finished track', () => {
+  const finished = 'spotify:track:finished'
+  assert.deepEqual(handover(finished, sdk('spotify:track:radio', [finished]), []), {
+    advance: true,
+  })
+  // Autoplay may already have paused on the new track; it still left ours.
+  assert.deepEqual(handover(finished, sdk('spotify:track:radio', [finished], true), []), {
+    advance: true,
+  })
+})
+
+test('handover adopts a queued request that Spotify is already playing', () => {
+  const finished = 'spotify:track:finished'
+  const queued = 'spotify:track:queued'
+  assert.deepEqual(handover(finished, sdk(queued, [finished]), [queued]), {
+    advance: true,
+    alreadyPlayingUri: queued,
+  })
+})
+
+test('handover waits while the room track is still current or the state is unknown', () => {
+  const track = 'spotify:track:now'
+  assert.deepEqual(handover(track, sdk(track, ['spotify:track:before']), []), { advance: false })
+  assert.deepEqual(handover(track, null, []), { advance: false })
+  assert.deepEqual(handover(track, sdk(undefined, [track]), []), { advance: false })
+  // A different track without ours in history is not our completion, for
+  // example another app took over the device before ours ever played.
+  assert.deepEqual(handover(track, sdk('spotify:track:other', ['spotify:track:x']), []), {
+    advance: false,
+  })
+})
+
+// Regression guard. The page wires this observer to every SDK event and poll;
+// fc4e530 rewrote the page and silently dropped both the autoplay handover and
+// the null-state guard. Keeping the whole decision here keeps it under test.
+const observe = (queued: string[] = []) => {
+  const finishes: Array<string | undefined> = []
+  const check = trackObserver('one', {
+    queued: () => queued,
+    finish: (uri) => finishes.push(uri),
+  })
+  return { check, finishes }
+}
+const playing = (position: number, paused = false, uri = 'one', previous: string[] = []) => ({
+  paused,
+  position,
+  duration: 53000,
+  track_window: {
+    current_track: { uri },
+    previous_tracks: previous.map((entry) => ({ uri: entry })),
+  },
+})
+
+test('the track observer finishes once at a natural end, even with null states in between', () => {
+  const { check, finishes } = observe()
+  for (const at of [50100, 50850, 51600, 52350]) {
+    check(playing(at), 'poll', at)
+    check(null, 'poll', at + 10)
+  }
+  check(playing(0, true), 'event', 53010)
+  check(null, 'poll', 53020)
+  check(playing(0, true), 'event', 53011)
+  check(playing(0, true), 'poll', 53760)
+  assert.deepEqual(finishes, [undefined])
+  check(playing(0, true), 'poll', 54510)
+  assert.deepEqual(finishes, [undefined], 'never finishes twice')
+})
+
+test('the track observer hands over when the song ends into Spotify autoplay', () => {
+  const { check, finishes } = observe(['queued'])
+  check(playing(50100), 'poll', 50100)
+  check(playing(1500, false, 'autoplay', ['one']), 'event', 53100)
+  assert.deepEqual(finishes, [undefined])
+  check(playing(2250, false, 'autoplay', ['one']), 'poll', 53850)
+  assert.deepEqual(finishes, [undefined], 'never finishes twice')
+})
+
+test('the track observer adopts a queued request Spotify already started', () => {
+  const { check, finishes } = observe(['queued'])
+  check(playing(100, false, 'queued', ['one']), 'event', 1000)
+  assert.deepEqual(finishes, ['queued'])
+})
+
+test('the track observer ignores unrelated tracks and lone resets', () => {
+  const { check, finishes } = observe()
+  check(playing(50100), 'poll', 50100)
+  check(playing(100, false, 'other', ['elsewhere']), 'event', 50200)
+  check(playing(0, true), 'event', 50300)
+  check(playing(0, true), 'poll', 51050)
+  assert.deepEqual(finishes, [])
+})
+
+// Real short songs for auto-advance checks: Napalm Death, "You Suffer"
+// (spotify:track:5oD2Z1OOx1Tmcu2mc9sLY2, 4933 ms) and "You Suffer Pt. 2"
+// (spotify:track:1TrG6RABvqwSCtBOltsQ7p, 14200 ms). The page polls every
+// PLAYBACK_POLL_MS, so a 4.9-second song leaves only a handful of samples.
+for (const [title, uri, duration] of [
+  ['You Suffer', 'spotify:track:5oD2Z1OOx1Tmcu2mc9sLY2', 4933],
+  ['You Suffer Pt. 2', 'spotify:track:1TrG6RABvqwSCtBOltsQ7p', 14200],
+] as const) {
+  test(`the track observer confirms the natural end of "${title}" from live polls`, () => {
+    const finishes: Array<string | undefined> = []
+    const check = trackObserver(uri, { queued: () => [], finish: (next) => finishes.push(next) })
+    const window = { current_track: { uri }, previous_tracks: [] }
+    // Playback starts at t=0; the SDK announces it, then the page polls.
+    check({ paused: false, position: 0, duration, track_window: window }, 'event', 0)
+    let at = PLAYBACK_POLL_MS
+    for (; at < duration; at += PLAYBACK_POLL_MS) {
+      check({ paused: false, position: at, duration, track_window: window }, 'poll', at)
+    }
+    assert.deepEqual(finishes, [], 'no finish while the song is playing')
+    // At the end Spotify pauses at zero. The page keeps polling; a poll at
+    // least 250 ms after that reset confirms, and only once.
+    const ended = { paused: true, position: 0, duration, track_window: window }
+    check(ended, 'event', duration + 20)
+    for (const poll of [at, at + PLAYBACK_POLL_MS, at + 2 * PLAYBACK_POLL_MS]) {
+      check(ended, 'poll', poll)
+    }
+    assert.deepEqual(finishes, [undefined])
+  })
+}

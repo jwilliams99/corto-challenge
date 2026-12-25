@@ -48,7 +48,7 @@ import {
   executeQueueTransition,
 } from './announcements'
 import { type RotationMemory, rotation } from './continuity'
-import { completion, PLAYBACK_POLL_MS, transportLabel } from './completion'
+import { PLAYBACK_POLL_MS, trackObserver, transportLabel } from './completion'
 import { ChatPane } from './chat-pane'
 import {
   authMessage,
@@ -673,10 +673,14 @@ export default function Home() {
     }
     result.onEnded?.(() => finish())
     if (result.mode === 'spotify-sdk' && result.playing && !guest) {
-      const ended = completion(track.uri)
+      // Completion and handover live in trackObserver (completion.ts), under
+      // test; this page only wires it up and shows live artwork.
+      const observe = trackObserver(track.uri, {
+        queued: () => partyRef.current?.requestTracks.map((t) => t.uri) ?? [],
+        finish,
+      })
       const checkState = (state: unknown, via: 'event' | 'poll' = 'event') => {
         const s = state as {
-          paused?: boolean
           track_window?: {
             current_track?: { uri?: string; album?: { images?: Array<{ url?: string }> } }
           }
@@ -695,14 +699,7 @@ export default function Home() {
               : { uri: currentUri, url: art },
           )
         }
-        if (
-          s?.paused === false &&
-          currentUri &&
-          currentUri !== track.uri &&
-          partyRef.current?.requestTracks.some((t) => t.uri === currentUri)
-        )
-          finish(currentUri)
-        else if (ended(state, performance.now(), via)) finish()
+        observe(state, via)
       }
       sdkState.current = checkState
       if (initialState.current) checkState(initialState.current)

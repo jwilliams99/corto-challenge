@@ -235,6 +235,64 @@ export function completion(uri: string, report?: (signal: ResetSignal) => void) 
   }
 }
 
+export type Handover = { advance: false } | { advance: true; alreadyPlayingUri?: string }
+
+// completion() stops tracking once the SDK's current track changes, so a track
+// that ends into Spotify autoplay, or into a track Spotify already queued, is
+// caught here instead. Unknown states never decide anything.
+export function handover(trackUri: string, raw: unknown, queuedUris: readonly string[]): Handover {
+  const state = raw as {
+    paused?: boolean
+    track_window?: {
+      current_track?: { uri?: string }
+      previous_tracks?: Array<{ uri?: string } | null>
+    }
+  } | null
+  const current = state?.track_window?.current_track?.uri
+  if (!state || !current || current === trackUri) return { advance: false }
+  if (state.paused === false && queuedUris.includes(current)) {
+    return { advance: true, alreadyPlayingUri: current }
+  }
+  const history = state.track_window?.previous_tracks ?? []
+  return history.some((entry) => entry?.uri === trackUri) ? { advance: true } : { advance: false }
+}
+
+export type TrackObserverOptions = {
+  // URIs currently queued in the room, read at each observation.
+  queued: () => readonly string[]
+  // Called at most once: with a URI when Spotify already plays that request.
+  finish: (alreadyPlayingUri?: string) => void
+}
+
+/**
+ * The single decision the host page applies to every SDK event and poll for
+ * the room's current track. Keep this logic here, under test, rather than in
+ * the page: a page rewrite (fc4e530) once dropped parts of it and the queue
+ * stopped advancing.
+ *
+ * 1. Null states are not evidence. The SDK reports them while the device is
+ *    briefly unavailable, and passing them on discards the progress that
+ *    completion() needs to confirm a natural end.
+ * 2. If Spotify has moved past this track (autoplay, or a request it already
+ *    queued), hand over: completion() stops tracking once the URI changes.
+ * 3. Otherwise ask completion() whether the track reached its natural end.
+ */
+export function trackObserver(trackUri: string, options: TrackObserverOptions) {
+  const ended = completion(trackUri)
+  let finished = false
+  const finish = (alreadyPlayingUri?: string) => {
+    if (finished) return
+    finished = true
+    options.finish(alreadyPlayingUri)
+  }
+  return (state: unknown, via: 'event' | 'poll' = 'event', at = performance.now()) => {
+    if (finished || !state) return
+    const next = handover(trackUri, state, options.queued())
+    if (next.advance) finish(next.alreadyPlayingUri)
+    else if (ended(state, at, via)) finish()
+  }
+}
+
 // Spotify play commands target one device. Never send a newer PUT until the
 // preceding command settles, and re-check ownership just before dispatch.
 export function serialStarts() {
