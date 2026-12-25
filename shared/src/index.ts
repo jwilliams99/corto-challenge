@@ -464,7 +464,7 @@ export const MAX_CHAT_MESSAGES_PER_ROOM = 100
 export const MAX_CHAT_MESSAGES_PER_PAGE = 100
 
 // MU2: Operator platform prompt layer, inference rate limits and addressing contracts.
-export const MAX_OPERATOR_PROMPT_LENGTH = 2000
+export const MAX_OPERATOR_PROMPT_LENGTH = 4000
 export const DJ_INFERENCE_RATE_LIMIT_PER_USER_PER_MINUTE = 5
 export const DJ_INFERENCE_RATE_LIMIT_PER_ROOM_PER_MINUTE = 10
 

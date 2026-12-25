@@ -33,7 +33,7 @@
 
 # dj:
 #   model: ''                         # or OPENROUTER_MODEL
-#   operatorPrompt: ''                # platform layer, at most 2000 characters; or ENCORE_OPERATOR_PROMPT
+#   operatorPrompt: ''                # platform layer, at most 4000 characters; or ENCORE_OPERATOR_PROMPT
 #   openRouterTimeoutMs: 15000
 #   playlistEvidenceEnabled: false    # global kill-switch; or ENCORE_PLAYLIST_EVIDENCE_ENABLED
 

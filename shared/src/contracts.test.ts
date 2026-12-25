@@ -725,7 +725,7 @@ test('chat persistence and retention constants are canonical (MU1b)', async () =
 
 test('operator prompt, action card and addressing policy contracts are canonical (MU2)', async () => {
   const shared = await import('./index.ts')
-  assert.equal(shared.MAX_OPERATOR_PROMPT_LENGTH, 2000)
+  assert.equal(shared.MAX_OPERATOR_PROMPT_LENGTH, 4000)
   assert.equal(shared.DJ_INFERENCE_RATE_LIMIT_PER_USER_PER_MINUTE, 5)
   assert.equal(shared.DJ_INFERENCE_RATE_LIMIT_PER_ROOM_PER_MINUTE, 10)
 

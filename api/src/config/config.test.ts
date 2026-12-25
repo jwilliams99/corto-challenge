@@ -4,7 +4,11 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parse } from 'yaml'
-import { CHAT_RATE_LIMIT_PER_MINUTE, MAX_CUSTOM_DJS_PER_ACCOUNT } from '@encore/contracts'
+import {
+  CHAT_RATE_LIMIT_PER_MINUTE,
+  MAX_CUSTOM_DJS_PER_ACCOUNT,
+  MAX_OPERATOR_PROMPT_LENGTH,
+} from '@encore/contracts'
 import { defaultConfig } from './defaults.ts'
 import { ConfigError, DEFAULT_CONFIG_FILE, envNameFor, loadConfig } from './load.ts'
 import {
@@ -234,9 +238,17 @@ test('tiers are checked against their ceilings and the default tier must exist',
   assert.match(joined, /tiers\.free\.maxActiveRooms: must not exceed rooms\.maxTotalActive/)
 })
 
+test('the operator prompt accepts up to 4000 characters', () => {
+  const prompt = 'x'.repeat(4000)
+  assert.equal(load({ ENCORE_OPERATOR_PROMPT: prompt }).config.dj.operatorPrompt, prompt)
+})
+
 test('the operator prompt is bounded and provider bases must be URLs', () => {
   const joined = issuesOf(() =>
-    load({ ENCORE_OPERATOR_PROMPT: 'x'.repeat(2001), ENCORE_PROVIDERS_SPOTIFY_API_BASE: 'nope' }),
+    load({
+      ENCORE_OPERATOR_PROMPT: 'x'.repeat(MAX_OPERATOR_PROMPT_LENGTH + 1),
+      ENCORE_PROVIDERS_SPOTIFY_API_BASE: 'nope',
+    }),
   ).join('\n')
   assert.match(joined, /dj\.operatorPrompt/)
   assert.match(joined, /providers\.spotifyApiBase/)
