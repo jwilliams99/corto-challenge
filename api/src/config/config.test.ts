@@ -343,3 +343,20 @@ test('the committed example file, uncommented, matches the built-in defaults', (
   // Commented out, it changes nothing.
   assert.deepEqual(load({}, example).config, defaultConfig())
 })
+
+test('the DJ queue depth defaults to 5, honours file and environment, and has a ceiling', () => {
+  assert.equal(load().config.dj.queueDepth, 5)
+  assert.equal(load({}, 'dj:\n  queueDepth: 8\n').config.dj.queueDepth, 8)
+  assert.equal(
+    load({ ENCORE_DJ_QUEUE_DEPTH: '3' }, 'dj:\n  queueDepth: 8\n').config.dj.queueDepth,
+    3,
+  )
+  for (const bad of ['0', '21', 'many']) {
+    assert.ok(
+      issuesOf(() => load({ ENCORE_DJ_QUEUE_DEPTH: bad })).some((issue) =>
+        issue.includes('dj.queueDepth'),
+      ),
+      bad,
+    )
+  }
+})

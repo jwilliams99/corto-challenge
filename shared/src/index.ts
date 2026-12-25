@@ -113,7 +113,11 @@ export const roomSchema = z
   .strict()
 export const changeSchema = z.object({ track: roomTrackSchema }).strict()
 export const changeSchemaWithRevision = changeSchema
-  .extend({ revision: z.number().int().nonnegative().optional() })
+  .extend({
+    revision: z.number().int().nonnegative().optional(),
+    // Host only: a DJ pick queues behind people's requests.
+    djPick: z.boolean().optional(),
+  })
   .strict()
 const queueRevisionSchema = changeSchemaWithRevision.pick({ revision: true })
 export const moveRequestSchema = queueRevisionSchema.extend({
@@ -129,6 +133,11 @@ export const updateCurrentSchema = z
     revision: z.number().int().nonnegative().optional(),
   })
   .strict()
+// DJ picks the host page keeps queued, behind people's requests. The server
+// setting dj.queueDepth chooses a value from 1 up to the ceiling.
+export const DEFAULT_DJ_QUEUE_DEPTH = 5
+export const MAX_DJ_QUEUE_DEPTH = 20
+
 export const partySchema = z
   .object({
     // Stable room id so room-scoped clients (insights, telemetry) target the
@@ -140,6 +149,8 @@ export const partySchema = z
     requests: z.array(z.string().min(1).max(64)),
     requestTracks: z.array(roomTrackSchema),
     revision: z.number().int().nonnegative(),
+    // How many songs the DJ keeps queued; the host page tops the queue up.
+    queueDepth: z.number().int().min(1).max(MAX_DJ_QUEUE_DEPTH).optional(),
   })
   .strict()
 export type Party = z.infer<typeof partySchema>

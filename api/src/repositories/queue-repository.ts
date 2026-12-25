@@ -35,6 +35,9 @@ function checkWithdrawal(removed: boolean, addedBy?: string) {
 
 export interface QueueRepository {
   getRequests(roomId: string, dj?: string): Promise<string[]>
+  // A person's request (addedBy set) queues ahead of DJ picks (no addedBy),
+  // so the songs a DJ keeps queued never delay what people asked for. A DJ
+  // pick queues at the end.
   addTrack(
     roomId: string,
     trackId: string,
@@ -128,6 +131,25 @@ export class KnexQueueRepository implements QueueRepository {
       if (!inserted || inserted.length === 0) {
         const requests = await this.getRequestsTrx(trx, roomId, dj)
         return { queued: false, revision: currentRevision, requests }
+      }
+
+      // A person's request moves ahead of the first DJ pick, still under the
+      // room lock. Positions are not unique, so the shift needs no ordering.
+      if (addedBy !== undefined) {
+        const firstPick = await trx('queue_items')
+          .where({ room_id: roomId, dj })
+          .whereNull('added_by')
+          .min('position as pos')
+          .first()
+        if (firstPick?.pos !== null && firstPick?.pos !== undefined) {
+          const pickPosition = Number(firstPick.pos)
+          await trx('queue_items')
+            .where({ room_id: roomId, dj })
+            .andWhere('position', '>=', pickPosition)
+            .andWhereNot({ id })
+            .increment('position', 1)
+          await trx('queue_items').where({ id }).update({ position: pickPosition })
+        }
       }
 
       // Atomically bump room revision
@@ -288,7 +310,16 @@ export class InMemoryQueueRepository implements QueueRepository {
       position: list.length + 1,
       createdAt: new Date().toISOString(),
     }
-    const updatedList = [...list, item]
+    // A person's request goes ahead of the first DJ pick for this DJ.
+    const firstPick =
+      addedBy === undefined
+        ? -1
+        : list.findIndex((i) => i.addedBy === null && (dj === undefined || i.dj === dj))
+    const updatedList =
+      firstPick === -1
+        ? [...list, item]
+        : [...list.slice(0, firstPick), item, ...list.slice(firstPick)]
+    updatedList.forEach((entry, index) => (entry.position = index + 1))
     this.items.set(roomId, updatedList)
 
     let nextRev = currentRev + 1

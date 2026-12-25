@@ -931,6 +931,7 @@ test('host and guest party flow tracks revisions and suppresses duplicates', asy
       requests: [],
       requestTracks: [],
       revision: 1,
+      queueDepth: 5,
     },
   )
 
@@ -978,6 +979,7 @@ test('host and guest party flow tracks revisions and suppresses duplicates', asy
       requests: ['sp-sun-1'],
       requestTracks: [sunTrack()],
       revision: 2,
+      queueDepth: 5,
     },
   )
 
@@ -1013,6 +1015,7 @@ test('host and guest party flow tracks revisions and suppresses duplicates', asy
       requests: [],
       requestTracks: [],
       revision: 3,
+      queueDepth: 5,
     },
   )
 
@@ -1263,6 +1266,7 @@ test('PUT /api/party opens one idle room, preserves the latest owned room and re
     revision: 1,
     requests: [],
     requestTracks: [],
+    queueDepth: 5,
   })
   assert.deepEqual(second, room)
   assert.deepEqual(third, room)
@@ -4467,4 +4471,72 @@ test('host-only rotation resolves by genre, excluding current, without sending u
   const { track } = await response.json()
   assert.equal(track.id, 'different')
   assert.equal(track.albumArtUrl, 'https://i.scdn.co/image/different')
+})
+
+test('the DJ queue depth reaches the host page and DJ picks queue behind requests', async (t) => {
+  setConfigForTesting({ dj: { queueDepth: 3 } })
+  t.after(resetConfigForTesting)
+  const stack = setup()
+  const host = await signIn(stack, 'host')
+  const guest = await signIn(stack, 'guest')
+  const keys = await createRoom(stack, host.sessionCookie, { dj: 'Roxy', current: realTrack() })
+  const add = (cookie: string, track: object, djPick?: boolean) =>
+    stack.api(
+      makeRequest('/api/party/requests', {
+        method: 'POST',
+        cookie,
+        token: keys.guest,
+        body: djPick === undefined ? { track } : { track, djPick },
+      }),
+    )
+  const party = await (
+    await stack.api(makeRequest('/api/party', { cookie: host.sessionCookie, token: keys.guest }))
+  ).json()
+  assert.equal(party.queueDepth, 3)
+  assert.equal((await add(guest.sessionCookie, sunTrack(), true)).status, 403, 'host-only flag')
+  assert.equal((await add(host.sessionCookie, metalTrack(), true)).status, 200)
+  const requested = await (await add(guest.sessionCookie, sunTrack())).json()
+  assert.deepEqual(requested.requests, [sunTrack().id, metalTrack().id])
+})
+
+test('rotation never picks a song already queued for the DJ', async () => {
+  const stack = setup({
+    handler: async () =>
+      json({
+        tracks: {
+          items: ['queued-pick', 'fresh-pick'].map((id) => ({
+            id,
+            name: id,
+            uri: 'spotify:track:' + id,
+            artists: [{ name: 'Band' }],
+            duration_ms: 120000,
+          })),
+        },
+      }),
+  })
+  const host = await signIn(stack, 'host')
+  const keys = await createRoom(stack, host.sessionCookie, { dj: 'Roxy', current: realTrack() })
+  const queued = {
+    ...sunTrack(),
+    id: 'queued-pick',
+    uri: 'spotify:track:queued-pick',
+  }
+  const add = await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: keys.guest,
+      body: { track: queued, djPick: true },
+    }),
+  )
+  assert.equal(add.status, 200)
+  const response = await stack.api(
+    makeRequest('/api/party/rotation', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: keys.guest,
+      body: { genre: 'metal', offset: 0 },
+    }),
+  )
+  assert.equal((await response.json()).track.id, 'fresh-pick')
 })

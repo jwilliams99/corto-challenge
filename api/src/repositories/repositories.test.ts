@@ -877,6 +877,62 @@ for (const store of ['memory', 'PostgreSQL']) {
   })
 }
 
+for (const store of ['memory', 'PostgreSQL']) {
+  test(`${store} queues people's requests ahead of DJ picks, in arrival order`, async () => {
+    const db = getDb()
+    const account = await repoCreateAccount(new KnexAccountRepository(db), 'sp-dj-depth', 'Host')
+    try {
+      const room = await new KnexRoomRepository(db).create({
+        ownerId: account.id,
+        dj: 'Roxy',
+        hostKey: 'dj-depth-h',
+        guestKey: 'dj-depth-g',
+        currentTrack: null,
+      })
+      const queue = store === 'memory' ? new InMemoryQueueRepository() : new KnexQueueRepository(db)
+      const pick = (id: string) => queue.addTrack(room.id, id, undefined, undefined, 'Roxy')
+      const request = (id: string) => queue.addTrack(room.id, id, account.id, undefined, 'Roxy')
+      await pick('dj-1')
+      await pick('dj-2')
+      await pick('dj-3')
+      assert.deepEqual((await request('ask-1')).requests, ['ask-1', 'dj-1', 'dj-2', 'dj-3'])
+      assert.deepEqual((await request('ask-2')).requests, [
+        'ask-1',
+        'ask-2',
+        'dj-1',
+        'dj-2',
+        'dj-3',
+      ])
+      assert.deepEqual((await pick('dj-4')).requests.at(-1), 'dj-4', 'a DJ pick goes last')
+      assert.equal((await request('dj-2')).queued, false, 'a queued song is not repeated')
+      // Another DJ's picks do not hold back this DJ's requests, and vice versa.
+      await queue.addTrack(room.id, 'other-pick', undefined, undefined, 'Luna')
+      await request('ask-3')
+      assert.deepEqual(await queue.getRequests(room.id, 'Roxy'), [
+        'ask-1',
+        'ask-2',
+        'ask-3',
+        'dj-1',
+        'dj-2',
+        'dj-3',
+        'dj-4',
+      ])
+      assert.deepEqual(await queue.getRequests(room.id, 'Luna'), ['other-pick'])
+      await queue.popTrack(room.id, 'ask-1', 'Roxy')
+      await request('ask-4')
+      assert.deepEqual((await queue.getRequests(room.id, 'Roxy')).slice(0, 4), [
+        'ask-2',
+        'ask-3',
+        'ask-4',
+        'dj-1',
+      ])
+    } finally {
+      await db('accounts').where({ id: account.id }).delete()
+      await closeDb()
+    }
+  })
+}
+
 test('QueueRepository scopes requests by DJ and supports removeTrack with revision bump', async () => {
   const db = getDb()
   const accountRepo = new KnexAccountRepository(db)

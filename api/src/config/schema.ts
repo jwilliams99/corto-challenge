@@ -1,5 +1,9 @@
 import { z } from 'zod'
-import { MAX_CUSTOM_DJS_PER_ACCOUNT, MAX_OPERATOR_PROMPT_LENGTH } from '@encore/contracts'
+import {
+  MAX_CUSTOM_DJS_PER_ACCOUNT,
+  MAX_DJ_QUEUE_DEPTH,
+  MAX_OPERATOR_PROMPT_LENGTH,
+} from '@encore/contracts'
 
 // The validated shape of every server setting. Keys are strict: a typo in the
 // YAML file or an unknown section fails validation instead of being ignored.
@@ -89,6 +93,8 @@ export const configSchema = z
         openRouterTimeoutMs: positiveInt,
         // Global kill-switch; a tier must also enable the feature.
         playlistEvidenceEnabled: z.boolean(),
+        // Songs the DJ keeps queued behind people's requests.
+        queueDepth: positiveInt.max(MAX_DJ_QUEUE_DEPTH),
       })
       .strict(),
     providers: z
