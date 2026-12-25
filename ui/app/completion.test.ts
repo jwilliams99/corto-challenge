@@ -573,3 +573,56 @@ for (const [title, uri, duration] of [
     assert.deepEqual(finishes, [undefined])
   })
 }
+
+test('the track observer treats a relinked copy of the track as the track itself', () => {
+  const linked = (position: number, paused = false, previous: object[] = []) => ({
+    paused,
+    position,
+    duration: 53000,
+    track_window: {
+      current_track: { uri: 'copy', linked_from: { uri: 'one' } },
+      previous_tracks: previous,
+    },
+  })
+  const natural = observe()
+  for (const at of [50100, 50850, 51600, 52350]) natural.check(linked(at), 'poll', at)
+  natural.check(linked(0, true), 'event', 53010)
+  natural.check(linked(0, true), 'poll', 53760)
+  assert.deepEqual(natural.finishes, [undefined], 'natural end of a relinked copy')
+  const autoplay = observe()
+  autoplay.check(linked(50100), 'poll', 50100)
+  autoplay.check(
+    {
+      ...playing(1500, false, 'autoplay'),
+      track_window: {
+        current_track: { uri: 'autoplay' },
+        previous_tracks: [{ uri: 'copy', linked_from: { uri: 'one' } }],
+      },
+    },
+    'event',
+    53100,
+  )
+  assert.deepEqual(autoplay.finishes, [undefined], 'autoplay after a relinked copy')
+})
+
+test('the track observer reports each observation and its outcome when traced', () => {
+  const entries: Array<{ outcome: string; via: string; current?: string }> = []
+  const check = trackObserver('one', {
+    queued: () => [],
+    finish: () => {},
+    trace: (entry) => entries.push(entry),
+  })
+  check(null, 'poll', 1)
+  check(playing(100), 'poll', 2)
+  check(playing(1500, false, 'autoplay', ['one']), 'event', 3)
+  check(playing(2250, false, 'autoplay', ['one']), 'poll', 4)
+  assert.deepEqual(
+    entries.map(({ outcome, via, current }) => [outcome, via, current]),
+    [
+      ['null', 'poll', undefined],
+      ['waiting', 'poll', 'one'],
+      ['handover', 'event', 'autoplay'],
+      ['after-finish', 'poll', 'autoplay'],
+    ],
+  )
+})

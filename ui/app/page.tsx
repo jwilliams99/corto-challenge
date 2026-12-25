@@ -142,6 +142,17 @@ function Future({ feature }: { feature: Feature }) {
   )
 }
 
+// Recent playback observations for diagnosing auto-advance in a real browser:
+// in the console, run copy(JSON.stringify(window.__encorePlaybackTrace)).
+// Holds track URIs, positions and decisions only; no tokens or account data.
+const PLAYBACK_TRACE_LIMIT = 400
+function tracePlayback(entry: object) {
+  const holder = window as unknown as { __encorePlaybackTrace?: object[] }
+  const trace = (holder.__encorePlaybackTrace ??= [])
+  trace.push(entry)
+  if (trace.length > PLAYBACK_TRACE_LIMIT) trace.splice(0, trace.length - PLAYBACK_TRACE_LIMIT)
+}
+
 export default function Home() {
   const [session, setSession] = useState<'loading' | 'signed-out' | 'signed-in'>('loading')
   const [user, setUser] = useState<SessionInfo['user']>(null)
@@ -678,6 +689,7 @@ export default function Home() {
       const observe = trackObserver(track.uri, {
         queued: () => partyRef.current?.requestTracks.map((t) => t.uri) ?? [],
         finish,
+        trace: (entry) => tracePlayback({ track: track.uri, ...entry }),
       })
       const checkState = (state: unknown, via: 'event' | 'poll' = 'event') => {
         const s = state as {
