@@ -724,9 +724,12 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           }
           if (
             (err as Error & { statusCode?: number }).statusCode === 400 ||
-            (err as Error).message?.includes('Maximum of 3 custom DJs')
+            (err as Error).message?.includes('custom DJs per account')
           ) {
-            return error(400, 'Maximum of 3 custom DJs per account reached')
+            return error(
+              400,
+              `Maximum of ${MAX_CUSTOM_DJS_PER_ACCOUNT} custom DJs per account reached`,
+            )
           }
           throw err
         }

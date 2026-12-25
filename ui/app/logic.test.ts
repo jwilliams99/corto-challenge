@@ -125,12 +125,15 @@ test('profile and DJ slot helpers enforce boundaries and labels', () => {
 
   assert.equal(canCreateDj(0), true)
   assert.equal(canCreateDj(2), true)
+  assert.equal(canCreateDj(MAX_CUSTOM_DJS_PER_ACCOUNT - 1), true)
   assert.equal(canCreateDj(MAX_CUSTOM_DJS_PER_ACCOUNT), false)
-  assert.equal(canCreateDj(4), false)
+  assert.equal(canCreateDj(MAX_CUSTOM_DJS_PER_ACCOUNT + 1), false)
+  assert.equal(MAX_CUSTOM_DJS_PER_ACCOUNT, 20)
 
-  assert.equal(djSlotLabel(0), '0 / 3 DJ slots used')
-  assert.equal(djSlotLabel(1), '1 / 3 DJ slots used')
-  assert.equal(djSlotLabel(MAX_CUSTOM_DJS_PER_ACCOUNT), '3 / 3 DJ slots used (maximum reached)')
+  assert.equal(djSlotLabel(0), '0 / 20 DJ slots used')
+  assert.equal(djSlotLabel(1), '1 / 20 DJ slots used')
+  assert.equal(djSlotLabel(MAX_CUSTOM_DJS_PER_ACCOUNT), '20 / 20 DJ slots used (maximum reached)')
+  assert.equal(djSlotLabel(2, 3), '2 / 3 DJ slots used')
 
   assert.equal(formatDiscoveryPosture('adventurous'), 'Adventurous')
   assert.equal(formatDiscoveryPosture('balanced'), 'Balanced')

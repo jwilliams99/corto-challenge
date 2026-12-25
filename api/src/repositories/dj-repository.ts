@@ -44,6 +44,14 @@ export interface DjRepository {
   countByAccount(accountId: string): Promise<number>
 }
 
+function createDjLimitError(): Error & { statusCode: number } {
+  const err = new Error(
+    `Maximum of ${MAX_CUSTOM_DJS_PER_ACCOUNT} custom DJs per account exceeded`,
+  ) as Error & { statusCode: number }
+  err.statusCode = 400
+  return err
+}
+
 function createDuplicateDjNameError(): Error & { statusCode: number } {
   const err = new Error('A custom DJ with this name already exists')
   ;(err as Error & { statusCode: number }).statusCode = 409
@@ -85,11 +93,7 @@ export class KnexDjRepository implements DjRepository {
 
   async create(accountId: string, input: CreateDjInput): Promise<DjRecord> {
     const count = await this.countByAccount(accountId)
-    if (count >= MAX_CUSTOM_DJS_PER_ACCOUNT) {
-      const err = new Error('Maximum of 3 custom DJs per account exceeded')
-      ;(err as Error & { statusCode: number }).statusCode = 400
-      throw err
-    }
+    if (count >= MAX_CUSTOM_DJS_PER_ACCOUNT) throw createDjLimitError()
     const id = randomBytes(16).toString('base64url')
     try {
       const [row] = await this.db('custom_djs')
@@ -168,11 +172,7 @@ export class InMemoryDjRepository implements DjRepository {
 
   async create(accountId: string, input: CreateDjInput): Promise<DjRecord> {
     const count = await this.countByAccount(accountId)
-    if (count >= MAX_CUSTOM_DJS_PER_ACCOUNT) {
-      const err = new Error('Maximum of 3 custom DJs per account exceeded')
-      ;(err as Error & { statusCode: number }).statusCode = 400
-      throw err
-    }
+    if (count >= MAX_CUSTOM_DJS_PER_ACCOUNT) throw createDjLimitError()
     const trimmedName = input.name.trim().toLowerCase()
     for (const dj of this.djs.values()) {
       if (dj.accountId === accountId && dj.name.toLowerCase() === trimmedName) {

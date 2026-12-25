@@ -1,5 +1,6 @@
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
+import { MAX_CUSTOM_DJS_PER_ACCOUNT } from '@encore/contracts'
 import { getDb, closeDb } from '../db/connection.ts'
 import { KnexAccountRepository } from './account-repository.ts'
 import {
@@ -1016,7 +1017,7 @@ test('QueueRepository and RoomRepository concurrency: concurrent duplicate adds 
   }
 })
 
-test('DjRepository creates up to 3 custom DJs, allows renaming, and rejects 4th DJ with limit error in PostgreSQL', async () => {
+test('DjRepository creates custom DJs up to the ceiling, allows renaming, and rejects one more with a limit error in PostgreSQL', async () => {
   const db = getDb()
   const accountRepo = new KnexAccountRepository(db)
   const djRepo = new KnexDjRepository(db)
@@ -1045,25 +1046,30 @@ test('DjRepository creates up to 3 custom DJs, allows renaming, and rejects 4th 
       style: 'Disco',
     })
 
-    const list = await djRepo.listByAccount(account.id)
-    assert.equal(list.length, 3)
+    assert.equal((await djRepo.listByAccount(account.id)).length, 3)
+
+    // Fill the remaining slots up to the ceiling
+    for (let n = 4; n <= MAX_CUSTOM_DJS_PER_ACCOUNT; n++) {
+      await djRepo.create(account.id, { name: `Filler DJ ${n}`, style: 'Pop' })
+    }
+    assert.equal((await djRepo.listByAccount(account.id)).length, MAX_CUSTOM_DJS_PER_ACCOUNT)
 
     // Rename DJ
     const renamed = await djRepo.update(dj1.id, account.id, { name: 'Thrash Metal Luna' })
     assert.ok(renamed)
     assert.equal(renamed.name, 'Thrash Metal Luna')
 
-    // Attempting a 4th DJ must reject with limit error
+    // One DJ past the ceiling must reject with a limit error
     await assert.rejects(
       async () => {
         await djRepo.create(account.id, {
-          name: 'Excess DJ 4',
+          name: 'Excess DJ',
           prompt: 'Should fail',
           style: 'Techno',
         })
       },
-      /Maximum of 3 custom DJs/,
-      'Must reject 4th custom DJ',
+      new RegExp(`Maximum of ${MAX_CUSTOM_DJS_PER_ACCOUNT} custom DJs`),
+      'Must reject a custom DJ past the ceiling',
     )
 
     // Delete a DJ opens a slot
@@ -1071,7 +1077,7 @@ test('DjRepository creates up to 3 custom DJs, allows renaming, and rejects 4th 
     assert.equal(deleted, true)
 
     const listAfterDelete = await djRepo.listByAccount(account.id)
-    assert.equal(listAfterDelete.length, 2)
+    assert.equal(listAfterDelete.length, MAX_CUSTOM_DJS_PER_ACCOUNT - 1)
 
     // Duplicate name on create must reject with statusCode 409 (#108)
     await assert.rejects(
@@ -1097,7 +1103,7 @@ test('DjRepository creates up to 3 custom DJs, allows renaming, and rejects 4th 
       'Duplicate DJ name on rename must reject with 409',
     )
 
-    // Now 3rd slot can be filled again with a 4000-character prompt
+    // The freed slot can be filled again with a 4000-character prompt
     const prompt4000 = 'x'.repeat(4000)
     const djNew = await djRepo.create(account.id, {
       name: 'Synth Roxy',
@@ -1106,7 +1112,7 @@ test('DjRepository creates up to 3 custom DJs, allows renaming, and rejects 4th 
     })
     assert.ok(djNew.id)
     assert.equal(djNew.prompt?.length, 4000)
-    assert.equal((await djRepo.listByAccount(account.id)).length, 3)
+    assert.equal((await djRepo.listByAccount(account.id)).length, MAX_CUSTOM_DJS_PER_ACCOUNT)
 
     const updated4000 = await djRepo.update(djNew.id, account.id, { prompt: prompt4000 })
     assert.equal(updated4000?.prompt?.length, 4000)

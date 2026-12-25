@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
-export const MAX_CUSTOM_DJS_PER_ACCOUNT = 3
+/** Hard ceiling on custom DJs per account; the database trigger (migration 0015) enforces the same value. */
+export const MAX_CUSTOM_DJS_PER_ACCOUNT = 20
 export const MAX_CUSTOM_DJ_PROMPT_LENGTH = 4000
 export const MAX_DJ_REASON_LENGTH = 500
 export const MAX_HTTP_BODY_BYTES = 16384
