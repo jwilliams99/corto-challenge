@@ -30,6 +30,13 @@ Establish an independent, static marketing site for `hitsbyencore.com` and `www.
 - Publishing uses scoped Cloudflare credentials from GitHub secrets. Project creation and cutover of the apex and `www` custom domains are separate one-time setup steps; do not change the existing tunnel or legacy Terraform in this phase.
 - Coordinate merge order with branches that also change the root npm workspace files.
 
+## Approved deviation
+
+- **PR:** [#301](https://github.com/jwilliams99/encore-ai-dj/pull/301).
+- **Accepted by:** Jason Williams, 2026-12-26 Australia/Sydney.
+- **Finding:** The implementation did not commit a red-first automated test cycle before the site code. The [independent review](https://github.com/jwilliams99/encore-ai-dj/pull/301#issuecomment-8090706364) classified this as a high process finding. Its retroactive pre-implementation check failed for the expected missing pages and workflow; the reviewer observed the head pass `npm run check` and `npm run test:e2e`.
+- **Decision:** The owner explicitly accepted this process deviation for PR #301. It does not waive the remaining verification, independent review at the current head, owner PR approval or Cloudflare configuration requirements.
+
 ## Phase 11 · Static scaffold
 
 - **Status:** 🟡 In Progress
