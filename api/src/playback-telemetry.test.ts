@@ -77,7 +77,20 @@ function setup(
     accessToken: async () => 'test-access-token',
   }
   const trackPlayRepo = new InMemoryTrackPlayRepository()
-  const api = createApi(auth, { trackPlayRepo, ...options })
+  // Request suggestion searches the room DJ's genre on Spotify.
+  const fetcher = (async () =>
+    Response.json({
+      tracks: {
+        items: ['gen-1', 'gen-2'].map((id) => ({
+          id,
+          name: `Genre ${id}`,
+          uri: `spotify:track:${id}`,
+          artists: [{ name: 'Band' }],
+          duration_ms: 200000,
+        })),
+      },
+    })) as unknown as typeof fetch
+  const api = createApi(auth, { trackPlayRepo, fetcher, ...options })
   return {
     api,
     trackPlayRepo,
@@ -222,35 +235,32 @@ test('accepted DJ recommendations attribute as recommendation source with accept
   const stack = setup()
   await createRoom(stack.api)
 
-  // Seed the pool: the host queues a resolved track so the deterministic
-  // fallback DJ has a candidate to propose.
-  const queued = await stack.api(
-    request('/api/party/requests', { method: 'POST', body: { track: sunTrack() } }),
-  )
-  assert.equal(queued.status, 200)
-
+  // The DJ suggests a song from a search in its genre.
   const recommendationResponse = await stack.api(
     request('/api/party/recommendation', { method: 'POST', body: {} }),
   )
   assert.equal(recommendationResponse.status, 200)
   const recommendation = (await recommendationResponse.json()) as {
     source: string
-    track: { id: string }
+    track: Record<string, unknown> & { id: string }
   }
   assert.equal(recommendation.source, 'fallback')
-  assert.equal(recommendation.track.id, 'sp-sun-1')
+  assert.equal(recommendation.track.id, 'gen-1')
 
   // Accepting the recommendation through the current-track transition records
   // the play as source 'recommendation' and emits an 'accept' event.
   const accepted = await stack.api(
-    request('/api/party/current', { method: 'POST', body: { dj: 'Roxy', current: sunTrack() } }),
+    request('/api/party/current', {
+      method: 'POST',
+      body: { dj: 'Roxy', current: recommendation.track },
+    }),
   )
   assert.equal(accepted.status, 200)
   const plays = await stack.trackPlayRepo.findByAccount(host.id)
   assert.equal(plays[0].source, 'recommendation')
   let events = await ownEvents(stack.api)
   assert.equal(events[0].kind, 'accept')
-  assert.equal(events[0].trackId, 'sp-sun-1')
+  assert.equal(events[0].trackId, 'gen-1')
   assert.equal(events[0].actorClass, 'host')
 
   // A queued request played by the host stays attributed as source 'request'.
@@ -303,12 +313,7 @@ test('an unaccepted pending recommendation expires independently of the room (#1
   const stack = setup({ clock: () => now, pendingRecommendations })
   await createRoom(stack.api)
 
-  // Seed the pool so the deterministic fallback can propose, then issue a
-  // recommendation; it is held pending for the room.
-  const queued = await stack.api(
-    request('/api/party/requests', { method: 'POST', body: { track: sunTrack() } }),
-  )
-  assert.equal(queued.status, 200)
+  // Issue a recommendation; it is held pending for the room.
   const recommendationResponse = await stack.api(
     request('/api/party/recommendation', { method: 'POST', body: {} }),
   )

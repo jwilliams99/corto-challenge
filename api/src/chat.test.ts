@@ -862,11 +862,17 @@ test('party chat binds to persisted Postgres rooms, memberships and hashed sessi
       )
     }
     const seen = new Set<string>()
-    for (const expected of [['sp-2'], ['sp-2', 'sp-1'], ['sp-3'], ['sp-2']]) {
+    // The last round has the model down: the fallback offers only Roxy's own
+    // queue (empty here), never songs the room played before, so no card.
+    for (const expected of [['sp-2'], ['sp-2', 'sp-1'], ['sp-3'], null]) {
       hostClient.send('@Roxy suggest a song')
       const reply = await hostClient.waitForMessage((m) => m.sender === 'dj' && !seen.has(m.id))
       seen.add(reply.id)
       const card = reply.actionCard
+      if (expected === null) {
+        assert.equal(card, undefined, reply.text)
+        continue
+      }
       assert.ok(card, reply.text)
       const suggestions = card.type === 'running_order' ? card.tracks : [card.track]
       assert.deepEqual(

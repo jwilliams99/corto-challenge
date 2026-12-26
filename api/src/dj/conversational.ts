@@ -246,8 +246,11 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
     input: ConversationalDjInput,
     reasonMessage: string,
   ): ConversationalDjReply => {
-    const pool = input.candidates ?? []
     const requests = input.requests ?? []
+    // Only the DJ's own queue: songs the room played under another DJ (or
+    // outside this DJ's genre) are never offered as its fallback pick.
+    const own = new Set(requests)
+    const pool = (input.candidates ?? []).filter((track) => own.has(track.id))
     const currentId = input.currentTrack?.id
     const [fallbackTrack] = fallbackRotation(input.djStyle ?? '', pool, requests, currentId)
 
@@ -797,16 +800,12 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
         task: [
           `Choose ${PICK_BATCH_SIZE} songs to play next in this room.`,
           `The room's music classification is "${style}". Every song MUST belong to it and suit the DJ persona.`,
-          'Never choose a song outside that classification, even if the listener taste or the current song suggests it.',
-          'Among fitting songs, prefer ones the listener is likely to love given listenerTaste.',
-          'Use at most two songs per artist and never include anything in recentlyPlayed.',
+          'Never choose a song outside that classification.',
+          'Use at most two songs per artist.',
           'Only real, officially released songs that are on Spotify; use the main credited artist.',
           'Give each song its genre and a short in-character reason under 140 characters.',
         ].join(' '),
         roomClassification: style,
-        nowPlaying: input.current ?? null,
-        recentlyPlayed: input.recent.slice(-30),
-        listenerTaste: input.taste,
       },
       { temperature: 0.7, maxTokens: 900 },
     )
@@ -898,9 +897,6 @@ export type PickIdeasInput = {
   djName: string
   djStyle?: string
   djPrompt?: string | null
-  current?: { title: string; artist: string }
-  recent: string[]
-  taste: PickTaste
 }
 
 export type PickFitsInput = {

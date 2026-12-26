@@ -29,8 +29,6 @@ const request = (overrides: Partial<PickRequest> = {}): PickRequest => ({
   roomId: 'r1',
   dj: 'DJ Pop punk',
   excluded: new Set(),
-  recent: [],
-  taste: async () => ({ genres: [], listens: [] }),
   ...overrides,
 })
 
@@ -73,8 +71,7 @@ test('songs already played, queued or muted are never picked again', async () =>
   })
   const pick = await picker.next(
     request({
-      excluded: new Set(['b182']),
-      recent: ['My Friends Over You — New Found Glory'],
+      excluded: new Set(['b182', 'nfg']),
     }),
   )
   assert.equal(pick?.track.id, 'toto', 'blink-182 is excluded and NFG was already played')
@@ -155,8 +152,6 @@ test('the AI is told the room classification is binding, and the fit check is st
     djName: 'DJ Pop punk',
     djStyle: 'Pop punk',
     djPrompt: 'You are DJ Detention, a pop-punk specialist.',
-    recent: ['Still Waiting — Sum 41'],
-    taste: { genres: ['emo'], listens: [{ title: 'Ocean Avenue', artist: 'Yellowcard' }] },
   })
   assert.equal(ideas?.length, 5)
   const fits = await engine.pickFits({ djStyle: 'Pop punk', ideas: ideas ?? [] })
@@ -167,8 +162,8 @@ test('the AI is told the room classification is binding, and the fit check is st
   assert.match(pickUser, /The room's music classification is \\"Pop punk\\"/)
   assert.match(pickUser, /Never choose a song outside that classification/)
   assert.match(pickUser, /DJ Detention/)
-  assert.match(pickUser, /Still Waiting — Sum 41/)
-  assert.match(pickUser, /Yellowcard/)
+  // A proactive pick knows only the DJ: no taste, history or current song.
+  assert.doesNotMatch(pickUser, /listenerTaste|recentlyPlayed|nowPlaying/)
   const fitUser = bodies[1].messages[1].content
   assert.match(fitUser, /When unsure, exclude it/)
   assert.match(fitUser, /Africa/)
@@ -179,8 +174,6 @@ test('the AI is told the room classification is binding, and the fit check is st
       roomId: 'r1',
       roomOwnerId: 'owner',
       djName: 'x',
-      recent: [],
-      taste: { genres: [], listens: [] },
     }),
     null,
   )

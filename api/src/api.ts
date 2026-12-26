@@ -21,6 +21,7 @@ import {
   playlistsResponseSchema,
   previewSchema,
   presetDjs,
+  searchGenreFor,
   recommendationSchema,
   removeRequestSchema,
   prepareSongsSchema,
@@ -50,18 +51,7 @@ import {
   type MutedArtistRepository,
 } from './repositories/muted-artist-repository.ts'
 import { entitlementsFor } from './entitlements.ts'
-import {
-  extractPlaylistPreferenceSignals,
-  auditEvidenceCategories,
-} from './dj/playlist-evidence.ts'
-import {
-  fallbackRecommendation,
-  recommendNext,
-  type OpenRouterConfig,
-  type RecommendationInput,
-} from './dj/openrouter.ts'
-import { extractFacts, verifyClaims } from './insights/verifier.ts'
-import { renderVerifiedReason } from './insights/renderer.ts'
+import { type OpenRouterConfig } from './dj/openrouter.ts'
 import { computeMusicalDna } from './insights/dna.ts'
 import { createMetaBrainz, type MetaBrainzOptions } from './musicbrainz.ts'
 import {
@@ -94,7 +84,6 @@ import {
   type RoomTrackRepository,
   type RoomTrackRecord,
   toRoomTrack,
-  tracksForDj,
   InMemoryRoomTrackRepository,
 } from './repositories/room-track-repository.ts'
 import {
@@ -135,7 +124,6 @@ import type { Auth } from './auth.ts'
 import type { SongPackager } from './dj/song-packages.ts'
 import type { CoverScout } from './dj/covers.ts'
 import type { DjPicker } from './dj/picks.ts'
-import type { PickTaste } from './dj/conversational.ts'
 import { isTrustedOrigin } from './auth.ts'
 import { prunePendingStates } from './oauth.ts'
 
@@ -275,6 +263,12 @@ const demoSpotifyPlaylists = [
 // A slow AI pick gives way to the fallback in time (null after
 // dj.pickTimeoutMs). It is not cancelled, so its late batch of ideas serves
 // the room's next picks.
+type ProactiveResult = {
+  // The DJ's search genre, or null when its style matches none.
+  genre: string | null
+  pick: { track: RoomTrack; reason?: string; source: 'model' | 'fallback' } | null
+}
+
 // A pick on the host's mute list counts as no pick.
 async function withinPickTime<T extends { track: { id: string; artist: string } }>(
   pick: Promise<T | null>,
@@ -307,30 +301,6 @@ const matchesSecret = (provided: string | null | undefined, expected: string) =>
 const isJson = (request: Request) =>
   request.headers.get('content-type')?.split(';')[0].trim() === 'application/json'
 const readJson = (request: Request) => request.json().catch(() => null)
-
-// Recommendation pool: the room's resolved tracks minus the current track and
-// the host's mute list.
-const buildPool = (
-  records: readonly RoomTrackRecord[],
-  requests: readonly string[],
-  currentId: string | null,
-  blocklist: Blocklist,
-): RoomTrack[] =>
-  tracksForDj(records, requests, currentId).filter(
-    (record) => record.id !== currentId && !blocklist.blocks(record),
-  )
-// The deterministic fallback throws when the pool offers no candidate; that is
-// an honest 409, never a fabricated recommendation.
-const safeFallback = (input: RecommendationInput, reason: string): Recommendation | null => {
-  try {
-    return fallbackRecommendation(input, reason)
-  } catch (err) {
-    if (err instanceof Error && err.message === 'No playable candidate available') return null
-    throw err
-  }
-}
-const noCandidates = () =>
-  error(409, 'No candidate tracks available; seed the room by resolving or requesting tracks first')
 
 // MU0b (issue #120): upstream Spotify playback failures are discriminated instead of
 // being conflated into a single 403 "Premium required". Each class keeps an honest
@@ -369,7 +339,7 @@ async function classifyPlayFailure(res: Response): Promise<PlaybackFailureReason
 
 // Invitations are temporary guest capabilities, never part of a URL sent to the server.
 export function createApi(auth: Auth, options: ApiOptions = {}) {
-  const { clock = Date.now, fetcher = fetch, openRouter = { apiKey: '', model: '' } } = options
+  const { clock = Date.now, fetcher = fetch } = options
   const listeningItemRepo = options.listeningItemRepo ?? new InMemoryListeningItemRepository()
   const trackPlayRepo = options.trackPlayRepo ?? new InMemoryTrackPlayRepository()
   const roomRepo = options.roomRepo ?? new InMemoryRoomRepository()
@@ -385,6 +355,96 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   // The host's mute list: songs and artists the DJ must never pick.
   const blocklistFor = (accountId: string, at: number) =>
     loadBlocklist({ mutedTrackRepo, mutedArtistRepo }, accountId, at)
+  // The room DJ's style, worked out on the server (a custom DJ's own style,
+  // otherwise the preset's): proactive picks never trust the browser's genre.
+  const djStyleFor = async (ownerId: string, dj: string): Promise<string> => {
+    try {
+      const custom = (await djRepo.listByAccount(ownerId)).find((d) => d.name === dj || d.id === dj)
+      if (custom?.style) return custom.style
+    } catch {
+      // A failed custom DJ lookup falls back to the preset's style.
+    }
+    return presetDjs.find((preset) => preset.dj === dj)?.style ?? ''
+  }
+  // A proactive pick (the queue top-up and Request suggestion) knows only the
+  // current DJ: the AI picker with the DJ's genre and persona, then a Spotify
+  // search in the DJ's genre. No chat history, listening taste or room
+  // history; the host's mute list and songs already played are skipped.
+  const proactivePick = async (
+    room: RoomRecord,
+    req: Request,
+    offset: number,
+    at: number,
+  ): Promise<ProactiveResult> => {
+    const blocklist = await blocklistFor(room.ownerId, at)
+    const allowed = (track: { id: string; artist: string }) => !blocklist.blocks(track)
+    const queued = await queueRepo.getRequests(room.id, room.dj)
+    const genre = searchGenreFor(await djStyleFor(room.ownerId, room.dj))
+    if (options.picker) {
+      const records = await roomTrackRepo.findByRoom(room.id)
+      const excluded = new Set([
+        ...records.map((record) => record.id),
+        ...queued,
+        ...(room.currentTrack ? [room.currentTrack] : []),
+      ])
+      const pick = await withinPickTime(
+        options.picker.next({ roomId: room.id, dj: room.dj, excluded, allowed }),
+        blocklist,
+      )
+      if (pick) {
+        const track = roomTrackSchema.parse(pick.track)
+        return {
+          genre,
+          pick: { track, ...(pick.reason ? { reason: pick.reason } : {}), source: 'model' },
+        }
+      }
+    }
+    if (!genre) return { genre, pick: null }
+    const token = await auth.accessToken(req)
+    if (!token) throw new Error('Spotify access unavailable')
+    const excluded = new Set([...queued, ...(room.currentTrack ? [room.currentTrack] : [])])
+    let result
+    try {
+      result = await searchRotation(token, genre, offset, excluded, fetcher, allowed)
+    } catch {
+      throw new Error('Genre search unavailable')
+    }
+    return {
+      genre,
+      pick: result ? { track: roomTrackSchema.parse(result), source: 'fallback' } : null,
+    }
+  }
+  // Demo mode never calls Spotify or the AI: the DJ picks from the sample playlist.
+  const demoPick = async (room: RoomRecord, at: number): Promise<ProactiveResult> => {
+    const blocklist = await blocklistFor(room.ownerId, at)
+    const taken = new Set([
+      ...(room.currentTrack ? [room.currentTrack] : []),
+      ...(await queueRepo.getRequests(room.id, room.dj)),
+    ])
+    const sample = demoSpotifyPlaylists
+      .flatMap((playlist) => playlist.tracks)
+      .find(
+        (track) =>
+          !taken.has(track.providerTrackId) &&
+          !blocklist.blocks({ id: track.providerTrackId, artist: track.artist }),
+      )
+    return {
+      genre: null,
+      pick: sample
+        ? {
+            source: 'model',
+            track: roomTrackSchema.parse({
+              id: sample.providerTrackId,
+              provider: 'spotify',
+              uri: sample.uri,
+              title: sample.title,
+              artist: sample.artist,
+              durationMs: sample.durationMs,
+            }),
+          }
+        : null,
+    }
+  }
   // After a mute, the DJ's queued picks it covers leave the host's rooms.
   // People's requests stay: the mute list only stops the DJ.
   const removeMutedDjPicks = async (accountId: string, at: number) => {
@@ -481,47 +541,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       username: connection?.username ?? null,
       shareForAi: connection?.shareForAi ?? false,
     })
-  }
-  // The host's taste for the AI DJ: genres they play in Encore, plus recent
-  // listens only where they permit it (ListenBrainz with AI sharing on,
-  // playlists where the feature is enabled). Guests' data is never used.
-  const hostTaste = async (accountId: string): Promise<PickTaste> => {
-    const taste: PickTaste = { genres: [], listens: [] }
-    try {
-      const plays = await trackPlayRepo.findByAccount(accountId, 30)
-      taste.genres = [
-        ...new Set(plays.map((play) => play.genre).filter((g) => g && g !== 'unknown')),
-      ]
-    } catch {
-      // Play history is optional
-    }
-    const connection = listening.get(accountId)
-    if (connection?.shareForAi) {
-      try {
-        const items =
-          connection.username === 'evaluator-demo'
-            ? demoListenbrainzRecent
-            : await listenbrainzRecent(connection.username, fetcher)
-        taste.listens.push(...items.map((item) => ({ title: item.title, artist: item.artist })))
-      } catch {
-        // ListenBrainz is optional
-      }
-    }
-    if ((await entitlementsFor(accountId)).features.playlistEvidence && playlistRepo) {
-      try {
-        const signals = extractPlaylistPreferenceSignals(
-          await playlistRepo.findByAccount(accountId),
-        )
-        taste.listens.push(
-          ...signals.evidence.map((item) => ({ title: item.title, artist: item.artist })),
-        )
-        taste.genres = [...new Set([...taste.genres, ...signals.genreAffinities])]
-      } catch {
-        // Playlists are optional
-      }
-    }
-    taste.listens = taste.listens.slice(0, 30)
-    return taste
   }
   // Party responses carry resolved track metadata alongside the queue IDs.
   const partyState = async (currentRoom: RoomRecord) => {
@@ -1359,82 +1378,23 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (!isHost) return error(403, 'Host access required')
       const input = rotationInputSchema.safeParse(await readJson(req))
       if (!input.success) return error(400, 'Invalid rotation')
-      if (isDemoAccount(account)) {
-        // Demo mode never calls Spotify: the DJ picks from the sample playlist.
-        const taken = new Set([
-          ...(room.currentTrack ? [room.currentTrack] : []),
-          ...(await queueRepo.getRequests(room.id, room.dj)),
-        ])
-        const blocklist = await blocklistFor(room.ownerId, now)
-        const sample = demoSpotifyPlaylists
-          .flatMap((playlist) => playlist.tracks)
-          .find(
-            (track) =>
-              !taken.has(track.providerTrackId) &&
-              !blocklist.blocks({ id: track.providerTrackId, artist: track.artist }),
-          )
-        return Response.json({
-          track: sample
-            ? roomTrackSchema.parse({
-                id: sample.providerTrackId,
-                provider: 'spotify',
-                uri: sample.uri,
-                title: sample.title,
-                artist: sample.artist,
-                durationMs: sample.durationMs,
-              })
-            : null,
-        })
-      }
-      const token = await auth.accessToken(req)
-      if (!token) return error(502, 'Spotify access unavailable')
-      const blocklist = await blocklistFor(room.ownerId, now)
-      const excluded = new Set<string>()
-      if (room.currentTrack) excluded.add(room.currentTrack)
-      // The DJ keeps several songs queued; never pick one already waiting.
-      for (const queued of await queueRepo.getRequests(room.id, room.dj)) excluded.add(queued)
-      // The AI DJ chooses first: songs in the room's style and the DJ's persona,
-      // confirmed on Spotify and fit-checked. Genre search is the fallback.
-      if (options.picker) {
-        const pickRoom = room
-        const roomRecords = await roomTrackRepo.findByRoom(pickRoom.id)
-        for (const record of roomRecords) excluded.add(record.id)
-        const current = roomRecords.find((record) => record.id === pickRoom.currentTrack)
-        const pick = await withinPickTime(
-          options.picker.next({
-            roomId: room.id,
-            dj: room.dj,
-            excluded,
-            recent: roomRecords.map((record) => `${record.title} — ${record.artist}`),
-            ...(current ? { current: { title: current.title, artist: current.artist } } : {}),
-            taste: () => hostTaste(pickRoom.ownerId),
-            allowed: (track) => !blocklist.blocks(track),
-          }),
-          blocklist,
-        )
-        if (pick) {
-          const track = roomTrackSchema.parse(pick.track)
-          void options.covers?.discover({ roomId: room.id, dj: room.dj, artist: track.artist })
-          return Response.json({ track, ...(pick.reason ? { reason: pick.reason } : {}) })
-        }
-      }
+      // The browser's genre is ignored: the server knows the room DJ's genre.
+      let result: ProactiveResult
       try {
-        const result = await searchRotation(
-          token,
-          input.data.genre,
-          input.data.offset,
-          excluded,
-          fetcher,
-          (track) => !blocklist.blocks(track),
-        )
-        const track = result ? roomTrackSchema.parse(result) : null
-        // The DJ is queueing this song: quietly look for covers its artist recorded.
-        if (track)
-          void options.covers?.discover({ roomId: room.id, dj: room.dj, artist: track.artist })
-        return Response.json({ track })
-      } catch {
-        return error(502, 'Genre search unavailable')
+        result = isDemoAccount(account)
+          ? await demoPick(room, now)
+          : await proactivePick(room, req, input.data.offset, now)
+      } catch (err) {
+        return error(502, (err as Error).message || 'Genre search unavailable')
       }
+      const pick = result.pick
+      // The DJ is queueing this song: quietly look for covers its artist recorded.
+      if (pick && !isDemoAccount(account))
+        void options.covers?.discover({ roomId: room.id, dj: room.dj, artist: pick.track.artist })
+      return Response.json({
+        track: pick?.track ?? null,
+        ...(pick?.reason ? { reason: pick.reason } : {}),
+      })
     }
     if (req.method === 'POST' && path === '/api/party/current') {
       if (!isHost) return error(403, 'Host access required')
@@ -1621,353 +1581,47 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     }
     if (req.method === 'POST' && path === '/api/party/recommendation') {
       if (!isHost) return error(403, 'Host access required')
-      // The AI DJ chooses: a song in the room's style and the DJ's persona,
-      // confirmed on Spotify and fit-checked, with the DJ's own reason.
-      if (options.picker && !isDemoAccount(account)) {
-        const pickRoom = room
-        const roomRecords = await roomTrackRepo.findByRoom(pickRoom.id)
-        const blocklist = await blocklistFor(pickRoom.ownerId, now)
-        const excluded = new Set([
-          ...roomRecords.map((record) => record.id),
-          ...(await queueRepo.getRequests(pickRoom.id, pickRoom.dj)),
-        ])
-        const current = roomRecords.find((record) => record.id === pickRoom.currentTrack)
-        const pick = await withinPickTime(
-          options.picker.next({
-            roomId: pickRoom.id,
-            dj: pickRoom.dj,
-            excluded,
-            recent: roomRecords.map((record) => `${record.title} — ${record.artist}`),
-            ...(current ? { current: { title: current.title, artist: current.artist } } : {}),
-            taste: () => hostTaste(pickRoom.ownerId),
-            allowed: (track) => !blocklist.blocks(track),
-          }),
-          blocklist,
-        )
-        if (pick) {
-          const track = roomTrackSchema.parse(pick.track)
-          void options.covers?.discover({
-            roomId: pickRoom.id,
-            dj: pickRoom.dj,
-            artist: track.artist,
-          })
-          return respondRecommendation(
-            pickRoom.id,
-            {
-              trackId: track.id,
-              title: track.title,
-              artist: track.artist,
-              spotifyUri: track.uri,
-              previewUrl: track.previewUrl ?? null,
-              track,
-              dj: pickRoom.dj,
-              reason: (
-                pick.reason || `Here's one for the room: ${track.title} by ${track.artist}.`
-              ).slice(0, MAX_DJ_REASON_LENGTH),
-              evidenceIds: [],
-              source: 'model',
-              revision: pickRoom.revision,
-            },
-            now,
-          )
-        }
-      }
-      const currentRequests = await queueRepo.getRequests(room.id, room.dj)
-      const snapshot = {
-        dj: room.dj,
-        current: room.currentTrack,
-        requests: [...currentRequests],
-        revision: room.revision,
-      }
-      const blocklist = await blocklistFor(room.ownerId, now)
-      const roomRecords = await roomTrackRepo.findByRoom(room.id)
-      const candidates = buildPool(roomRecords, snapshot.requests, snapshot.current, blocklist)
-      const currentRecord = roomRecords.find((record) => record.id === snapshot.current)
-      let djPrompt: string | null = null
-      let djStyle = presetDjs.find((preset) => preset.dj === room.dj)?.style ?? ''
+      // A proactive suggestion: only the current DJ's genre, like the queue
+      // top-up. No chat history, listening taste or room history.
+      let result: ProactiveResult
       try {
-        const djs = await djRepo.listByAccount(room.ownerId)
-        const customDj = djs.find((d) => d.name === room.dj || d.id === room.dj)
-        if (customDj?.prompt) {
-          djPrompt = customDj.prompt
-        }
-        if (customDj?.style) {
-          djStyle = customDj.style
-        }
+        result = isDemoAccount(account)
+          ? await demoPick(room, now)
+          : await proactivePick(room, req, 0, now)
       } catch {
-        // Isolate custom DJ prompt lookup
+        return error(502, 'The DJ could not reach Spotify. Try again shortly.')
       }
-      let genreHistory: string[] = []
-      try {
-        const recentPlays = await trackPlayRepo.findByAccount(account.id, 20)
-        genreHistory = recentPlays.map((p) => p.genre).filter((g): g is string => !!g)
-      } catch {
-        // Isolate play history lookup
+      const pick = result.pick
+      if (!pick) {
+        // Nothing fitting: the DJ says so rather than reaching outside its genre.
+        return Response.json({
+          dj: room.dj,
+          reason: `I couldn't find a ${result.genre ?? 'fitting'} song I haven't played yet.`,
+          evidenceIds: [],
+          source: 'fallback',
+          revision: room.revision,
+        })
       }
-      const input: RecommendationInput = {
-        dj: room.dj,
-        djStyle,
-        djPrompt,
-        candidates,
-        requests: snapshot.requests,
-        currentId: snapshot.current,
-        currentTrack: currentRecord
-          ? {
-              title: currentRecord.title,
-              artist: currentRecord.artist,
-              genre: currentRecord.genre ?? null,
-            }
-          : undefined,
-        evidence: [] as Evidence[],
-        genreHistory,
-        revision: snapshot.revision,
-      }
-      // Decision B: Playlist preference evidence ingestion behind kill-switch
-      const playlistEnabled = (await entitlementsFor(account.id)).features.playlistEvidence
-      let playlistEvidence: Evidence[] = []
-      if (playlistEnabled && playlistRepo) {
-        try {
-          const playlists = await playlistRepo.findByAccount(account.id)
-          const signals = extractPlaylistPreferenceSignals(playlists)
-          playlistEvidence = signals.evidence
-          if (signals.genreAffinities.length > 0) {
-            genreHistory = [...new Set([...genreHistory, ...signals.genreAffinities])]
-          }
-        } catch {
-          // Isolate playlist evidence extraction failure
-        }
-      }
-
-      const connection = listening.get(account.id)
-      let listenbrainzEvidence: Evidence[] = []
-      let listenbrainzFailed = false
-      if (connection && connection.shareForAi) {
-        if (connection.username === 'evaluator-demo') {
-          listenbrainzEvidence = demoListenbrainzRecent.map((item) => ({
-            ...item,
-            source: 'listenbrainz' as const,
-          }))
-        } else {
-          try {
-            listenbrainzEvidence = (await listenbrainzRecent(connection.username, fetcher)).map(
-              (item) => ({
-                ...item,
-                source: 'listenbrainz' as const,
-              }),
-            )
-          } catch {
-            listenbrainzFailed = true
-          }
-        }
-      }
-
-      const evidence: Evidence[] = [...listenbrainzEvidence, ...playlistEvidence]
-      if (evidence.length === 0) {
-        const fallbackMsg = listenbrainzFailed
-          ? 'ListenBrainz listening data was unavailable; fair rotation chose the next track without model inference.'
-          : 'No permitted listening evidence is shared; fair rotation chose the next track without model inference.'
-        const consentFallback = safeFallback(input, fallbackMsg)
-        if (!consentFallback) return noCandidates()
-        return respondRecommendation(room.id, consentFallback, now)
-      }
-
-      auditEvidenceCategories(evidence)
-      let recommendation: Recommendation
-      try {
-        recommendation = await recommendNext({ ...input, evidence }, openRouter, fetcher)
-      } catch (err) {
-        if (err instanceof Error && err.message === 'No playable candidate available')
-          return noCandidates()
-        throw err
-      }
-      if (recommendation.source === 'model' && recommendation.title && recommendation.artist) {
-        if (isDemoAccount(account)) {
-          // Evaluator demo mode: provide simulated Spotify resolution without doomed real Spotify API calls
-          const demoUri = `spotify:track:demo-${recommendation.trackId}`
-          const demoTrack: RoomTrack = {
-            id: `demo-${recommendation.trackId}`,
-            provider: 'spotify',
-            uri: demoUri,
-            title: recommendation.title,
-            artist: recommendation.artist,
-            previewUrl: 'https://p.scdn.co/mp3-preview/demo',
-            durationMs: 180000,
-          }
-          const extractOpts = {
-            currentTrack: input.currentTrack,
-            genreHistory: input.genreHistory,
-          }
-          const demoFacts = extractFacts(demoTrack, evidence, extractOpts)
-          const demoFactIds =
-            recommendation.factIds && recommendation.factIds.length > 0
-              ? demoFacts
-                  .filter(
-                    (f) =>
-                      recommendation.factIds?.includes(f.id) ||
-                      (f.evidenceId && recommendation.evidenceIds.includes(f.evidenceId)),
-                  )
-                  .map((f) => f.id)
-              : []
-          const demoVerification = verifyClaims(
-            {
-              candidateId: demoTrack.id,
-              trackId: demoTrack.id,
-              title: demoTrack.title,
-              artist: demoTrack.artist,
-              factIds: demoFactIds,
-              evidenceIds: recommendation.evidenceIds,
-            },
-            demoFacts,
-          )
-          if (demoVerification.verified && demoFacts.length > 0) {
-            recommendation = {
-              ...recommendation,
-              spotifyUri: demoUri,
-              previewUrl: 'https://p.scdn.co/mp3-preview/demo',
-              track: demoTrack,
-              reason: demoVerification.reason ?? renderVerifiedReason(demoFacts),
-            }
-          } else {
-            const unverified = safeFallback(
-              input,
-              'Demo real song proposal failed claim verification against permitted evidence; fair rotation chose the next track.',
-            )
-            if (!unverified) return noCandidates()
-            recommendation = unverified
-          }
-        } else {
-          const accessToken = await auth.accessToken(req)
-          if (accessToken) {
-            const resolved = await resolveSpotifyTrack(
-              accessToken,
-              recommendation.title,
-              recommendation.artist,
-              fetcher,
-            )
-            if (resolved) {
-              const resolvedTrack: RoomTrack = { ...resolved, provider: 'spotify' }
-              const extractOpts = {
-                currentTrack: input.currentTrack,
-                genreHistory: input.genreHistory,
-              }
-              const resolvedFacts = extractFacts(resolvedTrack, evidence, extractOpts)
-              const resolvedFactIds =
-                recommendation.factIds && recommendation.factIds.length > 0
-                  ? resolvedFacts
-                      .filter(
-                        (f) =>
-                          recommendation.factIds?.includes(f.id) ||
-                          (f.evidenceId && recommendation.evidenceIds.includes(f.evidenceId)),
-                      )
-                      .map((f) => f.id)
-                  : []
-              const resolvedVerification = verifyClaims(
-                {
-                  candidateId: resolvedTrack.id,
-                  trackId: resolvedTrack.id,
-                  title: resolvedTrack.title,
-                  artist: resolvedTrack.artist,
-                  factIds: resolvedFactIds,
-                  evidenceIds: recommendation.evidenceIds,
-                },
-                resolvedFacts,
-              )
-              if (resolvedVerification.verified && resolvedFacts.length > 0) {
-                recommendation = {
-                  ...recommendation,
-                  spotifyUri: resolved.uri,
-                  previewUrl: resolved.previewUrl,
-                  track: resolvedTrack,
-                  reason: resolvedVerification.reason ?? renderVerifiedReason(resolvedFacts),
-                }
-              } else {
-                const unverified = safeFallback(
-                  input,
-                  'Resolved real song failed claim verification against permitted evidence; fair rotation chose the next track.',
-                )
-                if (!unverified) return noCandidates()
-                recommendation = unverified
-              }
-            } else {
-              const unresolved = safeFallback(
-                input,
-                'Could not resolve proposed real song on Spotify; fair rotation chose the next track.',
-              )
-              if (!unresolved) return noCandidates()
-              recommendation = unresolved
-            }
-          } else {
-            const noAccess = safeFallback(
-              input,
-              'Spotify access unavailable; fair rotation chose the next track without model inference.',
-            )
-            if (!noAccess) return noCandidates()
-            recommendation = noAccess
-          }
-        }
-      } else if (recommendation.source === 'model' && recommendation.track) {
-        const extractOpts = {
-          currentTrack: input.currentTrack,
-          genreHistory: input.genreHistory,
-        }
-        const poolFacts = extractFacts(recommendation.track, evidence, extractOpts)
-        const poolFactIds =
-          recommendation.factIds && recommendation.factIds.length > 0
-            ? poolFacts.filter((f) => recommendation.factIds?.includes(f.id)).map((f) => f.id)
-            : []
-        const poolVerification = verifyClaims(
-          {
-            candidateId: recommendation.track.id,
-            trackId: recommendation.track.id,
-            factIds: poolFactIds,
-            evidenceIds: recommendation.evidenceIds,
-          },
-          poolFacts,
-        )
-        if (!poolVerification.verified || poolFacts.length === 0) {
-          const ungrounded = safeFallback(
-            input,
-            'Candidate failed claim verification against permitted evidence; fair rotation chose the next track.',
-          )
-          if (!ungrounded) return noCandidates()
-          recommendation = ungrounded
-        } else {
-          recommendation = {
-            ...recommendation,
-            reason: poolVerification.reason ?? renderVerifiedReason(poolFacts),
-          }
-        }
-      }
-      const latest = await roomRepo.findById(room.id)
-      if (!latest) return missing()
-      if (latest.revision !== snapshot.revision) {
-        const freshRequests = await queueRepo.getRequests(room.id, latest.dj)
-        const freshRecords = await roomTrackRepo.findByRoom(room.id)
-        const freshCurrent = freshRecords.find((record) => record.id === latest.currentTrack)
-        const fresh: RecommendationInput = {
-          ...input,
-          dj: latest.dj,
-          requests: [...freshRequests],
-          currentId: latest.currentTrack,
-          currentTrack: freshCurrent
-            ? {
-                title: freshCurrent.title,
-                artist: freshCurrent.artist,
-                genre: freshCurrent.genre ?? null,
-              }
-            : undefined,
-          revision: latest.revision,
-          candidates: buildPool(freshRecords, freshRequests, latest.currentTrack, blocklist),
-          evidence,
-        }
-        const staleFallback = safeFallback(
-          fresh,
-          'The queue changed while the DJ was responding; fair rotation chose the next track.',
-        )
-        if (!staleFallback) return noCandidates()
-        return respondRecommendation(room.id, staleFallback, now)
-      }
-      return respondRecommendation(room.id, recommendation, now)
+      const { track } = pick
+      return respondRecommendation(
+        room.id,
+        {
+          trackId: track.id,
+          title: track.title,
+          artist: track.artist,
+          spotifyUri: track.uri,
+          previewUrl: track.previewUrl ?? null,
+          track,
+          dj: room.dj,
+          reason: (
+            pick.reason || `Here's one for the room: ${track.title} by ${track.artist}.`
+          ).slice(0, MAX_DJ_REASON_LENGTH),
+          evidenceIds: [],
+          source: pick.source,
+          revision: room.revision,
+        },
+        now,
+      )
     }
     return missing()
   }

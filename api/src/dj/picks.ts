@@ -1,6 +1,5 @@
 import { MAX_TOTAL_ACTIVE_ROOMS, type RoomTrack } from '@encore/contracts'
 import { creditIncludes, normaliseTitle } from './covers.ts'
-import type { PickTaste } from './conversational.ts'
 
 /**
  * AI DJ picks: the DJ chooses the music. When the queue needs a song, the AI
@@ -20,13 +19,8 @@ export type DjPick = { track: RoomTrack; reason?: string }
 export type PickRequest = {
   roomId: string
   dj: string
-  // Song ids that must not be picked: current, queued, played, muted.
+  // Song ids that must not be picked: current, queued, played.
   excluded: ReadonlySet<string>
-  // "Title — Artist" for songs the room already had, so ideas do not repeat.
-  recent: readonly string[]
-  current?: { title: string; artist: string }
-  // The host's permitted taste, gathered only when a new batch is needed.
-  taste: () => Promise<PickTaste>
   // False for songs the DJ must never pick (the host's mute list).
   allowed?: (track: RoomTrack) => boolean
 }
@@ -50,9 +44,6 @@ const EMPTY_BACKOFF_MS = 60 * 1000
 type Batch = { dj: string; ideas: PickIdea[]; at: number }
 type RoomState = { batch?: Batch; emptyAt?: number; busy?: Promise<DjPick | null> }
 
-const ideaKey = (title: string, artist: string) =>
-  `${normaliseTitle(title)}\u0000${artist.toLowerCase().trim()}`
-
 export function createDjPicker(deps: DjPickerDeps) {
   const clock = deps.clock ?? Date.now
   const rooms = new Map<string, RoomState>()
@@ -67,17 +58,12 @@ export function createDjPicker(deps: DjPickerDeps) {
     return state
   }
 
-  // Ask for a batch, keep only ideas that pass the fit check, minus repeats.
+  // Ask for a batch in the DJ's genre and keep only ideas that pass the fit
+  // check. A proactive pick knows only the DJ: no chat, taste or history.
+  // Songs the room already had are dropped after they resolve (excluded).
   const refill = async (state: RoomState, request: PickRequest) => {
-    const recent = new Set(
-      request.recent.map((entry) => {
-        const [title, artist = ''] = entry.split(' — ')
-        return ideaKey(title, artist)
-      }),
-    )
     const ideas = ((await deps.ideas(request)) ?? []).filter(
-      (idea) =>
-        idea.title.trim() && idea.artist.trim() && !recent.has(ideaKey(idea.title, idea.artist)),
+      (idea) => idea.title.trim() && idea.artist.trim(),
     )
     if (ideas.length === 0) return []
     const fitting = await deps.fits({ roomId: request.roomId, dj: request.dj, ideas })

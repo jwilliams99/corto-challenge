@@ -855,13 +855,15 @@ test('adaptation fallback determinism on invalid output, timeout, or service err
     createdAt: new Date().toISOString(),
   }
 
-  // Metal DJ should pick the metal track from candidates
+  // The fallback picks only from the DJ's own queue (here, the metal track),
+  // never from songs the room played under another DJ.
   const reply = await engine.handleMessage({
     message: humanMsg,
     djName: 'Roxy',
     djStyle: 'heavy metal',
     humansPresent: 1,
     candidates: [disco, metal, unlabelled],
+    requests: ['sp-metal-1'],
     currentTrack: disco,
   })
 
@@ -870,7 +872,7 @@ test('adaptation fallback determinism on invalid output, timeout, or service err
   assert.ok(reply.actionCard)
   assert.equal(reply.actionCard.type, 'queue_suggestion')
   if (reply.actionCard.type === 'queue_suggestion') {
-    // Deterministic selection chose metal track matching DJ genre affinity
+    // Deterministic selection chose the DJ's own queued track
     assert.equal(reply.actionCard.track.id, 'sp-metal-1')
   }
 })

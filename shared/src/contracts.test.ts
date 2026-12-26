@@ -35,6 +35,7 @@ import {
   musicalDnaSchema,
   insightRequestSchema,
   djChatActionCardSchema,
+  searchGenreFor,
 } from './index.ts'
 
 const resolvedTrack = {
@@ -954,4 +955,12 @@ test('playlist track URIs and preview links are bounded by their storage columns
   )
   const longPreview = 'https://p.scdn.co/' + 'a'.repeat(MAX_PREVIEW_URL_LENGTH)
   assert.equal(playlistTrackSchema.safeParse({ ...track, previewUrl: longPreview }).success, false)
+})
+
+test("a DJ's style maps to its most specific search genre, or none", () => {
+  assert.equal(searchGenreFor('Metalcore'), 'metalcore')
+  assert.equal(searchGenreFor('Pop punk'), 'pop punk')
+  assert.equal(searchGenreFor('Electronic / Pop'), 'electronic')
+  assert.equal(searchGenreFor('indie dance'), 'dance')
+  assert.equal(searchGenreFor('Gregorian chant'), null)
 })

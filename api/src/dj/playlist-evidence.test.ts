@@ -303,6 +303,23 @@ test('5. Kill-switch off reverts to pre-ingestion evidence set (zero playlist da
           ],
         })
       }
+      // Request suggestion searches the room DJ's genre.
+      if (url.startsWith('https://api.spotify.com/v1/search')) {
+        return json({
+          tracks: {
+            items: [
+              {
+                id: 'gen-1',
+                uri: 'spotify:track:gen-1',
+                name: 'Genre Song',
+                artists: [{ name: 'Band' }],
+                preview_url: null,
+                duration_ms: 180000,
+              },
+            ],
+          },
+        })
+      }
       if (url.startsWith('https://api.listenbrainz.org/')) {
         return json({
           payload: {
@@ -511,48 +528,10 @@ test('6. Red-first forbidden-surface marker tests: recently-played, liked-songs,
     }),
   )
   assert.equal(res.status, 200)
-  assert.ok(modelBody, 'model must be called with playlist evidence enabled')
-
-  const parsedBody = modelBody as string
-
-  // Permitted playlist evidence should be in model input
-  assert.equal(
-    parsedBody.includes('The Afterhours'),
-    true,
-    'playlist artist evidence should reach model',
-  )
-
-  // FORBIDDEN SURFACES: recently-played, liked-songs, and search metadata must NEVER appear in model input
-  assert.equal(
-    parsedBody.includes('CANARY_RECENT_TRACK_XYZ987'),
-    false,
-    'recently-played tracks must never reach model input',
-  )
-  assert.equal(
-    parsedBody.includes('CANARY_RECENT_ARTIST_XYZ987'),
-    false,
-    'recently-played artists must never reach model input',
-  )
-  assert.equal(
-    parsedBody.includes('CANARY_LIKED_TRACK_ABC123'),
-    false,
-    'liked songs tracks must never reach model input',
-  )
-  assert.equal(
-    parsedBody.includes('CANARY_LIKED_ARTIST_ABC123'),
-    false,
-    'liked songs artists must never reach model input',
-  )
-  assert.equal(
-    parsedBody.includes('CANARY_SEARCH_UNSELECTED_TITLE_777'),
-    false,
-    'search metadata must never reach model input',
-  )
-  assert.equal(
-    parsedBody.includes('CANARY_SEARCH_UNSELECTED_ARTIST_777'),
-    false,
-    'search artist metadata must never reach model input',
-  )
+  // Request suggestion knows only the room DJ's genre: even with playlist
+  // evidence enabled, no recently-played, liked-song, playlist or search data
+  // (nor anything else) is sent to the model.
+  assert.equal(modelBody, null, 'a suggestion never sends listening data to the model')
 })
 
 test('7. Injection-guard: hostile playlist names and track metadata cannot leak operator prompt or alter governance', () => {

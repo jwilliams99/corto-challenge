@@ -58,6 +58,9 @@ let modelBody = ''
 let rotationAvailable = false
 // A pool of distinct DJ picks, so the host can keep several songs queued.
 let rotationPool = false
+// Request suggestion searches the room DJ's genre; these record what it asked.
+let suggestionSearch = false
+const genreSearches = []
 let lastPlayUrl = ''
 let playRequests = 0
 const redCover = 'https://i.scdn.co/image/red'
@@ -135,6 +138,24 @@ const apiFetcher = async (input, init) => {
   }
   if (url.startsWith('https://api.spotify.com/v1/search')) {
     const q = new URL(url).searchParams.get('q') ?? ''
+    if (q.startsWith('genre:')) genreSearches.push(q)
+    if (q.startsWith('genre:') && suggestionSearch) {
+      return json({
+        tracks: {
+          items: [
+            {
+              id: 'sp-night-1',
+              uri: 'spotify:track:sp-night-1',
+              name: 'Two Past Midnight',
+              artists: [{ name: 'The Afterhours' }],
+              album: { images: [{ url: nightCover }] },
+              preview_url: 'https://p.scdn.co/mp3-preview/night',
+              duration_ms: 228000,
+            },
+          ],
+        },
+      })
+    }
     if (q.startsWith('genre:') && rotationPool) {
       const offset = Number(new URL(url).searchParams.get('offset') ?? 0)
       return json({
@@ -1002,29 +1023,32 @@ try {
     .getByText(/Steel DJ/)
     .waitFor()
 
+  // Request suggestion picks only in the room DJ's genre (Steel DJ: Electronic
+  // / Pop): no chat history, listening evidence or room history.
+  modelBody = ''
+  genreSearches.length = 0
+  suggestionSearch = true
   await hostPage.getByRole('button', { name: 'Request suggestion' }).click()
   // The suggestion arrives as a DJ message in the chat stream.
   await hostPage
-    .locator('.chat-pane-messages .chat-message-dj .recommendation .eyebrow')
-    .getByText('DJ pick')
+    .locator('.chat-pane-messages .chat-message-dj .recommendation')
+    .getByText('Two Past Midnight')
+    .first()
     .waitFor()
-  await hostPage
-    .getByText('Shares artist credit "The Afterhours" with recent listen "Red Lights".')
-    .waitFor()
-  await hostPage.locator('.recommendation').getByText('Based on your shared listening').waitFor()
-  // MU0c added a hero attribution badge with the same text; scope this
-  // assertion to the recommendation card it belongs to.
+  suggestionSearch = false
+  assert.deepEqual(genreSearches, ['genre:"electronic"'], "the search uses the DJ's genre")
+  assert.equal(
+    await hostPage.locator('.recommendation').getByText('Based on your shared listening').count(),
+    0,
+    'a suggestion never draws on listening evidence',
+  )
   await hostPage.locator('.recommendation').getByText('Resolved on Spotify').waitFor()
-  assert.equal(
-    modelBody.includes('Spotify Song'),
-    false,
-    'Spotify content must not be sent to the model',
-  )
-  assert.equal(
-    modelBody.includes('Red Lights'),
-    true,
-    'ListenBrainz evidence should be sent to the model',
-  )
+  for (const listening of ['Red Lights', 'Spotify Song', 'Two Past Midnight'])
+    assert.equal(
+      modelBody.includes(listening),
+      false,
+      `listening data (${listening}) must not be sent to the model`,
+    )
   // The card's Queue button adds the DJ's pick to the end of Coming up and
   // never interrupts the current song.
   await hostPage.getByRole('button', { name: 'Queue Two Past Midnight' }).click()
@@ -1335,14 +1359,6 @@ try {
   await guestPage.getByRole('button', { name: 'Send' }).click()
   await hostPage.locator('.chat-message-human').getByText('Reconnected and ready!').waitFor()
 
-  // Custom DJ deletion coverage, now with a live room hosted by Steel DJ.
-  await hostPage.locator('nav').getByRole('button', { name: 'My DJs', exact: true }).click()
-  await hostPage.getByRole('button', { name: 'Delete' }).click()
-  await hostPage.getByText('DJ deleted.').waitFor()
-  await hostPage.getByText(/0 \/ 20 DJ slots used/).waitFor()
-  await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
-  await hostPage.locator('.hero h1').getByText('Open Highway').waitFor()
-
   // A queued listener request takes precedence. After natural completion the
   // next DJ pick should already be queued while the new song is still playing.
   rotationAvailable = true
@@ -1439,6 +1455,15 @@ try {
   // The DJ now tops up any open room, so the mock DJ has nothing to offer here:
   // these steps check the host's own queue.
   rotationAvailable = false
+  // Custom DJ deletion coverage, now with a live room hosted by Steel DJ.
+  // (It comes after the top-up steps: a deleted DJ has no genre to pick in.)
+  await hostPage.locator('nav').getByRole('button', { name: 'My DJs', exact: true }).click()
+  await hostPage.getByRole('button', { name: 'Delete' }).click()
+  await hostPage.getByText('DJ deleted.').waitFor()
+  await hostPage.getByText(/0 \/ 20 DJ slots used/).waitFor()
+  await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
+  await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
+
   await hostPage.getByRole('button', { name: 'End party' }).click()
   const freshOpened = hostPage.waitForResponse(
     (res) => res.request().method() === 'PUT' && res.url() === `${base}/api/party`,

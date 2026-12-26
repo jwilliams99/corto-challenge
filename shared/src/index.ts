@@ -831,6 +831,22 @@ export const rotationGenres = [
   'thrash metal',
   'drum and bass',
 ] as const
+
+/**
+ * A DJ's style as a Spotify search genre: the most specific whole-word match
+ * in rotationGenres ("Pop punk" is pop punk, not pop), or null when none
+ * matches. Proactive DJ picks search only this genre.
+ */
+export function searchGenreFor(style: string): string | null {
+  const words = ` ${style
+    .toLowerCase()
+    .replace(/[^a-z0-9&]+/g, ' ')
+    .trim()} `
+  const matching = rotationGenres
+    .filter((key) => words.includes(` ${key} `))
+    .sort((a, b) => b.length - a.length)
+  return matching[0] ?? null
+}
 export const rotationInputSchema = z
   .object({
     genre: z.enum(rotationGenres),

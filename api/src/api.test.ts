@@ -297,20 +297,6 @@ test('origin validation enforces positive authorisation, rejects untrusted origi
   assert.equal(directCall.status, 201)
 })
 
-// Fallback diagnostics go to the server log; listeners get a friendly line.
-async function loggedFallback<T>(run: () => Promise<T>): Promise<{ result: T; logged: string }> {
-  const original = console.info
-  const lines: string[] = []
-  console.info = (...args: unknown[]) => {
-    lines.push(args.map(String).join(' '))
-  }
-  try {
-    return { result: await run(), logged: lines.join('\n') }
-  } finally {
-    console.info = original
-  }
-}
-
 async function createRoom(
   stack: Stack,
   cookie: string,
@@ -1336,7 +1322,10 @@ test('PUT /api/party opens one idle room, preserves the latest owned room and re
 })
 
 test('only the host can switch DJ without playing or losing the first request', async () => {
-  const stack = setup()
+  // Suggestions come from a search in the room DJ's genre.
+  const stack = setup({
+    handler: async () => json({ tracks: { items: [genreHit('sp-gen-1', 'Genre Song', 'Band')] } }),
+  })
   const { sessionCookie: cookie } = await signIn(stack, 'idle-host')
   const guest = await signIn(stack, 'idle-guest')
   const room = await (await stack.api(makeRequest('/api/party', { method: 'PUT', cookie }))).json()
@@ -1347,7 +1336,6 @@ test('only the host can switch DJ without playing or losing the first request', 
   assert.equal((await post('current', { dj: 'Luna' }, invite)).status, 403)
   assert.equal((await post('current', { dj: 'Roxy', current: sunTrack() }, invite)).status, 403)
   assert.equal((await post('current', { dj: 'Luna', current: null })).status, 400)
-  assert.equal((await post('recommendation', {})).status, 409)
   const queued = await post('requests', { track: sunTrack(), revision: 1 }, invite)
   assert.equal(queued.status, 200)
   assert.equal((await post('current', { dj: 'Luna', revision: 1 })).status, 409)
@@ -1358,18 +1346,24 @@ test('only the host can switch DJ without playing or losing the first request', 
   }
   assert.deepEqual(await change('Luna', 2), { ...room, dj: 'Luna', revision: 3 })
   assert.equal((await stack.api(makeRequest('/api/party/messages?dj=Roxy', invite))).status, 404)
-  assert.equal((await post('recommendation', {})).status, 409)
   assert.deepEqual(await change('Roxy', 3), { ...(await queued.json()), revision: 4 })
   const events = async () =>
     (await (await stack.api(makeRequest('/api/playback/events', { cookie }))).json()).events
   assert.deepEqual(await events(), [])
   const suggestion = await (await post('recommendation', {})).json()
-  assert.deepEqual(suggestion.track, sunTrack())
+  assert.equal(suggestion.track.id, 'sp-gen-1')
   const first = await post('current', { dj: 'Roxy', current: suggestion.track, revision: 4 })
   assert.equal(first.status, 200)
   const playing = await first.json()
-  assert.deepEqual(playing, { ...room, current: 'sp-sun-1', currentTrack: sunTrack(), revision: 5 })
-  assert.deepEqual(await change('Luna', 5), { ...playing, dj: 'Luna', revision: 6 })
+  assert.equal(playing.current, 'sp-gen-1')
+  assert.deepEqual(playing.requests, ['sp-sun-1'], "the guest's request survives")
+  assert.deepEqual(await change('Luna', 5), {
+    ...playing,
+    dj: 'Luna',
+    revision: 6,
+    requests: [],
+    requestTracks: [],
+  })
   assert.deepEqual(
     (await events()).map((event: { kind: string }) => event.kind),
     ['accept'],
@@ -1801,448 +1795,6 @@ test('queued artwork survives the first song, partial metadata and room recovery
   assert.equal(recovered.currentTrack.albumArtUrl, albumArtUrl)
 })
 
-test('recommendation falls back without consent or provider access', async () => {
-  const stack = setup({ openRouter: { apiKey: 'test-key', model: 'test/model' } })
-  const owner = await signIn(stack, 'owner')
-  const keys = await createRoom(stack, owner.sessionCookie)
-  const callRecommendation = () =>
-    stack.api(
-      makeRequest('/api/party/recommendation', {
-        method: 'POST',
-        cookie: owner.sessionCookie,
-        token: keys.guest,
-        hostKey: keys.host,
-        body: {},
-      }),
-    )
-
-  // A fresh room's pool holds only its current track: the deterministic
-  // fallback has nothing to choose and says so honestly (409).
-  const empty = await callRecommendation()
-  assert.equal(empty.status, 409)
-  assert.match((await empty.json()).error, /no candidate/i)
-
-  // Seeding the queue with a resolved track gives the fallback a candidate.
-  const requested = await stack.api(
-    makeRequest('/api/party/requests', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      token: keys.guest,
-      body: { track: sunTrack() },
-    }),
-  )
-  assert.equal(requested.status, 200)
-
-  const fallback = await callRecommendation()
-  assert.equal(fallback.status, 200)
-  assert.deepEqual(await fallback.json(), {
-    trackId: 'sp-sun-1',
-    track: sunTrack(),
-    dj: 'Roxy',
-    // The diagnostic is logged; listeners get a line the DJ would say.
-    reason: 'Keeping the vibe going with Sun Room by Mira Lane.',
-    evidenceIds: [],
-    source: 'fallback',
-    revision: 2,
-  })
-
-  await connectListenBrainz(stack, owner.sessionCookie, false)
-  const displayOnly = await callRecommendation()
-  assert.equal(displayOnly.status, 200)
-  assert.equal((await displayOnly.json()).source, 'fallback')
-
-  stack.setHandler(listeningHandler('fail'))
-  await connectListenBrainz(stack, owner.sessionCookie, true)
-  const { result: providerBody, logged } = await loggedFallback(async () =>
-    (await callRecommendation()).json(),
-  )
-  assert.equal(providerBody.source, 'fallback')
-  assert.match(logged, /ListenBrainz listening data was unavailable/)
-  assert.equal(providerBody.reason, 'Keeping the vibe going with Sun Room by Mira Lane.')
-})
-
-test('recommendation fallback ranks the pool by DJ genre affinity', async () => {
-  const stack = setup({ openRouter: { apiKey: 'test-key', model: 'test/model' } })
-  const owner = await signIn(stack, 'metal-owner')
-
-  // #138: any DJ name is allowed; a custom DJ contributes its style to ranking
-  const created = await stack.api(
-    makeRequest('/api/djs', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      body: { name: 'Metal Monster', prompt: 'Iron riffs only', style: 'heavy metal' },
-    }),
-  )
-  assert.equal(created.status, 201)
-
-  const keys = await createRoom(stack, owner.sessionCookie, {
-    dj: 'Metal Monster',
-    current: realTrack(),
-  })
-  const changeCurrent = (track: unknown) =>
-    stack.api(
-      makeRequest('/api/party/current', {
-        method: 'POST',
-        cookie: owner.sessionCookie,
-        token: keys.guest,
-        hostKey: keys.host,
-        body: { current: track, dj: 'Metal Monster' },
-      }),
-    )
-  // Host cycles current so the pool holds two non-queued tracks: the seeded
-  // indie-dance opener and a heavy-metal track, with disco playing now.
-  assert.equal((await changeCurrent(sunTrack())).status, 200)
-  assert.equal((await changeCurrent(metalTrack())).status, 200)
-  assert.equal((await changeCurrent(sunTrack())).status, 200)
-
-  // No listening evidence: the deterministic fallback must rank the pool by
-  // affinity to the DJ style, not by insertion order — heavy metal wins.
-  const res = await stack.api(
-    makeRequest('/api/party/recommendation', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      token: keys.guest,
-      hostKey: keys.host,
-      body: {},
-    }),
-  )
-  assert.equal(res.status, 200)
-  const data = await res.json()
-  assert.equal(data.source, 'fallback')
-  assert.equal(data.dj, 'Metal Monster')
-  assert.equal(data.trackId, 'sp-metal-1')
-  assert.deepEqual(data.track, metalTrack())
-  assert.equal(data.revision, 4)
-})
-
-test('recommendation validates and returns grounded model output', async () => {
-  let modelRequest: { url: string; init?: RequestInit } | undefined
-  const stack = setup({
-    openRouter: { apiKey: 'test-key', model: 'test/model' },
-    handler: async (url, init) => {
-      if (url.startsWith('https://api.listenbrainz.org/')) {
-        return json({
-          payload: {
-            listens: [
-              {
-                listened_at: 1710500400,
-                track_metadata: { track_name: 'Sun Room', artist_name: 'Mira Lane' },
-              },
-              {
-                listened_at: 1710500400,
-                track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' },
-              },
-            ],
-          },
-        })
-      }
-      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
-        modelRequest = { url, init }
-        return json({
-          choices: [
-            {
-              message: {
-                content: JSON.stringify({
-                  trackId: 'sp-sun-1',
-                  evidenceIds: ['lb-1'],
-                  reason: 'Shares an artist with your recent listen.',
-                }),
-              },
-            },
-          ],
-        })
-      }
-      throw new Error('unexpected api fetch ' + url)
-    },
-  })
-  const owner = await signIn(stack, 'owner')
-  const keys = await createRoom(stack, owner.sessionCookie)
-  await connectListenBrainz(stack, owner.sessionCookie, true)
-  // Seed the queue so the model has a real candidate to propose
-  const candidate = sunTrack({ albumArtUrl: 'https://i.scdn.co/image/private-cover' })
-  await stack.api(
-    makeRequest('/api/party/requests', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      token: keys.guest,
-      body: { track: candidate },
-    }),
-  )
-  const response = await stack.api(
-    makeRequest('/api/party/recommendation', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      token: keys.guest,
-      hostKey: keys.host,
-      body: {},
-    }),
-  )
-  assert.equal(response.status, 200)
-  const data = await response.json()
-  assert.equal(data.trackId, 'sp-sun-1')
-  assert.deepEqual(data.track, candidate)
-  assert.equal(data.dj, 'Roxy')
-  assert.match(data.reason, /Mira Lane/)
-  assert.match(data.reason, /Sun Room/)
-  assert.deepEqual(data.evidenceIds, ['lb-1'])
-  assert.equal(data.source, 'model')
-  assert.equal(data.revision, 2)
-  assert.ok(modelRequest)
-  assert.equal(new Headers(modelRequest.init?.headers).get('authorization'), 'Bearer test-key')
-  const body = JSON.parse(String(modelRequest.init?.body))
-  const userPayload = JSON.parse(body.messages[1].content)
-  assert.deepEqual(
-    userPayload.evidence.map((item: { id: string }) => item.id),
-    ['lb-1', 'lb-2'],
-  )
-  assert.deepEqual(userPayload.candidates, [
-    { id: 'sp-sun-1', title: 'Sun Room', artist: 'Mira Lane', genre: 'disco' },
-  ])
-  assert.deepEqual(userPayload.currentTrack, {
-    title: 'Red Lights',
-    artist: 'The Afterhours',
-    genre: 'indie dance',
-  })
-  assert.equal(String(modelRequest.init?.body).includes('test-key'), false)
-  assert.doesNotMatch(String(modelRequest.init?.body), /albumArtUrl|private-cover/)
-})
-
-test('recommendation integrates custom DJ prompt, genre continuity, and real-song proposals', async () => {
-  let modelRequest: { url: string; init?: RequestInit } | undefined
-  const stack = setup({
-    openRouter: { apiKey: 'test-key', model: 'test/model' },
-    handler: async (url, init) => {
-      if (url.startsWith('https://api.listenbrainz.org/')) {
-        return json({
-          payload: {
-            listens: [
-              {
-                listened_at: 1710500400,
-                track_metadata: { track_name: 'Since U Been Gone', artist_name: 'Kelly Clarkson' },
-              },
-            ],
-          },
-        })
-      }
-      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
-        modelRequest = { url, init }
-        return json({
-          choices: [
-            {
-              message: {
-                content: JSON.stringify({
-                  title: 'Since U Been Gone',
-                  artist: 'Kelly Clarkson',
-                  evidenceIds: ['lb-1'],
-                  reason:
-                    'Red Lights shares energetic pop-rock power and tempo with Since U Been Gone.',
-                }),
-              },
-            },
-          ],
-        })
-      }
-      if (url.startsWith('https://api.spotify.com/v1/search')) {
-        return json({
-          tracks: {
-            items: [
-              {
-                id: 'sp-kelly-1',
-                uri: 'spotify:track:sp-kelly-1',
-                name: 'Since U Been Gone',
-                artists: [{ name: 'Kelly Clarkson' }],
-                preview_url: 'https://p.scdn.co/mp3-preview/kelly',
-                duration_ms: 188960,
-              },
-            ],
-          },
-        })
-      }
-      throw new Error('unexpected api fetch ' + url)
-    },
-  })
-  const owner = await signIn(stack, 'custom-dj-owner')
-  const keys = await createRoom(stack, owner.sessionCookie)
-  await connectListenBrainz(stack, owner.sessionCookie, true)
-
-  const response = await stack.api(
-    makeRequest('/api/party/recommendation', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      token: keys.guest,
-      hostKey: keys.host,
-      body: {},
-    }),
-  )
-  assert.equal(response.status, 200)
-  const data = await response.json()
-  assert.equal(data.source, 'model')
-  assert.equal(data.title, 'Since U Been Gone')
-  assert.equal(data.artist, 'Kelly Clarkson')
-  assert.deepEqual(data.evidenceIds, ['lb-1'])
-  assert.equal(data.track.id, 'sp-kelly-1')
-  assert.equal(data.track.uri, 'spotify:track:sp-kelly-1')
-
-  assert.ok(modelRequest)
-  const body = JSON.parse(String(modelRequest.init?.body))
-  const systemPrompt = body.messages[0].content
-  assert.match(systemPrompt, /genre.*continuity/i)
-  assert.match(systemPrompt, /untrusted data/i)
-  const userPayload = JSON.parse(body.messages[1].content)
-  assert.match(userPayload.genreContinuity, /genre and musical continuity/i)
-})
-
-test('recommendation resolves real-song proposal to Spotify URI or falls back on resolution failure', async () => {
-  let searchCalled = false
-  const stack = setup({
-    openRouter: { apiKey: 'test-key', model: 'test/model' },
-    handler: async (url) => {
-      if (url.startsWith('https://api.listenbrainz.org/')) {
-        return json({
-          payload: {
-            listens: [
-              {
-                listened_at: 1710500400,
-                track_metadata: { track_name: 'Since U Been Gone', artist_name: 'Kelly Clarkson' },
-              },
-            ],
-          },
-        })
-      }
-      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
-        return json({
-          choices: [
-            {
-              message: {
-                content: JSON.stringify({
-                  title: 'Since U Been Gone',
-                  artist: 'Kelly Clarkson',
-                  evidenceIds: ['lb-1'],
-                  reason: 'Shares upbeat pop-rock energy.',
-                }),
-              },
-            },
-          ],
-        })
-      }
-      if (url.startsWith('https://api.spotify.com/v1/search')) {
-        searchCalled = true
-        return json({
-          tracks: {
-            items: [
-              {
-                id: 'sp-kelly-1',
-                uri: 'spotify:track:sp-kelly-1',
-                name: 'Since U Been Gone',
-                artists: [{ name: 'Kelly Clarkson' }],
-                album: { images: [{ url: 'https://i.scdn.co/image/kelly' }] },
-                preview_url: 'https://p.scdn.co/mp3-preview/kelly',
-                duration_ms: 188960,
-              },
-            ],
-          },
-        })
-      }
-      throw new Error('unexpected api fetch ' + url)
-    },
-  })
-  const owner = await signIn(stack, 'spotify-resolve-owner')
-  const keys = await createRoom(stack, owner.sessionCookie)
-  await connectListenBrainz(stack, owner.sessionCookie, true)
-
-  const res = await stack.api(
-    makeRequest('/api/party/recommendation', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      token: keys.guest,
-      hostKey: keys.host,
-      body: {},
-    }),
-  )
-  assert.equal(res.status, 200)
-  const data = await res.json()
-  assert.equal(data.source, 'model')
-  assert.equal(data.title, 'Since U Been Gone')
-  assert.equal(data.artist, 'Kelly Clarkson')
-  assert.equal(data.spotifyUri, 'spotify:track:sp-kelly-1')
-  assert.equal(data.previewUrl, 'https://p.scdn.co/mp3-preview/kelly')
-  assert.equal(data.track.id, 'sp-kelly-1')
-  assert.equal(data.track.title, 'Since U Been Gone')
-  assert.equal(data.track.artist, 'Kelly Clarkson')
-  assert.equal(data.track.previewUrl, 'https://p.scdn.co/mp3-preview/kelly')
-  assert.equal(data.track.albumArtUrl, 'https://i.scdn.co/image/kelly')
-  assert.equal(data.track.durationMs, 188960)
-  assert.equal(searchCalled, true)
-})
-
-test('recommendation falls back cleanly when Spotify Search fails to resolve real song proposal', async () => {
-  const stack = setup({
-    openRouter: { apiKey: 'test-key', model: 'test/model' },
-    handler: async (url) => {
-      if (url.startsWith('https://api.listenbrainz.org/')) {
-        return json({
-          payload: {
-            listens: [
-              {
-                listened_at: 1710500400,
-                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
-              },
-            ],
-          },
-        })
-      }
-      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
-        return json({
-          choices: [
-            {
-              message: {
-                content: JSON.stringify({
-                  title: 'Unresolvable Phantom Track',
-                  artist: 'Ghost Artist',
-                  evidenceIds: ['lb-1'],
-                  reason: 'Grounded in listens.',
-                }),
-              },
-            },
-          ],
-        })
-      }
-      if (url.startsWith('https://api.spotify.com/v1/search')) {
-        return json({ tracks: { items: [] } })
-      }
-      throw new Error('unexpected api fetch ' + url)
-    },
-  })
-  const owner = await signIn(stack, 'spotify-fail-owner')
-  const keys = await createRoom(stack, owner.sessionCookie)
-  await connectListenBrainz(stack, owner.sessionCookie, true)
-  // Seed the queue so the fallback has a candidate after resolution fails
-  await stack.api(
-    makeRequest('/api/party/requests', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      token: keys.guest,
-      body: { track: sunTrack() },
-    }),
-  )
-
-  const res = await stack.api(
-    makeRequest('/api/party/recommendation', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      token: keys.guest,
-      hostKey: keys.host,
-      body: {},
-    }),
-  )
-  assert.equal(res.status, 200)
-  const data = await res.json()
-  assert.equal(data.source, 'fallback')
-  assert.doesNotMatch(data.reason, /fair rotation|model inference/i)
-  assert.equal(data.trackId, 'sp-sun-1')
-  assert.deepEqual(data.track, sunTrack())
-})
-
 test('POST /api/spotify/resolve resolves track and artist to Spotify metadata', async () => {
   const stack = setup({
     handler: async (url) => {
@@ -2561,60 +2113,6 @@ test('POST /api/spotify/play targets the SDK device when deviceId is provided', 
   assert.equal(new URL(playUrl).searchParams.get('device_id'), 'sdk-device-1')
 })
 
-test('evaluator demo mode model recommendation retains model source without calling real Spotify Search API', async () => {
-  let spotifySearchCalled = false
-  const stack = setup({
-    openRouter: { apiKey: 'test-key', model: 'test/model' },
-    handler: async (url) => {
-      if (url.startsWith('https://api.spotify.com/v1/search')) {
-        spotifySearchCalled = true
-        return json({ error: 'unauthorized' }, 401)
-      }
-      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
-        return json({
-          choices: [
-            {
-              message: {
-                content: JSON.stringify({
-                  title: 'Two Past Midnight',
-                  artist: 'The Afterhours',
-                  evidenceIds: ['lb-1'],
-                  reason: 'Demo listen Red Lights shares artist credit with Two Past Midnight.',
-                }),
-              },
-            },
-          ],
-        })
-      }
-      throw new Error('unexpected url: ' + url)
-    },
-  })
-  const demoRes = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
-  const demoCookie = readCookie(demoRes, 'encore_session')!
-  const keys = await createRoom(stack, demoCookie)
-
-  const res = await stack.api(
-    makeRequest('/api/party/recommendation', {
-      method: 'POST',
-      cookie: demoCookie,
-      token: keys.guest,
-      hostKey: keys.host,
-      body: {},
-    }),
-  )
-  assert.equal(res.status, 200)
-  const data = await res.json()
-  assert.equal(data.source, 'model')
-  assert.equal(data.title, 'Two Past Midnight')
-  assert.equal(data.artist, 'The Afterhours')
-  assert.equal(data.spotifyUri, 'spotify:track:demo-two-past-midnight')
-  assert.equal(data.track.uri, data.spotifyUri)
-  assert.equal(data.track.provider, 'spotify')
-  assert.equal(data.track.title, 'Two Past Midnight')
-  assert.equal(data.track.artist, 'The Afterhours')
-  assert.equal(spotifySearchCalled, false)
-})
-
 test('evaluator demo mode resolves and plays without calling real Spotify API', async () => {
   let outboundCalled = false
   const stack = setup({
@@ -2687,221 +2185,6 @@ test('the demo DJ chooses an opener from the sample playlist without calling Spo
   const second = await rotate()
   assert.notEqual(second.track.id, first.track.id, 'a queued sample is not picked again')
   assert.equal(outboundCalled, false)
-})
-
-test('scope leak: model inputs exclude imported Spotify listening_items', async () => {
-  let modelRequest: { url: string; init?: RequestInit } | undefined
-  const spotifyTrackTitle = 'Exclusive Spotify Secret'
-  const spotifyArtistName = 'Confidential Spotify Artist'
-
-  const stack = setup({
-    openRouter: { apiKey: 'test-key', model: 'test/model' },
-    handler: async (url, init) => {
-      if (url.startsWith('https://api.spotify.com/v1/me/player/recently-played')) {
-        return json({
-          items: [
-            {
-              played_at: '2026-03-15T10:00:00.000Z',
-              track: {
-                id: 'sp-confidential-1',
-                name: spotifyTrackTitle,
-                artists: [{ name: spotifyArtistName }],
-              },
-            },
-          ],
-        })
-      }
-      if (url.startsWith('https://api.listenbrainz.org/')) {
-        return json({
-          payload: {
-            listens: [
-              {
-                listened_at: 1710500400,
-                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
-              },
-            ],
-          },
-        })
-      }
-      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
-        modelRequest = { url, init }
-        return json({
-          choices: [
-            {
-              message: {
-                content: JSON.stringify({
-                  trackId: 'sp-sun-1',
-                  evidenceIds: ['lb-1'],
-                  reason: 'Shares an artist with your recent listen.',
-                }),
-              },
-            },
-          ],
-        })
-      }
-      throw new Error('unexpected api fetch ' + url)
-    },
-  })
-
-  const owner = await signIn(stack, 'scope-leak-owner')
-
-  // Import Spotify items via GET /api/listening/spotify
-  const spotifyRes = await stack.api(
-    makeRequest('/api/listening/spotify', { cookie: owner.sessionCookie }),
-  )
-  assert.equal(spotifyRes.status, 200)
-
-  // Verify it was stored in listening_items
-  const historyRes = await stack.api(
-    makeRequest('/api/listening/history?provider=spotify', { cookie: owner.sessionCookie }),
-  )
-  assert.equal(historyRes.status, 200)
-  const historyBody = await historyRes.json()
-  assert.ok(historyBody.items.some((i: { title: string }) => i.title === spotifyTrackTitle))
-
-  // Connect ListenBrainz with AI sharing enabled
-  await connectListenBrainz(stack, owner.sessionCookie, true)
-
-  // Call recommendation with a seeded queue candidate
-  const keys = await createRoom(stack, owner.sessionCookie)
-  await stack.api(
-    makeRequest('/api/party/requests', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      token: keys.guest,
-      body: { track: sunTrack() },
-    }),
-  )
-  const recRes = await stack.api(
-    makeRequest('/api/party/recommendation', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      token: keys.guest,
-      hostKey: keys.host,
-      body: {},
-    }),
-  )
-  assert.equal(recRes.status, 200)
-
-  // Verify model payload strictly excludes Spotify data
-  assert.ok(modelRequest)
-  const bodyString = String(modelRequest.init?.body)
-  assert.equal(bodyString.includes(spotifyTrackTitle), false)
-  assert.equal(bodyString.includes(spotifyArtistName), false)
-  assert.equal(bodyString.includes('sp-confidential-1'), false)
-
-  const body = JSON.parse(bodyString)
-  const userPayload = JSON.parse(body.messages[1].content)
-  const evidenceIds = userPayload.evidence.map((item: { id: string }) => item.id)
-  assert.deepEqual(evidenceIds, ['lb-1'])
-  for (const item of userPayload.evidence) {
-    assert.equal(item.source, 'listenbrainz')
-    assert.notEqual(item.title, spotifyTrackTitle)
-    assert.notEqual(item.artist, spotifyArtistName)
-  }
-})
-
-test('invalid model output falls back and stale revisions discard model output', async () => {
-  const stack = setup({
-    openRouter: { apiKey: 'test-key', model: 'test/model' },
-    handler: async (url) => {
-      if (url.startsWith('https://api.listenbrainz.org/')) {
-        return json({
-          payload: {
-            listens: [
-              {
-                listened_at: 1710500400,
-                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
-              },
-            ],
-          },
-        })
-      }
-      return json({ choices: [{ message: { content: 'not json' } }] })
-    },
-  })
-  const owner = await signIn(stack, 'owner')
-  const keys = await createRoom(stack, owner.sessionCookie)
-  await connectListenBrainz(stack, owner.sessionCookie, true)
-  // Seed the queue so the deterministic fallback has a candidate to choose
-  await stack.api(
-    makeRequest('/api/party/requests', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      token: keys.guest,
-      body: { track: sunTrack() },
-    }),
-  )
-  const recommendation = () =>
-    stack.api(
-      makeRequest('/api/party/recommendation', {
-        method: 'POST',
-        cookie: owner.sessionCookie,
-        token: keys.guest,
-        hostKey: keys.host,
-        body: {},
-      }),
-    )
-  const { result: invalid, logged: invalidLog } = await loggedFallback(async () =>
-    (await recommendation()).json(),
-  )
-  assert.equal(invalid.source, 'fallback')
-  assert.match(invalidLog, /invalid response/)
-  assert.equal(invalid.trackId, 'sp-sun-1')
-  assert.equal(invalid.revision, 2)
-
-  let nestedRequest: Promise<Response> | undefined
-  let guestCookie = ''
-  const guest = await signIn(stack, 'guest')
-  guestCookie = guest.sessionCookie
-  stack.setHandler(async (url) => {
-    if (url.startsWith('https://api.listenbrainz.org/')) {
-      return json({
-        payload: {
-          listens: [
-            {
-              listened_at: 1710500400,
-              track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
-            },
-          ],
-        },
-      })
-    }
-    if (url === 'https://openrouter.ai/api/v1/chat/completions') {
-      nestedRequest = stack.api(
-        makeRequest('/api/party/requests', {
-          method: 'POST',
-          cookie: guestCookie,
-          token: keys.guest,
-          body: { track: nightTrack() },
-        }),
-      )
-      const changed = await nestedRequest
-      assert.equal(changed.status, 200)
-      return json({
-        choices: [
-          {
-            message: {
-              content: JSON.stringify({
-                trackId: 'sp-night-1',
-                evidenceIds: ['lb-1'],
-                reason: 'Stale choice.',
-              }),
-            },
-          },
-        ],
-      })
-    }
-    throw new Error('unexpected api fetch ' + url)
-  })
-  const { result: stale, logged: staleLog } = await loggedFallback(async () =>
-    (await recommendation()).json(),
-  )
-  assert.equal(stale.source, 'fallback')
-  assert.equal(stale.trackId, 'sp-sun-1')
-  assert.equal(stale.revision, 3)
-  assert.match(staleLog, /queue changed/)
-  assert.ok(nestedRequest)
 })
 
 test('active room persists across server restart and host authority is recovered on reload', async () => {
@@ -3652,210 +2935,6 @@ test('GET /api/profile returns synthesised musical taste profile derived from pl
   assert.equal(profile.profile.discoveryPosture, 'balanced')
 })
 
-test('recommendation: true positive credit match returns model recommendation with verified reason', async () => {
-  const stack = setup({
-    openRouter: { apiKey: 'test-key', model: 'test/model' },
-    handler: async (url) => {
-      if (url.startsWith('https://api.listenbrainz.org/')) {
-        return json({
-          payload: {
-            listens: [
-              {
-                listened_at: 1710500400,
-                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
-              },
-            ],
-          },
-        })
-      }
-      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
-        return json({
-          choices: [
-            {
-              message: {
-                content: JSON.stringify({
-                  trackId: 'sp-afterhours-1',
-                  factIds: ['f-sp-afterhours-1-1'],
-                  kind: 'artist_credit_match',
-                  reason: 'Fabricated model prose that must not be displayed.',
-                }),
-              },
-            },
-          ],
-        })
-      }
-      throw new Error('unexpected api fetch ' + url)
-    },
-  })
-  const owner = await signIn(stack, 'owner-tp')
-  const keys = await createRoom(stack, owner.sessionCookie)
-  await connectListenBrainz(stack, owner.sessionCookie, true)
-
-  // Seed a candidate track that legitimately matches 'The Afterhours'
-  const afterhoursCandidate = realTrack({
-    id: 'sp-afterhours-1',
-    uri: 'spotify:track:spafterhours1',
-    title: 'Two Past Midnight',
-    artist: 'The Afterhours',
-    genre: 'indie dance',
-  })
-  await stack.api(
-    makeRequest('/api/party/requests', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      token: keys.guest,
-      body: { track: afterhoursCandidate },
-    }),
-  )
-
-  const res = await stack.api(
-    makeRequest('/api/party/recommendation', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      token: keys.guest,
-      hostKey: keys.host,
-      body: {},
-    }),
-  )
-  assert.equal(res.status, 200)
-  const data = await res.json()
-  assert.equal(data.source, 'model')
-  assert.equal(data.trackId, 'sp-afterhours-1')
-  assert.equal(data.track.artist, 'The Afterhours')
-  assert.match(data.reason, /The Afterhours/)
-  assert.match(data.reason, /Red Lights/)
-  assert.equal(data.reason.includes('Fabricated model prose'), false)
-})
-
-test('recommendation: false positive credit claim (Sun Room claiming artist match with lb-1) fails verification and falls back cleanly', async () => {
-  const stack = setup({
-    openRouter: { apiKey: 'test-key', model: 'test/model' },
-    handler: async (url) => {
-      if (url.startsWith('https://api.listenbrainz.org/')) {
-        return json({
-          payload: {
-            listens: [
-              {
-                listened_at: 1710500400,
-                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
-              },
-            ],
-          },
-        })
-      }
-      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
-        return json({
-          choices: [
-            {
-              message: {
-                content: JSON.stringify({
-                  trackId: 'sp-sun-1',
-                  factIds: ['f1'],
-                  kind: 'artist_credit_match',
-                  reason: 'Sun Room shares an artist credit with Red Lights.',
-                }),
-              },
-            },
-          ],
-        })
-      }
-      throw new Error('unexpected api fetch ' + url)
-    },
-  })
-  const owner = await signIn(stack, 'owner-fp')
-  const keys = await createRoom(stack, owner.sessionCookie)
-  await connectListenBrainz(stack, owner.sessionCookie, true)
-
-  // Seed queue with Sun Room ('Mira Lane'), which does NOT match 'The Afterhours'
-  await stack.api(
-    makeRequest('/api/party/requests', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      token: keys.guest,
-      body: { track: sunTrack() },
-    }),
-  )
-
-  const res = await stack.api(
-    makeRequest('/api/party/recommendation', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      token: keys.guest,
-      hostKey: keys.host,
-      body: {},
-    }),
-  )
-  assert.equal(res.status, 200)
-  const data = await res.json()
-  assert.equal(data.source, 'fallback')
-  assert.equal(data.trackId, 'sp-sun-1')
-  assert.equal(data.reason.includes('Sun Room shares an artist credit'), false)
-})
-
-test('recommendation: no unverified claims reach the API response when real-song proposal fails verification', async () => {
-  const stack = setup({
-    openRouter: { apiKey: 'test-key', model: 'test/model' },
-    handler: async (url) => {
-      if (url.startsWith('https://api.listenbrainz.org/')) {
-        return json({
-          payload: {
-            listens: [
-              {
-                listened_at: 1710500400,
-                track_metadata: { track_name: 'Red Lights', artist_name: 'The Afterhours' },
-              },
-            ],
-          },
-        })
-      }
-      if (url === 'https://openrouter.ai/api/v1/chat/completions') {
-        return json({
-          choices: [
-            {
-              message: {
-                content: JSON.stringify({
-                  title: 'Hallucinated Song',
-                  artist: 'Nonexistent Artist',
-                  factIds: ['f999'],
-                  reason: 'Hallucinated claim that must be blocked.',
-                }),
-              },
-            },
-          ],
-        })
-      }
-      throw new Error('unexpected api fetch ' + url)
-    },
-  })
-  const owner = await signIn(stack, 'owner-no-unverified')
-  const keys = await createRoom(stack, owner.sessionCookie)
-  await connectListenBrainz(stack, owner.sessionCookie, true)
-
-  await stack.api(
-    makeRequest('/api/party/requests', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      token: keys.guest,
-      body: { track: sunTrack() },
-    }),
-  )
-
-  const res = await stack.api(
-    makeRequest('/api/party/recommendation', {
-      method: 'POST',
-      cookie: owner.sessionCookie,
-      token: keys.guest,
-      hostKey: keys.host,
-      body: {},
-    }),
-  )
-  assert.equal(res.status, 200)
-  const data = await res.json()
-  assert.equal(data.source, 'fallback')
-  assert.equal(data.reason.includes('Hallucinated claim'), false)
-})
-
-// Phase 8 MU2: private Musical DNA insight endpoint.
 test('POST /api/insights requires authentication', async () => {
   const stack = setup()
   const unauthenticated = await stack.api(
@@ -4012,7 +3091,8 @@ test('the retired room sharing and consensus endpoints are gone', async () => {
 test('host-only rotation resolves by genre, excluding current, without sending user or room metadata', async () => {
   const stack = setup({
     handler: async (url) => {
-      assert.equal(new URL(url).searchParams.get('q'), 'genre:"metal"')
+      // The room DJ's own genre (Roxy: Electronic / Pop), never the browser's.
+      assert.equal(new URL(url).searchParams.get('q'), 'genre:"electronic"')
       return json({
         tracks: {
           items: ['sp-red-1', 'different'].map((id) => ({
@@ -4127,16 +3207,12 @@ test('the AI DJ picks the queue song first; the genre search is only the fallbac
   const [first] = requests
   assert.equal(first.dj, 'Roxy')
   assert.ok(first.excluded.has(realTrack().id), 'the current song is never picked')
-  assert.ok(first.recent.some((entry) => entry.startsWith(realTrack().title)))
-  // Listening data is used only with AI sharing on.
-  assert.deepEqual((await first.taste()).listens, [])
-  await connectListenBrainz(stack, host.sessionCookie, true)
-  assert.deepEqual((await first.taste()).listens, [{ title: 'Ocean Avenue', artist: 'Yellowcard' }])
 
   pickNothing = true
   const fallback = await (await rotate()).json()
   assert.equal(fallback.track.id, 'genre-1')
-  assert.deepEqual(genreSearches, ['genre:"pop punk"'])
+  // The room DJ's genre (Roxy: Electronic / Pop), not the genre the browser sent.
+  assert.deepEqual(genreSearches, ['genre:"electronic"'])
 })
 
 test('Ask DJ for next answers with the AI DJ pick and its in-character reason', async () => {
@@ -4602,4 +3678,95 @@ test("the DJ's picks and suggestions skip the host's muted songs and artists", a
   genreItems = genreItems.filter((item) => item.id !== 'g-ok')
   const none = await call('/api/party/rotation', { genre: 'metalcore', offset: 0 })
   assert.equal(none.track, null, 'nothing left that is not muted')
+})
+
+// Proactive picks (the queue top-up and Request suggestion) come only from the
+// current DJ's genre: no chat history, listening taste or room history.
+async function blastBeatsRoom(stack: Stack, code: string) {
+  const host = await signIn(stack, code)
+  const created = await stack.api(
+    makeRequest('/api/djs', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      body: { name: 'DJ Blast Beats', prompt: 'Heavy riffs.', style: 'Metalcore' },
+    }),
+  )
+  assert.equal(created.status, 201)
+  const keys = await createRoom(stack, host.sessionCookie, {
+    dj: 'DJ Blast Beats',
+    current: realTrack(),
+  })
+  const post = async (path: string, body: unknown) =>
+    stack.api(
+      makeRequest(path, { method: 'POST', cookie: host.sessionCookie, token: keys.guest, body }),
+    )
+  return { host, keys, post }
+}
+
+const genreHit = (id: string, name: string, artist: string) => ({
+  id,
+  name,
+  uri: `spotify:track:${id}`,
+  artists: [{ name: artist }],
+  duration_ms: 200000,
+})
+
+test("the queue top-up searches the room DJ's own genre, whatever the browser sends", async () => {
+  const searches: string[] = []
+  const stack = setup({
+    handler: async (url) => {
+      searches.push(new URL(url).searchParams.get('q') ?? '')
+      return json({ tracks: { items: [genreHit('mc-1', 'The Sinner', 'Memphis May Fire')] } })
+    },
+  })
+  const room = await blastBeatsRoom(stack, 'genre-top-up-host')
+  // A browser that has not loaded the custom DJs sends the wrong genre.
+  const response = await room.post('/api/party/rotation', { genre: 'dance', offset: 0 })
+  assert.equal(response.status, 200)
+  assert.equal((await response.json()).track.id, 'mc-1')
+  assert.deepEqual(searches, ['genre:"metalcore"'])
+})
+
+test('the AI picker is given only the DJ, never chat, taste, history or the current song', async () => {
+  const requests: Record<string, unknown>[] = []
+  const picker: DjPicker = {
+    next: async (request) => {
+      requests.push(request as unknown as Record<string, unknown>)
+      return { track: muteTrack('mc-ai', 'Nightmare', 'Polaris') }
+    },
+    reset: () => true,
+  }
+  const stack = setup({ picker })
+  const room = await blastBeatsRoom(stack, 'genre-picker-host')
+  await room.post('/api/party/rotation', { genre: 'dance', offset: 0 })
+  await room.post('/api/party/recommendation', {})
+  assert.equal(requests.length, 2)
+  for (const request of requests) {
+    assert.equal(request.dj, 'DJ Blast Beats')
+    for (const key of ['taste', 'recent', 'current'])
+      assert.equal(key in request, false, `a proactive pick must not carry ${key}`)
+  }
+})
+
+test("Request suggestion picks in the DJ's genre and never from the room's history", async () => {
+  let items = [genreHit('mc-2', 'Hollow Bodies', 'blessthefall')]
+  const searches: string[] = []
+  const stack = setup({
+    handler: async (url) => {
+      searches.push(new URL(url).searchParams.get('q') ?? '')
+      return json({ tracks: { items } })
+    },
+  })
+  const room = await blastBeatsRoom(stack, 'genre-suggest-host')
+  // A pop punk song in the room's history (queued earlier by a person).
+  await room.post('/api/party/requests', { track: muteTrack('pp-1', 'Dumpweed', 'blink-182') })
+  const suggestion = await (await room.post('/api/party/recommendation', {})).json()
+  assert.equal(suggestion.track.id, 'mc-2')
+  assert.equal(suggestion.dj, 'DJ Blast Beats')
+  assert.deepEqual(searches, ['genre:"metalcore"'])
+  // Nothing in the genre: the DJ says so rather than reaching outside it.
+  items = []
+  const none = await (await room.post('/api/party/recommendation', {})).json()
+  assert.equal(none.track, undefined)
+  assert.match(none.reason, /metalcore/i)
 })

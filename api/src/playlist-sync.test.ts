@@ -500,6 +500,7 @@ test('playlist tracks seed rooms and queues through the real-track contract with
 
 test('playlist content never reaches the model in MU0d', async () => {
   let modelRequest: { url: string; init?: RequestInit } | undefined
+  const outbound: string[] = []
   const stack = setup({
     openRouter: { apiKey: 'test-key', model: 'test/model' },
     handler: async (url, init) => {
@@ -543,6 +544,22 @@ test('playlist content never reaches the model in MU0d', async () => {
               {
                 listened_at: 1710500400,
                 track_metadata: { track_name: 'Low Orbit', artist_name: 'Astral Club' },
+              },
+            ],
+          },
+        })
+      }
+      if (url.startsWith('https://api.spotify.com/v1/search')) {
+        outbound.push(url)
+        return json({
+          tracks: {
+            items: [
+              {
+                id: 'gen-1',
+                uri: 'spotify:track:gen-1',
+                name: 'Genre Song',
+                artists: [{ name: 'Band' }],
+                duration_ms: 200000,
               },
             ],
           },
@@ -607,12 +624,15 @@ test('playlist content never reaches the model in MU0d', async () => {
   )
   assert.equal(response.status, 200)
   const recommendation = await response.json()
-  assert.equal(recommendation.source, 'model')
-  assert.ok(modelRequest, 'the model must have been called for this assertion to be meaningful')
+  assert.equal(recommendation.track.id, 'gen-1')
+  // Request suggestion knows only the DJ's genre: nothing reaches the model,
+  // and the genre search carries no listening or playlist data either.
+  assert.equal(modelRequest, undefined, 'a suggestion never sends listening data to the model')
+  assert.equal(outbound.length, 1)
 
   // Forbidden-surface markers: playlist names and track metadata are display-
   // and-seed only in MU0d; ingestion is MU2b scope behind the kill-switch.
-  const body = String(modelRequest.init?.body)
+  const body = decodeURIComponent(outbound.join(' '))
   assert.equal(body.includes('ZebraQuokka'), false, 'playlist names must never reach the model')
   assert.equal(
     body.includes('Platinum Platypus'),

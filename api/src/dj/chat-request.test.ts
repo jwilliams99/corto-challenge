@@ -117,3 +117,36 @@ test('later conversational requests exclude catalogue cards, past DJ text and ac
   assert.match(body, /something brighter/)
   assert.doesNotMatch(body, /CANARY/)
 })
+
+test("the chat DJ's fallback pick comes only from its own queue, never the room's history", async () => {
+  const engine = createConversationalDjEngine({
+    openRouter: { apiKey: 'test', model: 'mock' },
+    // The model is unavailable, so the DJ falls back to its own pick.
+    fetcher: async () => new Response(null, { status: 500 }),
+  })
+  const song = (id: string, title: string, artist: string) => ({
+    id,
+    provider: 'spotify' as const,
+    uri: `spotify:track:${id}`,
+    title,
+    artist,
+  })
+  // Played earlier in the room under another DJ.
+  const otherDj = song('pp-1', 'I Am Nothing Like You', 'Chunk! No, Captain Chunk!')
+  const queued = song('mc-1', 'The Sinner', 'Memphis May Fire')
+  const ask = (requests: string[]) =>
+    engine.handleMessage({
+      ...request('@Steel DJ keep it heavy'),
+      djStyle: 'Metalcore',
+      candidates: [otherDj, queued],
+      requests,
+    })
+  const withQueue = await ask(['mc-1'])
+  assert.equal(withQueue?.actionCard?.type, 'queue_suggestion')
+  assert.equal(
+    withQueue?.actionCard?.type === 'queue_suggestion' ? withQueue.actionCard.track.id : null,
+    'mc-1',
+  )
+  const empty = await ask([])
+  assert.equal(empty?.actionCard, undefined, 'nothing of its own to offer: no card')
+})

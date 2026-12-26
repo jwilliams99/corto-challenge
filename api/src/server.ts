@@ -101,7 +101,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   // The AI DJ chooses the music: batches in the room's style and the DJ's
   // persona, confirmed on Spotify and fit-checked before they are queued.
   const djPicker = createDjPicker({
-    ideas: async ({ roomId, dj, recent, current, taste }) => {
+    // A proactive pick knows only the DJ's genre and persona.
+    ideas: async ({ roomId, dj }) => {
       const room = await roomRepo.findById(roomId)
       if (!room) return null
       const persona = await djPersona(room.ownerId, dj)
@@ -110,9 +111,6 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
         roomOwnerId: room.ownerId,
         djName: dj,
         ...persona,
-        recent: [...recent],
-        ...(current ? { current } : {}),
-        taste: await taste(),
       })
     },
     fits: async ({ roomId, dj, ideas }) => {
