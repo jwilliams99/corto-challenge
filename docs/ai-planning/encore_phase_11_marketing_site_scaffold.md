@@ -14,6 +14,7 @@ Establish an independent, static marketing site for `hitsbyencore.com` in this m
 - Use the approved logo and favicon from `brand/` in the generated output.
 - Implement the approved, people-led homepage composition with editorial typography, a warm hero photograph, a queue vignette and three product features.
 - Add a shared footer with About, Terms of Service, Privacy, Accessibility and Contact pages.
+- Add marketing-only GitHub Actions automation to publish the static output to Cloudflare Pages after site changes merge to `main`.
 - Document the site build command and Cloudflare Pages output directory.
 
 ## Boundaries and risks
@@ -25,14 +26,15 @@ Establish an independent, static marketing site for `hitsbyencore.com` in this m
 - Advanced interactions are a later phase; this site is not a production launch.
 - Legal pages use conspicuously fictional sample operator and contact details at the owner's request; replace and review them before publication.
 - Cloudflare Web Analytics is the only planned analytics tool. Do not embed a beacon without a project configuration or claim tracking is active before it is enabled.
+- Publishing must fail while fictional legal details remain, and the workflow must use scoped Cloudflare credentials from GitHub secrets. Project creation and apex-domain cutover are separate one-time setup steps; do not change the existing tunnel or legacy Terraform in this phase.
 - Coordinate merge order with branches that also change the root npm workspace files.
 
 ## Phase 11 · Static scaffold
 
 - **Status:** 🟡 In Progress
-- **Acceptance criteria:** `npm run build:site` generates the approved visual direction, supporting pages and brand assets from committed source; the root workspace resolves `@encore/site`; every footer link resolves within the static output; the output contains no runtime dependency on the Encore API and no link to `app.hitsbyencore.com`.
-- **Required validation:** clean `npm ci`, successful site build and output inspection, `npm run check` and browser checks before push.
-- **Merge boundary:** one pull request, independent review by a different model, and owner approval at the current head. No deployment in this phase.
+- **Acceptance criteria:** `npm run build:site` generates the approved visual direction, supporting pages and brand assets from committed source; the root workspace resolves `@encore/site`; every footer link resolves within the static output; the output contains no runtime dependency on the Encore API and no link to `app.hitsbyencore.com`. A site-scoped workflow builds and uploads the output to Cloudflare Pages after an eligible `main` push, but rejects draft legal details.
+- **Required validation:** clean `npm ci`, successful site build and output inspection, publish-readiness guard, workflow syntax, `npm run check` and browser checks before push.
+- **Merge boundary:** one pull request, independent review by a different model, and owner approval at the current head. The owner explicitly authorised continuous publishing for this marketing site; the workflow cannot publish until the one-time Cloudflare configuration and final legal copy are supplied.
 
 ## Evidence
 
@@ -41,6 +43,7 @@ Establish an independent, static marketing site for `hitsbyencore.com` in this m
 - 2026-12-26: Owner expanded this phase to include a footer and standard supporting pages. Operator identity, contact and tracking details were requested before finalising legal copy.
 - 2026-12-26: Owner requested sample identity and contact details, and specified Cloudflare Web Analytics as the only planned analytics tool.
 - 2026-12-26: Owner supplied the approved people-led homepage concept and directed implementation to follow it; the no-app-link requirement continues to apply.
+- 2026-12-26: Owner requested automated publication to Cloudflare for this marketing site. This authorisation is site-specific and does not cover Encore app deployments.
 - 2026-12-26: `npm ci --offline`, `npm run build:site` and byte-for-byte comparison of the built logo and favicon with `brand/` passed.
 - 2026-12-26: `npm run check` passed with 536 tests, a successful Encore production build and the static site build. The first sandboxed run could not reach local PostgreSQL; the full suite then passed with loopback access.
 - Independent review and merge remain pending. Cloudflare Pages was not configured or deployed.
