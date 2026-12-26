@@ -108,6 +108,8 @@ export const configSchema = z
         model: z.string(),
         operatorPrompt: z.string().max(MAX_OPERATOR_PROMPT_LENGTH),
         openRouterTimeoutMs: positiveInt,
+        // How long a DJ pick waits for the AI before the genre-search fallback.
+        pickTimeoutMs: positiveInt,
         // Global kill-switch; a tier must also enable the feature.
         playlistEvidenceEnabled: z.boolean(),
         // Songs the DJ keeps queued behind people's requests.

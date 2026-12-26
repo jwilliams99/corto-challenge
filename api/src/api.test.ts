@@ -4375,3 +4375,45 @@ test('the host prepares song packages; a due announcement is posted and voiced a
     404,
   )
 })
+
+test('a slow AI DJ pick gives way to the genre search within the request time limit', async (t) => {
+  setConfigForTesting({ dj: { pickTimeoutMs: 50 } })
+  t.after(resetConfigForTesting)
+  const picker: DjPicker = {
+    // Never answers, like an AI model that runs past the request time limit.
+    // It is not cancelled: a late batch still serves the room's next picks.
+    next: () => new Promise(() => {}),
+    reset: () => true,
+  }
+  const stack = setup({
+    picker,
+    handler: async () =>
+      json({
+        tracks: {
+          items: [
+            {
+              id: 'genre-1',
+              name: 'Genre Song',
+              uri: 'spotify:track:genre-1',
+              artists: [{ name: 'Band' }],
+              duration_ms: 200000,
+            },
+          ],
+        },
+      }),
+  })
+  const host = await signIn(stack, 'slow-pick-host')
+  const keys = await createRoom(stack, host.sessionCookie, { dj: 'Roxy', current: realTrack() })
+  const started = performance.now()
+  const response = await stack.api(
+    makeRequest('/api/party/rotation', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: keys.guest,
+      body: { genre: 'pop punk', offset: 0 },
+    }),
+  )
+  assert.equal(response.status, 200)
+  assert.equal((await response.json()).track.id, 'genre-1')
+  assert.ok(performance.now() - started < 2000, 'the fallback must not wait for the slow pick')
+})

@@ -35,6 +35,7 @@
 #   operatorPrompt: ''                # platform layer, at most 4000 characters; or ENCORE_OPERATOR_PROMPT
 #   openRouterTimeoutMs: 15000
 #   playlistEvidenceEnabled: false    # global kill-switch; or ENCORE_PLAYLIST_EVIDENCE_ENABLED
+#   pickTimeoutMs: 7000               # a DJ pick waits this long for the AI before the genre search
 #   queueDepth: 5                     # songs the DJ keeps queued behind requests, 1 to 20
 #   commentaryIntervalMs: 600000      # at most one spoken chat comment per 10 minutes; 0 turns it off
 #   coverIntervalMinutes: 30          # default cover-suggestion interval per DJ: 0 (off), 15, 30 or 60

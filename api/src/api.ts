@@ -265,6 +265,20 @@ const demoSpotifyPlaylists = [
   },
 ]
 
+// A slow AI pick gives way to the fallback in time (null after
+// dj.pickTimeoutMs). It is not cancelled, so its late batch of ideas serves
+// the room's next picks.
+async function withinPickTime<T>(pick: Promise<T | null>): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), config().dj.pickTimeoutMs)
+  })
+  try {
+    return await Promise.race([pick.catch(() => null), deadline])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 const token = () => randomBytes(24).toString('base64url')
 const error = (status: number, message: string) => Response.json({ error: message }, { status })
 const missing = () => error(404, 'Room or resource unavailable')
@@ -1335,16 +1349,16 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         const roomRecords = await roomTrackRepo.findByRoom(pickRoom.id)
         for (const record of roomRecords) excluded.add(record.id)
         const current = roomRecords.find((record) => record.id === pickRoom.currentTrack)
-        const pick = await options.picker
-          .next({
+        const pick = await withinPickTime(
+          options.picker.next({
             roomId: room.id,
             dj: room.dj,
             excluded,
             recent: roomRecords.map((record) => `${record.title} — ${record.artist}`),
             ...(current ? { current: { title: current.title, artist: current.artist } } : {}),
             taste: () => hostTaste(pickRoom.ownerId),
-          })
-          .catch(() => null)
+          }),
+        )
         if (pick) {
           const track = roomTrackSchema.parse(pick.track)
           void options.covers?.discover({ roomId: room.id, dj: room.dj, artist: track.artist })
@@ -1562,16 +1576,16 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           ...(await queueRepo.getRequests(pickRoom.id, pickRoom.dj)),
         ])
         const current = roomRecords.find((record) => record.id === pickRoom.currentTrack)
-        const pick = await options.picker
-          .next({
+        const pick = await withinPickTime(
+          options.picker.next({
             roomId: pickRoom.id,
             dj: pickRoom.dj,
             excluded,
             recent: roomRecords.map((record) => `${record.title} — ${record.artist}`),
             ...(current ? { current: { title: current.title, artist: current.artist } } : {}),
             taste: () => hostTaste(pickRoom.ownerId),
-          })
-          .catch(() => null)
+          }),
+        )
         if (pick) {
           const track = roomTrackSchema.parse(pick.track)
           void options.covers?.discover({

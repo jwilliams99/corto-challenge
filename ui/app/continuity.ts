@@ -2,7 +2,7 @@ import { DEFAULT_DJ_QUEUE_DEPTH, rotationGenres, ROTATION_WINDOW } from '@encore
 
 // The DJ keeps the queue topped up whenever the host has the room open,
 // whatever the state of playback; a failed pick is retried after this wait.
-export const DJ_TOP_UP_RETRY_MS = 30_000
+export const DJ_TOP_UP_RETRY_MS = 5_000
 
 export function needsDjTopUp(
   room: { requests: readonly string[]; queueDepth?: number } | undefined,

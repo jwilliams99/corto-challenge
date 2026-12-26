@@ -20,6 +20,10 @@ export const MAX_TOTAL_ACTIVE_ROOMS = 100
 export const MAX_PROVIDER_RECENT_ITEMS = 20
 export const PROVIDER_TIMEOUT_MS = 10000
 export const OPENROUTER_TIMEOUT_MS = 15000
+// How long a DJ pick waits for the AI before using the genre search, leaving
+// room inside the 10-second request limit. The AI keeps working: its late
+// batch of ideas serves the room's next picks.
+export const DJ_PICK_TIMEOUT_MS = 7000
 // Web Playback SDK token exchange is rate-limited per account per minute (MU0b).
 export const PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE = 12
 export const GENRE_CONTINUITY_PROMPT =
