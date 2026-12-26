@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   MAX_CHAT_MESSAGE_LENGTH,
   type DjChatActionCard,
@@ -26,6 +26,10 @@ export type ChatPaneProps = {
   onAnnouncement?: (announcementId: string) => void
   // Only the host can queue the DJ's cover suggestions; guests see them.
   isHost?: boolean
+  // Host controls shown at the right of the toolbar, beside the mention chip.
+  toolbarEnd?: ReactNode
+  // Shown just above the message box, e.g. the DJ's suggested next song.
+  aboveInput?: ReactNode
 }
 
 function formatChatTime(createdAt: string): string {
@@ -71,6 +75,8 @@ export function ChatPane({
   onPartyUpdated,
   onAnnouncement,
   isHost = false,
+  toolbarEnd,
+  aboveInput,
 }: ChatPaneProps) {
   const { id: roomId, dj: djName } = room
   const [messages, setMessages] = useState<DjChatMessage[]>([])
@@ -304,6 +310,7 @@ export function ChatPane({
       </div>
 
       <form className="chat-input-form" onSubmit={handleSend}>
+        {aboveInput}
         <div className="chat-input-toolbar">
           <button
             type="button"
@@ -318,6 +325,7 @@ export function ChatPane({
               Reconnecting…
             </span>
           )}
+          {toolbarEnd && <div className="chat-toolbar-end">{toolbarEnd}</div>}
         </div>
         <div className="chat-input-row">
           <input

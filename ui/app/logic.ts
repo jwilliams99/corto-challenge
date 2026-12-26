@@ -1,11 +1,5 @@
-import type {
-  ConnectionStatus,
-  PlaylistTrack,
-  RoomTrack,
-  CustomDj,
-  ListeningItem,
-} from '@encore/contracts'
-import { MAX_CUSTOM_DJS_PER_ACCOUNT, presetDjs } from '@encore/contracts'
+import type { ConnectionStatus, PlaylistTrack, RoomTrack, ListeningItem } from '@encore/contracts'
+import { MAX_CUSTOM_DJS_PER_ACCOUNT } from '@encore/contracts'
 
 const authMessages: Record<string, string> = {
   denied: 'Spotify sign-in was cancelled.',
@@ -58,23 +52,6 @@ export function djSlotLabel(count: number, maxAllowed = MAX_CUSTOM_DJS_PER_ACCOU
 export function formatDiscoveryPosture(posture: string): string {
   if (!posture) return 'Balanced'
   return posture.charAt(0).toUpperCase() + posture.slice(1).toLowerCase()
-}
-
-export function resolveActiveDjReason(
-  customDjs: readonly CustomDj[],
-  activeDjName: string | undefined,
-): string {
-  if (activeDjName) {
-    const custom = customDjs.find((d) => d.name === activeDjName)
-    if (custom) {
-      return custom.prompt
-        ? `${custom.prompt} (Style: ${custom.style})`
-        : `${custom.style} curation.`
-    }
-    const preset = presetDjs.find((p) => p.dj === activeDjName)
-    if (preset) return preset.reason
-  }
-  return 'Curation with genre continuity.'
 }
 
 export function resolveNextRoomDj(

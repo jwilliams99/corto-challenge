@@ -844,9 +844,9 @@ try {
   assert.equal(await hostPage.evaluate(() => sessionStorage.getItem('encore-room-keys')), null)
   assert.equal(lastPlayUrl, '', 'opening an idle room never starts playback')
   assert.deepEqual(await readPlaybackEvents(hostPage), [])
-  // First-time accounts surface their seeded custom DJ instead of static presets.
-  await hostPage.getByText('Your DJs').waitFor()
-  await hostPage.getByRole('button', { name: 'Roxy', exact: true }).waitFor()
+  // First-time accounts are hosted by their seeded custom DJ; the room has no DJ pane.
+  await hostPage.locator('.hero .eyebrow').getByText(/Roxy/).waitFor()
+  assert.equal(await hostPage.locator('section.dj').count(), 0, 'no DJ pane in the room')
   await hostPage.getByLabel('Chat message').fill('Before the opener')
   await hostPage.getByRole('button', { name: 'Send', exact: true }).click()
   await hostPage.locator('.chat-message-human').getByText('Before the opener').waitFor()
@@ -943,9 +943,11 @@ try {
 
   await hostPage.getByRole('button', { name: 'Host room' }).click()
   await hostPage.getByText('Room DJ set to Steel DJ.').waitFor()
-  await hostPage.getByRole('button', { name: 'Steel DJ', exact: true }).waitFor()
-  await hostPage.getByText('Steel DJ’s mix').waitFor()
-  // Custom DJs replace static preset buttons in the room when present.
+  await hostPage
+    .locator('.hero .eyebrow')
+    .getByText(/Steel DJ/)
+    .waitFor()
+  // The room has no DJ switcher; DJs are chosen from My DJs.
   assert.equal(await hostPage.getByRole('button', { name: 'Roxy', exact: true }).count(), 0)
   assert.equal(await hostPage.getByRole('button', { name: 'Luna', exact: true }).count(), 0)
   assert.equal(await hostPage.getByRole('button', { name: 'Frankie', exact: true }).count(), 0)
@@ -995,9 +997,12 @@ try {
   assert.equal((await (await resume).json()).id, initialRoom.id)
   await expectCover(hostPage, redCover)
   assert.equal(playRequests, 1, 'recovering the room with its opener does not start audio')
-  await hostPage.getByText('Steel DJ’s mix').waitFor()
+  await hostPage
+    .locator('.hero .eyebrow')
+    .getByText(/Steel DJ/)
+    .waitFor()
 
-  await hostPage.getByRole('button', { name: 'Ask DJ for next' }).click()
+  await hostPage.getByRole('button', { name: 'Suggest Next Song' }).click()
   await hostPage.locator('.recommendation .eyebrow').getByText('DJ pick').waitFor()
   await hostPage
     .getByText('Shares artist credit "The Afterhours" with recent listen "Red Lights".')
@@ -1039,7 +1044,7 @@ try {
         eventsAfterFailedQueue.map((event) => `${event.actorClass}:${event.kind}:${event.trackId}`),
       ),
   )
-  await hostPage.getByRole('button', { name: 'Ask DJ for next' }).click()
+  await hostPage.getByRole('button', { name: 'Suggest Next Song' }).click()
   await hostPage.getByRole('button', { name: 'Queue Two Past Midnight' }).waitFor()
   await hostPage.getByRole('button', { name: 'DJ voice: Off' }).click()
   await hostPage.getByRole('button', { name: 'DJ voice: On' }).waitFor()
@@ -1156,8 +1161,7 @@ try {
   // Issue #139: the guest sees the room hosted by the custom DJ.
   await guestPage.getByText(/Host selection · Steel DJ/).waitFor()
   await guestPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
-  await guestPage.getByText('Steel DJ’s mix').waitFor()
-  assert.equal(await guestPage.getByRole('button', { name: 'Ask DJ for next' }).count(), 0)
+  assert.equal(await guestPage.getByRole('button', { name: 'Suggest Next Song' }).count(), 0)
   assert.equal(await guestPage.getByRole('button', { name: 'Next ↠' }).count(), 0)
   assert.equal(
     await guestPage.getByRole('button', { name: /Copy invite|Invite friends/ }).count(),

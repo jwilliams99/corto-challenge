@@ -64,7 +64,6 @@ import {
   canCreateDj,
   djSlotLabel,
   formatDiscoveryPosture,
-  resolveActiveDjReason,
   resolveNextRoomDj,
   listenbrainzMessage,
   nextTrack,
@@ -2180,39 +2179,38 @@ export default function Home() {
                 </div>
               ))}
             </section>
-            <section className="dj">
-              <span className="eyebrow">{customDjs.length > 0 ? 'Your DJs' : 'DJ presets'}</span>
-              <h3>{activeDj}’s mix</h3>
-              <p>{resolveActiveDjReason(customDjs, activeDj)}</p>
-              {!guest && (
-                <div className="presets">
-                  {customDjs.length > 0
-                    ? customDjs.map((dj) => (
-                        <button
-                          key={dj.id}
-                          aria-pressed={activeDj === dj.name}
-                          onClick={() => selectRoomDj(dj.name)}
-                        >
-                          {dj.name}
-                        </button>
-                      ))
-                    : presetDjs.map((preset) => (
-                        <button
-                          key={preset.dj}
-                          aria-pressed={activeDj === preset.dj}
-                          onClick={() => selectRoomDj(preset.dj)}
-                        >
-                          {preset.dj}
-                        </button>
-                      ))}
-                </div>
-              )}
-              {!guest && (
-                <div className="dj-ai">
-                  <button className="next" disabled={recommendBusy} onClick={() => askDj()}>
-                    {recommendBusy ? 'Asking DJ…' : 'Ask DJ for next'}
-                  </button>
-                  {recommendation && (
+            {!guest && (
+              <div className="end-party">
+                <small>Ending the party clears the room, its queue and chat for everyone.</small>
+                <button disabled={busy} onClick={close}>
+                  End party
+                </button>
+              </div>
+            )}
+          </div>
+          <ChatPane
+            key={`${party.id}:${activeDj}`}
+            room={party}
+            callApi={call}
+            onPartyUpdated={applyRoom}
+            onAnnouncement={guest ? undefined : speakAnnouncement}
+            isHost={!guest}
+            toolbarEnd={
+              guest ? undefined : (
+                <button
+                  type="button"
+                  className="suggest-next"
+                  disabled={recommendBusy}
+                  onClick={() => askDj()}
+                >
+                  {recommendBusy ? 'Suggesting…' : 'Suggest Next Song'}
+                </button>
+              )
+            }
+            aboveInput={
+              guest
+                ? undefined
+                : recommendation && (
                     <div className="recommendation">
                       <span className="eyebrow">
                         {recommendationSourceLabel(recommendation.source)}
@@ -2304,26 +2302,8 @@ export default function Home() {
                         </button>
                       )}
                     </div>
-                  )}
-                </div>
-              )}
-            </section>
-            {!guest && (
-              <div className="end-party">
-                <small>Ending the party clears the room, its queue and chat for everyone.</small>
-                <button disabled={busy} onClick={close}>
-                  End party
-                </button>
-              </div>
-            )}
-          </div>
-          <ChatPane
-            key={`${party.id}:${activeDj}`}
-            room={party}
-            callApi={call}
-            onPartyUpdated={applyRoom}
-            onAnnouncement={guest ? undefined : speakAnnouncement}
-            isHost={!guest}
+                  )
+            }
           />
         </div>
       )}

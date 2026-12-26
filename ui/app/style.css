@@ -452,8 +452,7 @@ nav button.soon:first-of-type {
 }
 
 /* Coming up */
-.queue,
-.dj {
+.queue {
   background: var(--panel);
   border-radius: 30px;
   padding: 20px 22px;
@@ -531,40 +530,28 @@ nav button.soon:first-of-type {
   }
 }
 
-/* DJ strip */
-.dj {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.dj p {
-  margin: 0;
-  color: var(--soft);
-}
-.presets {
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.dj-ai {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  align-items: flex-start;
-}
-.dj-ai .next {
-  background: var(--panel-2);
-}
+/* The DJ's suggested next song, shown above the chat message box */
 .recommendation {
-  background: var(--panel-2);
-  border-radius: 20px;
-  padding: 14px 16px;
+  background: var(--panel);
+  border-radius: 18px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  align-self: stretch;
+}
+.recommendation p {
+  margin: 0;
+}
+.recommendation .eyebrow {
+  color: var(--violet-2);
 }
 .recommendation .spotify-resolved-badge a {
   color: var(--muted);
+}
+.recommendation .play {
+  align-self: flex-start;
+  min-height: 38px;
+  padding: 8px 16px;
 }
 .end-party {
   display: flex;
@@ -769,6 +756,17 @@ nav button.soon:first-of-type {
   background: var(--lavender-2);
   border-radius: 999px;
   padding: 7px 12px;
+}
+.chat-toolbar-end {
+  margin-left: auto;
+}
+.suggest-next {
+  font-size: 13px;
+  font-weight: 700;
+  background: var(--amber);
+  color: var(--bg);
+  border-radius: 999px;
+  padding: 7px 14px;
 }
 .chat-reconnecting-status {
   font-size: 13px;
@@ -1323,7 +1321,6 @@ nav button.soon:first-of-type {
     color: var(--bg);
   }
   .room[data-pane='chat'] .queue,
-  .room[data-pane='chat'] .dj,
   .room[data-pane='chat'] .end-party,
   .room[data-pane='queue'] .chat-pane {
     display: none;

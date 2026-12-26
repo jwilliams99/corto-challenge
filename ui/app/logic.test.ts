@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { ConnectionStatus, RoomTrack, CustomDj, PlaylistTrack } from '@encore/contracts'
-import { MAX_CUSTOM_DJS_PER_ACCOUNT, presetDjs, roomTrackSchema } from '@encore/contracts'
+import type { ConnectionStatus, RoomTrack, PlaylistTrack } from '@encore/contracts'
+import { MAX_CUSTOM_DJS_PER_ACCOUNT, roomTrackSchema } from '@encore/contracts'
 import {
   authMessage,
   connectedMessage,
@@ -11,7 +11,6 @@ import {
   djSlotLabel,
   canCreateDj,
   formatDiscoveryPosture,
-  resolveActiveDjReason,
   resolveNextRoomDj,
   listenbrainzMessage,
   nextTrack,
@@ -142,38 +141,8 @@ test('profile and DJ slot helpers enforce boundaries and labels', () => {
   assert.equal(formatDiscoveryPosture(''), 'Balanced')
 })
 
-test('custom DJ room resolution harmonises briefs and persists the room DJ', () => {
-  const mockCustomDjs: CustomDj[] = [
-    {
-      id: 'custom-1',
-      accountId: 'acc-1',
-      name: 'Steel DJ',
-      prompt: 'Announce with aggressive metal trivia.',
-      style: 'Heavy Metal',
-      createdAt: '2026-12-19T10:00:00.000Z',
-      updatedAt: '2026-12-19T10:00:00.000Z',
-    },
-  ]
-
-  // 1. Preset DJs take their brief from the shared presetDjs descriptor
-  const roxy = presetDjs.find((preset) => preset.dj === 'Roxy')
-  assert.ok(roxy)
-  assert.equal(resolveActiveDjReason(mockCustomDjs, 'Roxy'), roxy.reason)
-
-  // 2. Harmonised custom DJ brief/reason
-  assert.equal(
-    resolveActiveDjReason(mockCustomDjs, 'Steel DJ'),
-    'Announce with aggressive metal trivia. (Style: Heavy Metal)',
-  )
-
-  // 3. Unknown or absent DJs fall back to the standard brief
-  assert.equal(
-    resolveActiveDjReason(mockCustomDjs, 'Unknown DJ'),
-    'Curation with genre continuity.',
-  )
-  assert.equal(resolveActiveDjReason(mockCustomDjs, undefined), 'Curation with genre continuity.')
-
-  // 4. Room DJ persistence across track changes vs explicit preset change
+test('the room DJ persists across track changes until explicitly changed', () => {
+  // Room DJ persistence across track changes vs explicit preset change
   assert.equal(resolveNextRoomDj('Steel DJ', undefined), 'Steel DJ')
   assert.equal(resolveNextRoomDj('Steel DJ', 'Frankie'), 'Frankie')
   assert.equal(resolveNextRoomDj(undefined, undefined), 'Roxy')
