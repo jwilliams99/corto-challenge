@@ -71,7 +71,7 @@ test('InMemoryPlaybackEventRepository records, scopes and deletes playback event
   assert.equal((await repo.findByAccount('acc-b')).length, 1)
 })
 
-test('KnexPlaybackEventRepository records, scopes, prunes and cascades playback events in PostgreSQL', async () => {
+test('KnexPlaybackEventRepository records, scopes and prunes playback events, keeping them when their room goes, in PostgreSQL', async () => {
   // Isolated schema (the migrations.test.ts pattern): a second suite calling
   // migrate.latest() on the shared public schema races repositories.test.ts on
   // a fresh database — concurrent CREATE TABLE knex_migrations collides with a
@@ -165,9 +165,11 @@ test('KnexPlaybackEventRepository records, scopes, prunes and cascades playback 
     assert.equal(await repo.deleteByAccount(guest.id), 1)
     assert.equal((await repo.findByAccount(host.id)).length, 1)
 
-    // Room deletion cascades to playback events.
+    // Telemetry is kept forever: deleting the room clears the event's room link.
     await testDb('rooms').where({ id: room.id }).delete()
-    assert.deepEqual(await repo.findByAccount(host.id), [])
+    const kept = await repo.findByAccount(host.id)
+    assert.equal(kept.length, 1)
+    assert.equal(kept[0].roomId, null)
   } finally {
     await testDb.destroy()
     await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)

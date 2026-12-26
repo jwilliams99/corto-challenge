@@ -84,7 +84,7 @@
 
 # retention:
 #   playlistMs: 2592000000            # 30 days
-#   playbackEventMs: 2592000000       # 30 days
+#   playbackEventMs: 0                # 0 keeps playback events forever
 
 # Per-account limits. Every account currently resolves to defaultTier. A tier
 # named here that is not built in starts from the free tier's values.

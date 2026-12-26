@@ -1,3 +1,7 @@
+import {
+  InMemoryMuteEventRepository,
+  type MuteEventRepository,
+} from './repositories/mute-event-repository.ts'
 import { MemoryLookupCache, type LookupCache } from './cache/lookup-cache.ts'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
@@ -45,6 +49,8 @@ import {
   type Recommendation,
   type RoomTrack,
   ROTATION_WINDOW,
+  MAX_MUTE_EVENTS_PER_PAGE,
+  muteEventSchema,
 } from '@encore/contracts'
 import { config } from './config/index.ts'
 import { type Blocklist, artistKey, loadBlocklist } from './dj/blocklist.ts'
@@ -155,6 +161,8 @@ export type ApiOptions = {
   djTrackEventRepo?: DjTrackEventRepository
   mutedTrackRepo?: MutedTrackRepository
   mutedArtistRepo?: MutedArtistRepository
+  // Every mute and unmute, kept forever.
+  muteEventRepo?: MuteEventRepository
   // Remembers Spotify lookups (Redis in Docker; in memory otherwise).
   lookupCache?: LookupCache
   playbackEventRepo?: PlaybackEventRepository
@@ -266,6 +274,12 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const mutedTrackRepo = options.mutedTrackRepo ?? new InMemoryMutedTrackRepository()
   const mutedArtistRepo = options.mutedArtistRepo ?? new InMemoryMutedArtistRepository()
   const lookupCache = options.lookupCache ?? new MemoryLookupCache()
+  const muteEventRepo = options.muteEventRepo ?? new InMemoryMuteEventRepository()
+  // Playback events are pruned only when a retention period is configured (0 keeps them forever).
+  const prunePlaybackEvents = async (now: number) => {
+    const { playbackEventMs } = config().retention
+    if (playbackEventMs > 0) await playbackEventRepo.deleteOlderThan(now - playbackEventMs)
+  }
   // The host's mute list: songs and artists the DJ must never pick.
   const blocklistFor = (accountId: string, at: number) =>
     loadBlocklist({ mutedTrackRepo, mutedArtistRepo }, accountId, at)
@@ -679,7 +693,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     // Account-scoped playback telemetry: users read and delete only their own
     // events; retention pruning runs on both paths.
     if (path === '/api/playback/events' && req.method === 'GET') {
-      await playbackEventRepo.deleteOlderThan(clock() - config().retention.playbackEventMs)
+      await prunePlaybackEvents(clock())
       const requested = Number(url.searchParams.get('limit'))
       const limit =
         Number.isInteger(requested) && requested > 0
@@ -901,8 +915,28 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           expiresAt,
           albumArtUrl: parsed.data.albumArtUrl ?? null,
         })
+        await muteEventRepo.record({
+          accountId: account.id,
+          action: 'mute',
+          target: 'song',
+          trackId: parsed.data.trackId,
+          artistKey: null,
+        })
         await removeMutedDjPicks(account.id, now)
         return Response.json(muted, { status: 201 })
+      }
+      // The account's own mute and unmute history, newest first.
+      if (path === '/api/library/mute-events' && req.method === 'GET') {
+        const requested = Number(url.searchParams.get('limit'))
+        const limit =
+          Number.isInteger(requested) && requested > 0
+            ? Math.min(requested, MAX_MUTE_EVENTS_PER_PAGE)
+            : MAX_MUTE_EVENTS_PER_PAGE
+        const events = await muteEventRepo.findByAccount(account.id, limit)
+        return Response.json({ events: events.map((event) => muteEventSchema.parse(event)) })
+      }
+      if (path === '/api/library/mute-events' && req.method === 'DELETE') {
+        return Response.json({ deleted: await muteEventRepo.deleteByAccount(account.id) })
       }
       if (path === '/api/library/muted-artists' && req.method === 'GET') {
         return Response.json({ artists: await mutedArtistRepo.findByAccount(account.id) })
@@ -916,18 +950,42 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           parsed.data.artist,
           parsed.data.albumArtUrl ?? null,
         )
+        await muteEventRepo.record({
+          accountId: account.id,
+          action: 'mute',
+          target: 'artist',
+          trackId: null,
+          artistKey: muted.artistKey,
+        })
         await removeMutedDjPicks(account.id, now)
         return Response.json(muted, { status: 201 })
       }
       if (path.startsWith('/api/library/muted-artists/') && req.method === 'DELETE') {
         const key = decodeURIComponent(path.slice('/api/library/muted-artists/'.length))
         if (!key) return error(400, 'Artist required')
-        return Response.json({ unmuted: await mutedArtistRepo.unmuteArtist(account.id, key) })
+        const unmuted = await mutedArtistRepo.unmuteArtist(account.id, key)
+        if (unmuted)
+          await muteEventRepo.record({
+            accountId: account.id,
+            action: 'unmute',
+            target: 'artist',
+            trackId: null,
+            artistKey: key,
+          })
+        return Response.json({ unmuted })
       }
       if (path.startsWith('/api/library/muted/') && req.method === 'DELETE') {
         const trackId = decodeURIComponent(path.slice('/api/library/muted/'.length))
         if (!trackId) return error(400, 'Track ID required')
         const unmuted = await mutedTrackRepo.unmuteTrack(account.id, trackId)
+        if (unmuted)
+          await muteEventRepo.record({
+            accountId: account.id,
+            action: 'unmute',
+            target: 'song',
+            trackId,
+            artistKey: null,
+          })
         return Response.json({ unmuted })
       }
       // MU0d: Spotify playlist sync, browse and deletion controls. Synced
@@ -1138,7 +1196,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (path === '/api/party/playback/events' && req.method === 'POST') {
       const parsed = playbackEventInputSchema.safeParse(await readJson(req))
       if (!parsed.success) return error(400, 'Invalid playback event')
-      await playbackEventRepo.deleteOlderThan(now - config().retention.playbackEventMs)
+      await prunePlaybackEvents(now)
       const record = await playbackEventRepo.recordEvent({
         roomId: room.id,
         accountId: account.id,
@@ -1180,8 +1238,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (!isHost) return error(403, 'Host access required')
       await queueRepo.clearByRoom(room.id)
       await roomTrackRepo.deleteByRoom(room.id)
-      // Room-scoped telemetry purge on party close (privacy invariant).
-      await playbackEventRepo.deleteByRoom(room.id)
+      // Playback telemetry is kept forever: deleting the room clears its link.
       // Room-scoped chat purge on party close (privacy invariant).
       await chatMessageRepo.deleteByRoom(room.id)
       pendingRecommendations.delete(room.id)

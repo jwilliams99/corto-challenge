@@ -498,6 +498,19 @@ export const mutedArtistSchema = z.object({
 })
 export type MutedArtist = z.infer<typeof mutedArtistSchema>
 
+// Every mute and unmute, kept forever and private to the account.
+export const muteEventSchema = z.object({
+  id: z.string().min(1).max(64),
+  accountId: z.string().min(1).max(64),
+  action: z.enum(['mute', 'unmute']),
+  target: z.enum(['song', 'artist']),
+  trackId: z.string().max(128).nullable(),
+  artistKey: z.string().max(255).nullable(),
+  createdAt: z.string(),
+})
+export type MuteEvent = z.infer<typeof muteEventSchema>
+export const MAX_MUTE_EVENTS_PER_PAGE = 100
+
 // Canonical actor-attributed playback telemetry (MU0e), extending the
 // dj_track_events pattern. The actor class is always derived server-side from
 // the session and the room role; clients never assert it, so the emission
@@ -517,7 +530,9 @@ export const playbackEventKinds = [
 export type PlaybackEventKind = (typeof playbackEventKinds)[number]
 export const playbackActorClasses = ['host', 'guest', 'dj'] as const
 export type PlaybackActorClass = (typeof playbackActorClasses)[number]
-export const PLAYBACK_EVENT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+// How long playback events are kept; 0 keeps them forever. Telemetry is kept
+// forever (owner direction, 26 December 2026).
+export const PLAYBACK_EVENT_RETENTION_MS = 0
 export const MAX_PLAYBACK_EVENTS_PER_PAGE = 100
 export const playbackEventInputSchema = z
   .object({

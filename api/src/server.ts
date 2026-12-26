@@ -38,6 +38,7 @@ import { chatText, spokenText, voiceFor } from './dj/voice-profile.ts'
 import { synthesizeSpeech } from './voice/speech.ts'
 import { extractPlaylistPreferenceSignals } from './dj/playlist-evidence.ts'
 import { KnexCoverRepository } from './repositories/cover-repository.ts'
+import { KnexMuteEventRepository } from './repositories/mute-event-repository.ts'
 import { createLookupCache } from './cache/lookup-cache.ts'
 import { resolveSpotifyTrack } from './providers/index.ts'
 
@@ -203,6 +204,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     mutedTrackRepo,
     mutedArtistRepo,
     lookupCache,
+    muteEventRepo: new KnexMuteEventRepository(db),
     playbackEventRepo,
     playlistRepo,
     chatMessageRepo,

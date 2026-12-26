@@ -2,7 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createApi, type PendingRecommendation } from './api.ts'
 import { InMemoryTrackPlayRepository } from './repositories/track-play-repository.ts'
-import { PENDING_RECOMMENDATION_TTL_MS, PLAYBACK_EVENT_RETENTION_MS } from '@encore/contracts'
+import { PENDING_RECOMMENDATION_TTL_MS } from '@encore/contracts'
+import { resetConfigForTesting, setConfigForTesting } from './config/index.ts'
 import type { Auth } from './auth.ts'
 
 const base = 'http://localhost'
@@ -356,24 +357,36 @@ test('scope leak: users read and delete only their own playback events', async (
   assert.equal(surviving[0].accountId, host.id)
 })
 
-test('retention: playback events past the retention window are pruned from reads', async () => {
+test('retention: playback events are kept forever by default', async () => {
   // Anchored to the real clock because in-memory records timestamp at record time.
   let now = Date.now()
   const stack = setup({ clock: () => now })
   await createRoom(stack.api)
   const emitted = await emitEvent(stack.api, { kind: 'play', trackId: 'sp-red-1' })
   assert.equal(emitted.status, 201)
-
-  // Inside the retention window the event is still readable.
-  now += PLAYBACK_EVENT_RETENTION_MS - 60_000
+  // Years later the event is still there.
+  now += 5 * 365 * 24 * 60 * 60 * 1000
   assert.equal((await ownEvents(stack.api)).length, 1)
-
-  // Past the window the read prunes and returns nothing.
-  now += 120_000
-  assert.deepEqual(await ownEvents(stack.api), [])
 })
 
-test('party close purges room-scoped playback telemetry', async () => {
+test('retention: a configured retention period still prunes older playback events', async () => {
+  const retentionMs = 30 * 24 * 60 * 60 * 1000
+  setConfigForTesting({ retention: { playbackEventMs: retentionMs } })
+  try {
+    let now = Date.now()
+    const stack = setup({ clock: () => now })
+    await createRoom(stack.api)
+    assert.equal((await emitEvent(stack.api, { kind: 'play', trackId: 'sp-red-1' })).status, 201)
+    now += retentionMs - 60_000
+    assert.equal((await ownEvents(stack.api)).length, 1)
+    now += 120_000
+    assert.deepEqual(await ownEvents(stack.api), [])
+  } finally {
+    resetConfigForTesting()
+  }
+})
+
+test('closing a party keeps its playback telemetry', async () => {
   const stack = setup()
   const roomA = await createRoom(stack.api)
   const emitA = await emitEvent(stack.api, { kind: 'play', trackId: 'sp-red-1' }, roomA.guest)
@@ -386,10 +399,9 @@ test('party close purges room-scoped playback telemetry', async () => {
   const bodyB = (await emitB.json()) as PlaybackEventView
   assert.notEqual(bodyA.roomId, bodyB.roomId)
 
-  // Closing room A purges its events and leaves room B's telemetry intact.
+  // Closing room A keeps every event (telemetry is kept forever).
   const closed = await stack.api(request('/api/party', { method: 'DELETE', token: roomA.guest }))
   assert.equal(closed.status, 200)
   const events = await ownEvents(stack.api)
-  assert.equal(events.length, 1)
-  assert.equal(events[0].roomId, bodyB.roomId)
+  assert.deepEqual(events.map((event) => event.roomId).sort(), [bodyA.roomId, bodyB.roomId].sort())
 })

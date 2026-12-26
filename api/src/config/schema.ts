@@ -167,7 +167,8 @@ export const configSchema = z
     retention: z
       .object({
         playlistMs: positiveInt,
-        playbackEventMs: positiveInt,
+        // 0 keeps playback events forever.
+        playbackEventMs: nonNegativeInt,
       })
       .strict(),
     defaultTier: z.string().min(1),

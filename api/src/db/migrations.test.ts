@@ -20,6 +20,7 @@ import {
 } from '@encore/contracts'
 import { createDb, createDbConfig, getDb, closeDb } from './connection.ts'
 import { KnexRoomRepository } from '../repositories/room-repository.ts'
+import { KnexMuteEventRepository } from '../repositories/mute-event-repository.ts'
 
 test('migration 0001 creates accounts, sessions and listening_connections tables reversibly', async () => {
   const db = getDb()
@@ -1377,6 +1378,64 @@ test('migration 0020 adds covers to mutes and backfills songs from room_tracks',
     await testDb.migrate.down()
     assert.equal(await testDb.schema.hasColumn('muted_tracks', 'album_art_url'), false)
     assert.equal(await testDb.schema.hasColumn('muted_artists', 'album_art_url'), false)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
+
+test('migration 0021 adds mute_events and keeps playback events when their room is deleted', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0021_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+  const testDb = createDb({ ...createDbConfig(), searchPath: [schemaName] })
+  try {
+    await testDb.migrate.latest()
+    await testDb('accounts').insert({ id: 'acc_0021', spotify_id: 'sp_0021', name: 'Owner' })
+    const events = new KnexMuteEventRepository(testDb)
+    await events.record({
+      accountId: 'acc_0021',
+      action: 'mute',
+      target: 'artist',
+      trackId: null,
+      artistKey: 'polaris',
+    })
+    assert.equal((await events.findByAccount('acc_0021', 10))[0].artistKey, 'polaris')
+    await assert.rejects(
+      testDb('mute_events').insert({
+        id: 'bad',
+        account_id: 'acc_0021',
+        action: 'snooze',
+        target: 'song',
+      }),
+      /mute_events_action_check/,
+    )
+    const room = await new KnexRoomRepository(testDb).create({
+      ownerId: 'acc_0021',
+      hostKey: 'host_0021',
+      guestKey: 'guest_0021',
+      dj: 'DJ',
+      currentTrack: null,
+    })
+    await testDb('playback_events').insert({
+      id: 'pe_0021',
+      room_id: room.id,
+      account_id: 'acc_0021',
+      actor_class: 'host',
+      track_id: 'sp-1',
+      kind: 'play',
+    })
+    await testDb('rooms').where({ id: room.id }).delete()
+    const kept = await testDb('playback_events').where({ id: 'pe_0021' }).first()
+    assert.ok(kept, 'the playback event outlives its room')
+    assert.equal(kept.room_id, null)
+    // Deleting the account still deletes its telemetry.
+    await testDb('accounts').where({ id: 'acc_0021' }).delete()
+    assert.equal(Number((await testDb('mute_events').count('* as n').first())?.n), 0)
+    assert.equal(Number((await testDb('playback_events').count('* as n').first())?.n), 0)
+    await testDb.migrate.down()
+    assert.equal(await testDb.schema.hasTable('mute_events'), false)
   } finally {
     await testDb.destroy()
     await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)

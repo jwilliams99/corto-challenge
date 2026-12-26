@@ -3821,3 +3821,41 @@ test('My music covers: recent tracks carry the cover Spotify sends, and mutes ke
     400,
   )
 })
+
+test('every mute and unmute is recorded, private to the account, newest first', async () => {
+  const stack = setup()
+  const host = await signIn(stack, 'mute-events-host')
+  const other = await signIn(stack, 'mute-events-other')
+  const send = (method: string, path: string, body?: unknown, cookie = host.sessionCookie) =>
+    stack.api(makeRequest(path, { method, cookie, ...(body ? { body } : {}) }))
+  await send('POST', '/api/library/muted', { trackId: 'sp-1', title: 'Song', artist: 'Band' })
+  await send('POST', '/api/library/muted-artists', { artist: 'The Afterhours' })
+  await send('DELETE', '/api/library/muted/sp-1')
+  await send('DELETE', '/api/library/muted-artists/afterhours')
+  // Unmuting something that is not muted changes nothing and records nothing.
+  await send('DELETE', '/api/library/muted/sp-never')
+  const events = async (cookie: string) =>
+    (await (await stack.api(makeRequest('/api/library/mute-events', { cookie }))).json()).events
+  const mine = await events(host.sessionCookie)
+  assert.deepEqual(
+    mine.map(
+      (event: {
+        action: string
+        target: string
+        trackId: string | null
+        artistKey: string | null
+      }) => [event.action, event.target, event.trackId ?? event.artistKey],
+    ),
+    [
+      ['unmute', 'artist', 'afterhours'],
+      ['unmute', 'song', 'sp-1'],
+      ['mute', 'artist', 'afterhours'],
+      ['mute', 'song', 'sp-1'],
+    ],
+  )
+  assert.ok(mine.every((event: { accountId: string }) => event.accountId === host.account.id))
+  assert.deepEqual(await events(other.sessionCookie), [], 'mute history is private')
+  const cleared = await send('DELETE', '/api/library/mute-events')
+  assert.deepEqual(await cleared.json(), { deleted: 4 })
+  assert.deepEqual(await events(host.sessionCookie), [])
+})
