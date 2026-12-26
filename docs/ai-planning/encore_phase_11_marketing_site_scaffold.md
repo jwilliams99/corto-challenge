@@ -1,7 +1,7 @@
 # Encore phase 11 · Marketing site scaffold
 
-Created: 2026-12-26 Australia/Sydney  
-Approved by: Jason Williams  
+Created: 2026-12-26 Australia/Sydney
+Approved by: Jason Williams
 Approved date: 2026-12-26 Australia/Sydney (owner request to implement repository scaffolding)
 
 ## Outcome
