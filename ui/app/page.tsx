@@ -47,7 +47,13 @@ import {
 } from './transport'
 import { cancelAnnouncement } from './announcements'
 import { playDjVoice, stopDjVoice } from './dj-voice'
-import { DJ_TOP_UP_RETRY_MS, type RotationMemory, needsDjTopUp, rotation } from './continuity'
+import {
+  DJ_SEARCH_INDICATOR_DELAY_MS,
+  DJ_TOP_UP_RETRY_MS,
+  type RotationMemory,
+  needsDjTopUp,
+  rotation,
+} from './continuity'
 import { PLAYBACK_POLL_MS, trackObserver, transportLabel } from './completion'
 import { ChatPane } from './chat-pane'
 import { DEFAULT_HERO_TINT, sampleHeroTint } from './tint'
@@ -283,6 +289,8 @@ export default function Home() {
     void emitPlaybackEvent(room.id, kind, target)
   }
   const [rotationStatus, setRotationStatus] = useState('')
+  // True while the DJ is searching for a song to top up the queue (host only).
+  const [djSearching, setDjSearching] = useState(false)
   // The SDK can report playing before the HTTP play request resolves.
   const initialState = useRef<unknown>(null)
   const playbackGeneration = useRef(0)
@@ -598,12 +606,21 @@ export default function Home() {
   // which runs this effect again for the next; a failed pick is retried after
   // DJ_TOP_UP_RETRY_MS. The server queues people's requests ahead of DJ picks.
   // Topping up never starts playback.
+  // While a search runs, a "looking for more music" row ends the queue. It
+  // stays between back-to-back picks and goes when the queue is full or a
+  // search comes back empty (the retry brings it back).
   useEffect(() => {
-    if (!party || !needsDjTopUp(party, guest)) return
+    if (!party || !needsDjTopUp(party, guest)) {
+      setDjSearching(false)
+      return
+    }
     let cancelled = false
     let retry: ReturnType<typeof setTimeout> | undefined
     const room = party
-    setRotationStatus('Preparing the next song…')
+    setRotationStatus('')
+    const showSearching = setTimeout(() => {
+      if (!cancelled) setDjSearching(true)
+    }, DJ_SEARCH_INDICATOR_DELAY_MS)
     const active = () =>
       !cancelled && partyRef.current?.revision === room.revision && partyRef.current.id === room.id
     const retryLater = () => {
@@ -623,6 +640,8 @@ export default function Home() {
         return
       }
       if (active()) {
+        clearTimeout(showSearching)
+        setDjSearching(false)
         setRotationStatus(
           'No matching DJ pick was available. Ask the DJ in chat to keep music playing.',
         )
@@ -631,11 +650,14 @@ export default function Home() {
     }
     preparing.current = prepare().catch(() => {
       if (!active()) return
+      clearTimeout(showSearching)
+      setDjSearching(false)
       setRotationStatus('Could not prepare the next song. Check the queue.')
       retryLater()
     })
     return () => {
       cancelled = true
+      clearTimeout(showSearching)
       if (retry) clearTimeout(retry)
     }
   }, [guest, roomId, party?.revision, style, preferenceKey, topUpAttempt])
@@ -2442,6 +2464,19 @@ export default function Home() {
                   )}
                 </div>
               ))}
+              {!guest && djSearching && (
+                <div className="track dj-searching" role="status">
+                  <i className="track-art searching-art" aria-hidden="true">
+                    <em />
+                    <em />
+                    <em />
+                  </i>
+                  <span>
+                    {party.dj} is looking for more music…
+                    {party.djGenre ? <small>{party.djGenre}</small> : null}
+                  </span>
+                </div>
+              )}
             </section>
           </div>
           <ChatPane

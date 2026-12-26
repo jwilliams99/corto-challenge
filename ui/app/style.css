@@ -607,6 +607,46 @@ nav button.soon:first-of-type {
   font-size: 12px;
   color: var(--faint);
 }
+/* The last queue row while the DJ searches for another song: bouncing
+   equaliser bars in the cover slot. Not draggable or clickable. */
+.track.dj-searching {
+  cursor: default;
+  color: var(--muted);
+}
+.track.dj-searching:hover {
+  background: none;
+}
+.searching-art {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 4px;
+  padding: 12px 0;
+  background: var(--panel-2);
+}
+.searching-art em {
+  width: 5px;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--amber);
+  transform-origin: bottom;
+  animation: dj-searching 0.9s ease-in-out infinite;
+}
+.searching-art em:nth-child(2) {
+  animation-delay: -0.3s;
+}
+.searching-art em:nth-child(3) {
+  animation-delay: -0.6s;
+}
+@keyframes dj-searching {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
 .track-art {
   flex: none;
   width: 46px;

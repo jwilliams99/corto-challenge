@@ -1375,6 +1375,30 @@ try {
   await guestPage.getByRole('button', { name: 'Send' }).click()
   await hostPage.locator('.chat-message-human').getByText('Reconnected and ready!').waitFor()
 
+  // While the DJ searches for a song to top up the queue, the host sees a
+  // "looking for more music" row at the end of Coming up; it goes once the
+  // search is answered. Guests never see it.
+  let releaseSearch
+  const searchHeld = new Promise((resolve) => (releaseSearch = resolve))
+  const rotationUrl = /\/api\/party\/rotation(\?|$)/
+  await hostPage.route(rotationUrl, async (route) => {
+    await searchHeld
+    await route.continue()
+  })
+  const searchingRow = hostPage.locator('.queue .track.dj-searching')
+  await searchingRow.getByText('Steel DJ is looking for more music…').waitFor({ timeout: 8000 })
+  assert.equal(
+    await hostPage.locator('.queue .track').last().getAttribute('class'),
+    'track dj-searching',
+    'the searching row is the last row in the queue',
+  )
+  await searchingRow.getByText('Electronic / Pop').waitFor()
+  assert.equal(await searchingRow.getByRole('button').count(), 0, 'the row has no song controls')
+  assert.equal(await guestPage.locator('.dj-searching').count(), 0, 'guests never see it')
+  await hostPage.unroute(rotationUrl)
+  releaseSearch()
+  await searchingRow.waitFor({ state: 'detached', timeout: 5000 })
+
   // A queued listener request takes precedence. After natural completion the
   // next DJ pick should already be queued while the new song is still playing.
   rotationAvailable = true
