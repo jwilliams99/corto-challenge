@@ -19,6 +19,7 @@ Establish an independent, static marketing site for `hitsbyencore.com` in this m
 
 - Do not change the Encore app, API, Docker deployment, live DNS, Terraform or Cloudflare settings in this phase.
 - Do not add application secrets or credentials to the static site or its build output.
+- Do not link the marketing page to `app.hitsbyencore.com`, per the owner's direction.
 - The selected visual concept and advanced interactions are a later phase; this scaffold is not a production launch.
 - Coordinate merge order with branches that also change the root npm workspace files.
 
@@ -31,4 +32,8 @@ Establish an independent, static marketing site for `hitsbyencore.com` in this m
 
 ## Evidence
 
-- 2026-12-26: Owner requested repository scaffolding for the marketing site. Validation and review pending.
+- 2026-12-26: Owner requested repository scaffolding for the marketing site.
+- 2026-12-26: Owner directed that the marketing page must not link to `app.hitsbyencore.com`.
+- 2026-12-26: `npm ci --offline`, `npm run build:site` and byte-for-byte comparison of the built logo and favicon with `brand/` passed.
+- 2026-12-26: `npm run check` passed with 536 tests, a successful Encore production build and the static site build. The first sandboxed run could not reach local PostgreSQL; the full suite then passed with loopback access.
+- Independent review and merge remain pending. Cloudflare Pages was not configured or deployed.
