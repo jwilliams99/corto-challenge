@@ -1,10 +1,11 @@
 # Encore Terraform
 
-Use a separate encrypted, locked S3 state for each of the AWS, primary Cloudflare and legacy Cloudflare roots. Do not point one root at another root's state.
+Use a separate encrypted, locked S3 state for each of the AWS, primary Cloudflare, marketing Cloudflare and legacy Cloudflare roots. Do not point one root at another root's state.
 
 - **[`aws/`](aws/)** describes the ECS app and PostgreSQL services, network, EFS storage, ECR retention and signing profile. Secrets Manager containers are read-only metadata lookups. ECS retrieves secret values at task launch; Terraform does not manage secret versions.
 - **[`cloudflare-demo/`](cloudflare-demo/)** describes the primary DNS record, Access application, named reviewer policy and tunnel ingress for `dancewithencore.com`. The dedicated tunnel is a metadata lookup, not a managed tunnel. The separate visitor approval policy is not managed here. Do not add approver addresses to Terraform inputs, plans or state.
-- **[`cloudflare/`](cloudflare/)** is the separate legacy `hitsbyencore.com` root, not a second owner of the primary edge. Its provider requests a tunnel credential during normal refresh. Do not refresh this root or enable legacy routing or bypass policies as part of reconciliation.
+- **[`cloudflare-marketing/`](cloudflare-marketing/)** owns the marketing hostnames: it attaches `hitsbyencore.com` and `www.hitsbyencore.com` to the `hitsbyencore` Cloudflare Pages project, points both at it with proxied CNAMEs and permanently redirects `www` to the canonical apex. The `marketing-pages` GitHub workflow publishes the site; this root never uploads content and never manages `app.hitsbyencore.com` (the home tunnel).
+- **[`cloudflare/`](cloudflare/)** is the separate legacy root for the `hitsbyencore.com` zone. It refuses to route or gate the marketing hostnames (variable validation and `tests/`), and its Access gate is created only when `domain` names a non-marketing host. It is not a second owner of the primary edge. Its provider requests a tunnel credential during normal refresh. Do not refresh this root or enable legacy routing or bypass policies as part of reconciliation.
 - **[`bootstrap/`](bootstrap/)** describes the state bucket and lock table. Its owning state is unverified; do not recreate or adopt the backend resources as part of reconciliation.
 
 ## Reconciliation checks
@@ -12,3 +13,14 @@ Use a separate encrypted, locked S3 state for each of the AWS, primary Cloudflar
 Initialise with the existing lock file and approved backend settings. Use private inputs and supply `CLOUDFLARE_API_TOKEN` only through the environment, including when planning the AWS root. Keep credentials, private inputs, state and plan artefacts out of Git.
 
 The [reconciliation](https://github.com/jwilliams99/corto-challenge/issues/297) requires a fresh, locked `terraform plan -detailed-exitcode` returning `0` (`No changes`) for each root. An import preview is not a no-change plan. Run only independently reviewed, explicitly authorised CLI imports. Do not run `terraform apply` for this reconciliation.
+
+## Marketing site cutover
+
+Each step that changes Cloudflare or GitHub needs the owner's authorisation for that instance.
+
+1. **Publish.** Add `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (Cloudflare Pages: Edit) to the `marketing-pages` GitHub environment, which accepts deployments from `main` only and holds `ENCORE_PAGES_PROJECT=hitsbyencore`. A push to `main` touching the site then publishes the Pages production branch; check `https://hitsbyencore.pages.dev`.
+2. **Release the apex from the legacy root.** In its private inputs set `domain = ""` and remove the marketing hostnames from `domains`; the root now fails validation until this is done. Without refreshing that root, remove the old objects from its state: `terraform state rm 'cloudflare_record.encore["hitsbyencore.com"]' 'cloudflare_zero_trust_access_application.encore' 'cloudflare_zero_trust_access_policy.evaluators' 'cloudflare_zero_trust_access_policy.oauth_callback_bypass'` (or the `[0]` addresses once the `moved` blocks have been applied). Then delete the apex tunnel CNAME and the apex "Encore Gate" Access application in Cloudflare, after confirming the gate covers no other hostname.
+3. **Attach the marketing hostnames.** Initialise `cloudflare-marketing/` with the approved backend and its private inputs, using a token limited to Zone Read, DNS Edit, Single Redirect (dynamic redirect) Edit and Cloudflare Pages Edit. Plan, review, then apply.
+4. **Verify.** `https://hitsbyencore.com` returns the marketing site over HTTPS; `https://www.hitsbyencore.com/about` returns 301 to `https://hitsbyencore.com/about`; `https://app.hitsbyencore.com` is unchanged.
+
+Run each root's tests with Terraform 1.9 or later: `terraform init -backend=false && terraform test`. They use mocked providers and need no credentials.

@@ -10,14 +10,24 @@ variable "cloudflare_zone_id" {
 
 variable "domain" {
   type        = string
-  default     = "hitsbyencore.com"
-  description = "Primary domain name for Encore (e.g. hitsbyencore.com)"
+  default     = ""
+  description = "Hostname gated by the legacy Access application. Empty creates no gate. The marketing hostnames belong to infra/cloudflare-marketing (Cloudflare Pages) and are refused here."
+
+  validation {
+    condition     = !contains(["hitsbyencore.com", "www.hitsbyencore.com"], lower(var.domain))
+    error_message = "hitsbyencore.com and www.hitsbyencore.com are the marketing site on Cloudflare Pages (infra/cloudflare-marketing); do not gate or route them here."
+  }
 }
 
 variable "domains" {
   type        = list(string)
-  default     = ["hitsbyencore.com", "dancewithencore.com"]
-  description = "List of domain names for Encore"
+  default     = ["dancewithencore.com"]
+  description = "Hostnames routed to the legacy tunnel. The marketing hostnames belong to infra/cloudflare-marketing and are refused here."
+
+  validation {
+    condition     = length(setintersection([for d in var.domains : lower(d)], ["hitsbyencore.com", "www.hitsbyencore.com"])) == 0
+    error_message = "hitsbyencore.com and www.hitsbyencore.com are the marketing site on Cloudflare Pages (infra/cloudflare-marketing); do not route them to the legacy tunnel."
+  }
 }
 
 variable "domain_zone_ids" {

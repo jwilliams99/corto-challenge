@@ -55,6 +55,7 @@ resource "cloudflare_record" "encore" {
 
 # Cloudflare Zero Trust Access Application gating Encore (Zone-level application)
 resource "cloudflare_zero_trust_access_application" "encore" {
+  count                     = var.domain == "" ? 0 : 1
   zone_id                   = var.cloudflare_zone_id
   name                      = "Encore Gate"
   domain                    = var.domain
@@ -70,9 +71,27 @@ resource "cloudflare_zero_trust_access_application" "encore" {
   }
 }
 
+# The gate became optional when the apex moved to the marketing site; keep
+# existing state addresses.
+moved {
+  from = cloudflare_zero_trust_access_application.encore
+  to   = cloudflare_zero_trust_access_application.encore[0]
+}
+
+moved {
+  from = cloudflare_zero_trust_access_policy.evaluators
+  to   = cloudflare_zero_trust_access_policy.evaluators[0]
+}
+
+moved {
+  from = cloudflare_zero_trust_access_policy.oauth_callback_bypass
+  to   = cloudflare_zero_trust_access_policy.oauth_callback_bypass[0]
+}
+
 # Cloudflare Zero Trust Access Policy: Allow authenticated evaluators
 resource "cloudflare_zero_trust_access_policy" "evaluators" {
-  application_id = cloudflare_zero_trust_access_application.encore.id
+  count          = length(cloudflare_zero_trust_access_application.encore)
+  application_id = cloudflare_zero_trust_access_application.encore[count.index].id
   zone_id        = var.cloudflare_zone_id
   name           = "Encore Reviewers & Evaluators"
   decision       = "allow"
@@ -86,7 +105,8 @@ resource "cloudflare_zero_trust_access_policy" "evaluators" {
 # Cloudflare Zero Trust Access Policy: Bypass Spotify and MusicBrainz OAuth callbacks
 # This ensures external OAuth redirects from accounts.spotify.com return cleanly without login prompts
 resource "cloudflare_zero_trust_access_policy" "oauth_callback_bypass" {
-  application_id = cloudflare_zero_trust_access_application.encore.id
+  count          = length(cloudflare_zero_trust_access_application.encore)
+  application_id = cloudflare_zero_trust_access_application.encore[count.index].id
   zone_id        = var.cloudflare_zone_id
   name           = "OAuth Callbacks Bypass"
   decision       = "bypass"

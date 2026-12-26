@@ -1,0 +1,5 @@
+# Private inputs for the marketing root. Copy to terraform.tfvars (ignored).
+account_id = "<cloudflare-account-id>"
+zone_id    = "<hitsbyencore.com-zone-id>"
+# apex          = "hitsbyencore.com"
+# pages_project = "hitsbyencore"
