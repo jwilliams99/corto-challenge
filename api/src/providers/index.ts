@@ -380,6 +380,8 @@ export async function searchRotation(
   offset: number,
   excluded: Set<string>,
   fetcher: typeof fetch,
+  // False for songs the DJ must never pick (the host's mute list).
+  allowed: (track: { id: string; artist: string }) => boolean = () => true,
 ) {
   const params = new URLSearchParams({
     q: 'genre:"' + genre + '"',
@@ -394,7 +396,10 @@ export async function searchRotation(
   if (!response.ok) throw new Error('Genre search unavailable')
   const result = spotifySearchSchema.parse(await response.json())
   const hit = result.tracks.items.find(
-    (item) => item.uri === 'spotify:track:' + item.id && !excluded.has(item.id),
+    (item) =>
+      item.uri === 'spotify:track:' + item.id &&
+      !excluded.has(item.id) &&
+      allowed({ id: item.id, artist: item.artists.map((artist) => artist.name).join(', ') }),
   )
   if (!hit) return null
   return {

@@ -30,6 +30,7 @@ import {
   updateCurrentSchema,
   updateDjInputSchema,
   djTrackEventSchema,
+  muteArtistInputSchema,
   muteTrackInputSchema,
   resolveTrackInputSchema,
   playSpotifyInputSchema,
@@ -43,6 +44,11 @@ import {
   type RoomTrack,
 } from '@encore/contracts'
 import { config } from './config/index.ts'
+import { type Blocklist, artistKey, loadBlocklist } from './dj/blocklist.ts'
+import {
+  InMemoryMutedArtistRepository,
+  type MutedArtistRepository,
+} from './repositories/muted-artist-repository.ts'
 import { entitlementsFor } from './entitlements.ts'
 import {
   extractPlaylistPreferenceSignals,
@@ -157,6 +163,7 @@ export type ApiOptions = {
   likedSongRepo?: LikedSongRepository
   djTrackEventRepo?: DjTrackEventRepository
   mutedTrackRepo?: MutedTrackRepository
+  mutedArtistRepo?: MutedArtistRepository
   playbackEventRepo?: PlaybackEventRepository
   playlistRepo?: PlaylistRepository
   chatMessageRepo?: ChatMessageRepository
@@ -268,13 +275,18 @@ const demoSpotifyPlaylists = [
 // A slow AI pick gives way to the fallback in time (null after
 // dj.pickTimeoutMs). It is not cancelled, so its late batch of ideas serves
 // the room's next picks.
-async function withinPickTime<T>(pick: Promise<T | null>): Promise<T | null> {
+// A pick on the host's mute list counts as no pick.
+async function withinPickTime<T extends { track: { id: string; artist: string } }>(
+  pick: Promise<T | null>,
+  blocklist: Blocklist,
+): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), config().dj.pickTimeoutMs)
   })
   try {
-    return await Promise.race([pick.catch(() => null), deadline])
+    const chosen = await Promise.race([pick.catch(() => null), deadline])
+    return chosen && !blocklist.blocks(chosen.track) ? chosen : null
   } finally {
     clearTimeout(timer)
   }
@@ -297,15 +309,15 @@ const isJson = (request: Request) =>
 const readJson = (request: Request) => request.json().catch(() => null)
 
 // Recommendation pool: the room's resolved tracks minus the current track and
-// the host's active mutes.
+// the host's mute list.
 const buildPool = (
   records: readonly RoomTrackRecord[],
   requests: readonly string[],
   currentId: string | null,
-  mutedTrackIds: Set<string>,
+  blocklist: Blocklist,
 ): RoomTrack[] =>
   tracksForDj(records, requests, currentId).filter(
-    (record) => record.id !== currentId && !mutedTrackIds.has(record.id),
+    (record) => record.id !== currentId && !blocklist.blocks(record),
   )
 // The deterministic fallback throws when the pool offers no candidate; that is
 // an honest 409, never a fabricated recommendation.
@@ -369,6 +381,23 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const likedSongRepo = options.likedSongRepo ?? new InMemoryLikedSongRepository()
   const djTrackEventRepo = options.djTrackEventRepo ?? new InMemoryDjTrackEventRepository()
   const mutedTrackRepo = options.mutedTrackRepo ?? new InMemoryMutedTrackRepository()
+  const mutedArtistRepo = options.mutedArtistRepo ?? new InMemoryMutedArtistRepository()
+  // The host's mute list: songs and artists the DJ must never pick.
+  const blocklistFor = (accountId: string, at: number) =>
+    loadBlocklist({ mutedTrackRepo, mutedArtistRepo }, accountId, at)
+  // After a mute, the DJ's queued picks it covers leave the host's rooms.
+  // People's requests stay: the mute list only stops the DJ.
+  const removeMutedDjPicks = async (accountId: string, at: number) => {
+    const blocklist = await blocklistFor(accountId, at)
+    for (const owned of await roomRepo.findActiveByOwner(accountId)) {
+      const picks = new Set(await queueRepo.getDjPicks(owned.id, owned.dj))
+      if (!picks.size) continue
+      for (const record of await roomTrackRepo.findByRoom(owned.id)) {
+        if (picks.has(record.id) && blocklist.blocks(record))
+          await queueRepo.removeTrack(owned.id, record.id, owned.dj).catch(() => undefined)
+      }
+    }
+  }
   const playbackEventRepo = options.playbackEventRepo ?? new InMemoryPlaybackEventRepository()
   const playlistRepo = options.playlistRepo ?? new InMemoryPlaylistRepository()
   const chatMessageRepo =
@@ -992,7 +1021,24 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           reason: parsed.data.reason ?? null,
           expiresAt,
         })
+        await removeMutedDjPicks(account.id, now)
         return Response.json(muted, { status: 201 })
+      }
+      if (path === '/api/library/muted-artists' && req.method === 'GET') {
+        return Response.json({ artists: await mutedArtistRepo.findByAccount(account.id) })
+      }
+      if (path === '/api/library/muted-artists' && req.method === 'POST') {
+        if (!isJson(req)) return error(415, 'Send JSON')
+        const parsed = muteArtistInputSchema.safeParse(await readJson(req))
+        if (!parsed.success || !artistKey(parsed.data.artist)) return error(400, 'Invalid artist')
+        const muted = await mutedArtistRepo.muteArtist(account.id, parsed.data.artist)
+        await removeMutedDjPicks(account.id, now)
+        return Response.json(muted, { status: 201 })
+      }
+      if (path.startsWith('/api/library/muted-artists/') && req.method === 'DELETE') {
+        const key = decodeURIComponent(path.slice('/api/library/muted-artists/'.length))
+        if (!key) return error(400, 'Artist required')
+        return Response.json({ unmuted: await mutedArtistRepo.unmuteArtist(account.id, key) })
       }
       if (path.startsWith('/api/library/muted/') && req.method === 'DELETE') {
         const trackId = decodeURIComponent(path.slice('/api/library/muted/'.length))
@@ -1319,9 +1365,14 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           ...(room.currentTrack ? [room.currentTrack] : []),
           ...(await queueRepo.getRequests(room.id, room.dj)),
         ])
+        const blocklist = await blocklistFor(room.ownerId, now)
         const sample = demoSpotifyPlaylists
           .flatMap((playlist) => playlist.tracks)
-          .find((track) => !taken.has(track.providerTrackId))
+          .find(
+            (track) =>
+              !taken.has(track.providerTrackId) &&
+              !blocklist.blocks({ id: track.providerTrackId, artist: track.artist }),
+          )
         return Response.json({
           track: sample
             ? roomTrackSchema.parse({
@@ -1337,8 +1388,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       }
       const token = await auth.accessToken(req)
       if (!token) return error(502, 'Spotify access unavailable')
-      const muted = await mutedTrackRepo.findActiveMuted(account.id, now)
-      const excluded = new Set(muted.map((t) => t.trackId))
+      const blocklist = await blocklistFor(room.ownerId, now)
+      const excluded = new Set<string>()
       if (room.currentTrack) excluded.add(room.currentTrack)
       // The DJ keeps several songs queued; never pick one already waiting.
       for (const queued of await queueRepo.getRequests(room.id, room.dj)) excluded.add(queued)
@@ -1357,7 +1408,9 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             recent: roomRecords.map((record) => `${record.title} — ${record.artist}`),
             ...(current ? { current: { title: current.title, artist: current.artist } } : {}),
             taste: () => hostTaste(pickRoom.ownerId),
+            allowed: (track) => !blocklist.blocks(track),
           }),
+          blocklist,
         )
         if (pick) {
           const track = roomTrackSchema.parse(pick.track)
@@ -1372,6 +1425,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           input.data.offset,
           excluded,
           fetcher,
+          (track) => !blocklist.blocks(track),
         )
         const track = result ? roomTrackSchema.parse(result) : null
         // The DJ is queueing this song: quietly look for covers its artist recorded.
@@ -1480,6 +1534,9 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         return error(409, 'Queue revision conflict')
       }
       if (parsed.data.djPick && !isHost) return error(403, 'Host access required')
+      // The DJ never queues a song on the host's mute list; people still can.
+      if (parsed.data.djPick && (await blocklistFor(room.ownerId, now)).blocks(parsed.data.track))
+        return error(422, "That song is on the host's mute list.")
       try {
         await roomTrackRepo.upsert(room.id, parsed.data.track, 'request', account.id)
         // A DJ pick is nobody's request (added_by null) and queues behind
@@ -1569,9 +1626,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (options.picker && !isDemoAccount(account)) {
         const pickRoom = room
         const roomRecords = await roomTrackRepo.findByRoom(pickRoom.id)
-        const muted = await mutedTrackRepo.findActiveMuted(account.id, now)
+        const blocklist = await blocklistFor(pickRoom.ownerId, now)
         const excluded = new Set([
-          ...muted.map((t) => t.trackId),
           ...roomRecords.map((record) => record.id),
           ...(await queueRepo.getRequests(pickRoom.id, pickRoom.dj)),
         ])
@@ -1584,7 +1640,9 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             recent: roomRecords.map((record) => `${record.title} — ${record.artist}`),
             ...(current ? { current: { title: current.title, artist: current.artist } } : {}),
             taste: () => hostTaste(pickRoom.ownerId),
+            allowed: (track) => !blocklist.blocks(track),
           }),
+          blocklist,
         )
         if (pick) {
           const track = roomTrackSchema.parse(pick.track)
@@ -1621,10 +1679,9 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         requests: [...currentRequests],
         revision: room.revision,
       }
-      const activeMuted = await mutedTrackRepo.findActiveMuted(account.id, now)
-      const mutedTrackIds = new Set(activeMuted.map((m) => m.trackId))
+      const blocklist = await blocklistFor(room.ownerId, now)
       const roomRecords = await roomTrackRepo.findByRoom(room.id)
-      const candidates = buildPool(roomRecords, snapshot.requests, snapshot.current, mutedTrackIds)
+      const candidates = buildPool(roomRecords, snapshot.requests, snapshot.current, blocklist)
       const currentRecord = roomRecords.find((record) => record.id === snapshot.current)
       let djPrompt: string | null = null
       let djStyle = presetDjs.find((preset) => preset.dj === room.dj)?.style ?? ''
@@ -1900,7 +1957,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
               }
             : undefined,
           revision: latest.revision,
-          candidates: buildPool(freshRecords, freshRequests, latest.currentTrack, mutedTrackIds),
+          candidates: buildPool(freshRecords, freshRequests, latest.currentTrack, blocklist),
           evidence,
         }
         const staleFallback = safeFallback(

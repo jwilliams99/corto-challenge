@@ -460,6 +460,24 @@ export const mutedTrackSchema = z.object({
 })
 export type MutedTrack = z.infer<typeof mutedTrackSchema>
 
+// The host's private list of artists the DJ must never pick.
+export const muteArtistInputSchema = z
+  .object({
+    artist: z.string().trim().min(1).max(255),
+  })
+  .strict()
+export type MuteArtistInput = z.infer<typeof muteArtistInputSchema>
+
+export const mutedArtistSchema = z.object({
+  id: z.string().min(1).max(64),
+  accountId: z.string().min(1).max(64),
+  // Normalised name used for matching: see artistKey in api/src/dj/blocklist.ts.
+  artistKey: z.string().min(1).max(255),
+  artistName: z.string().min(1).max(255),
+  createdAt: z.string(),
+})
+export type MutedArtist = z.infer<typeof mutedArtistSchema>
+
 // Canonical actor-attributed playback telemetry (MU0e), extending the
 // dj_track_events pattern. The actor class is always derived server-side from
 // the session and the room role; clients never assert it, so the emission

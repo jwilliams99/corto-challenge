@@ -186,3 +186,15 @@ test('the AI is told the room classification is binding, and the fit check is st
   )
   assert.equal(await offline.pickFits({ ideas: [] }), null)
 })
+
+test("the DJ skips ideas on the host's mute list and moves to the next", async () => {
+  const picker = createDjPicker({
+    ideas: async () => popPunk,
+    fits: async ({ ideas }) => ideas.map((_, index) => index),
+    find,
+  })
+  const pick = await picker.next(
+    request({ allowed: (t) => t.artist !== 'blink-182' && t.id !== 'toto' }),
+  )
+  assert.equal(pick?.track.id, 'nfg')
+})

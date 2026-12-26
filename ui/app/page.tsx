@@ -22,6 +22,8 @@ import {
   COVER_INTERVAL_MINUTES_CHOICES,
   DEFAULT_COVER_INTERVAL_MINUTES,
   type MusicalDna,
+  type MutedArtist,
+  type MutedTrack,
   type PlaybackEventKind,
   DJ_VOICE_DUCK_RATIO,
 } from '@encore/contracts'
@@ -65,6 +67,7 @@ import {
   recommendationSourceLabel,
   spotifyTrackUrl,
   dedupeRecentTracks,
+  primaryArtist,
 } from './logic'
 import {
   EMPTY_STATUS,
@@ -201,6 +204,9 @@ export default function Home() {
   const [heroTint, setHeroTint] = useState(DEFAULT_HERO_TINT)
   const [suggestionBusy, setSuggestionBusy] = useState(false)
   const [topUpAttempt, setTopUpAttempt] = useState(0)
+  // The host's private mute list: songs and artists the DJ never picks.
+  const [mutedSongs, setMutedSongs] = useState<MutedTrack[]>([])
+  const [mutedArtists, setMutedArtists] = useState<MutedArtist[]>([])
   const [mobilePane, setMobilePane] = useState<'chat' | 'queue'>('chat')
   const [accountOpen, setAccountOpen] = useState(false)
   const [spotifyRecent, setSpotifyRecent] = useState<ListeningResponse | null>(null)
@@ -565,6 +571,10 @@ export default function Home() {
     return () => {
       active = false
     }
+  }, [session, tab])
+
+  useEffect(() => {
+    if (session && tab === 'listening') void loadMuted()
   }, [session, tab])
 
   // Keep the DJ's songs queued: whenever the host has the room open (playing,
@@ -1036,6 +1046,53 @@ export default function Home() {
       if (applyRoom(updated)) tell('Removed track from queue.')
     } catch (err: unknown) {
       tell((err as Error).message || 'Could not remove track from queue.')
+    }
+  }
+
+  // Muting adds to the host's private list; the server removes the DJ's
+  // queued picks it covers (people's requests stay) and the DJ never picks
+  // them again. The DJ then tops the queue back up.
+  async function mute(path: string, body: object, done: string) {
+    try {
+      await call(path, undefined, body)
+      tell(done)
+      const room = partyRef.current
+      if (room) applyRoom(await call<Party>('party', room.id))
+    } catch (err: unknown) {
+      tell((err as Error).message || 'Could not update your mute list.')
+    }
+  }
+  const muteSong = (track: RoomTrack) =>
+    mute(
+      'library/muted',
+      { trackId: track.id, title: track.title, artist: track.artist },
+      `Muted ${track.title}. The DJ won't pick it again.`,
+    )
+  const muteArtist = (track: RoomTrack) =>
+    mute(
+      'library/muted-artists',
+      { artist: primaryArtist(track.artist) },
+      `Muted ${primaryArtist(track.artist)}. The DJ won't pick their songs again.`,
+    )
+  async function loadMuted() {
+    try {
+      const [songs, artists] = await Promise.all([
+        call<{ muted: MutedTrack[] }>('library/muted'),
+        call<{ artists: MutedArtist[] }>('library/muted-artists'),
+      ])
+      setMutedSongs(songs.muted)
+      setMutedArtists(artists.artists)
+    } catch {
+      tell('Could not load your mute list.')
+    }
+  }
+  async function unmute(path: string, done: string) {
+    try {
+      await call(path, undefined, undefined, 'DELETE')
+      tell(done)
+      await loadMuted()
+    } catch (err: unknown) {
+      tell((err as Error).message || 'Could not update your mute list.')
     }
   }
 
@@ -1878,6 +1935,61 @@ export default function Home() {
                 </p>
               )}
             </article>
+            <article className="listen-card muted-card">
+              <h3>Muted</h3>
+              <small>Your DJ never picks these. Only you can see this list.</small>
+              {mutedSongs.length === 0 && mutedArtists.length === 0 ? (
+                <p>
+                  Nothing muted. Use the mute buttons on a song in Coming up to keep it, or its
+                  artist, out of the DJ's picks.
+                </p>
+              ) : (
+                <ul className="listen-list muted-list">
+                  {mutedArtists.map((artist) => (
+                    <li key={`artist-${artist.artistKey}`}>
+                      <span>
+                        {artist.artistName}
+                        <small>Artist</small>
+                      </span>
+                      <button
+                        type="button"
+                        className="pill"
+                        aria-label={`Unmute ${artist.artistName}`}
+                        onClick={() =>
+                          unmute(
+                            `library/muted-artists/${encodeURIComponent(artist.artistKey)}`,
+                            `Unmuted ${artist.artistName}.`,
+                          )
+                        }
+                      >
+                        Unmute
+                      </button>
+                    </li>
+                  ))}
+                  {mutedSongs.map((song) => (
+                    <li key={`song-${song.trackId}`}>
+                      <span>
+                        {song.title}
+                        <small>Song · {song.artist}</small>
+                      </span>
+                      <button
+                        type="button"
+                        className="pill"
+                        aria-label={`Unmute ${song.title}`}
+                        onClick={() =>
+                          unmute(
+                            `library/muted/${encodeURIComponent(song.trackId)}`,
+                            `Unmuted ${song.title}.`,
+                          )
+                        }
+                      >
+                        Unmute
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </article>
           </div>
           <article className="listen-card musical-dna-card">
             <h3>Musical DNA</h3>
@@ -2207,6 +2319,43 @@ export default function Home() {
                     {track.title}
                     <small>{track.artist}</small>
                   </span>
+                  {!guest && (
+                    <span className="mute-buttons">
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={`Mute ${track.title}`}
+                        data-tip="Mute this song: the DJ will never pick it"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void muteSong(track)
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M9 18V5l11-2v13" />
+                          <circle cx="6" cy="18" r="3" />
+                          <circle cx="17" cy="16" r="3" />
+                          <path d="M3 3l18 18" />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={`Mute ${primaryArtist(track.artist)}`}
+                        data-tip={`Mute ${primaryArtist(track.artist)}: the DJ will never pick their songs`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void muteArtist(track)
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <rect x="9" y="2" width="6" height="12" rx="3" />
+                          <path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8" />
+                          <path d="M3 3l18 18" />
+                        </svg>
+                      </button>
+                    </span>
+                  )}
                   {!guest && (
                     <button
                       type="button"

@@ -31,6 +31,8 @@ import { presetDjs, type DjChatMessage, type Evidence, type RoomTrack } from '@e
 import { commentaryTemplate, createConversationalDjEngine } from './dj/conversational.ts'
 import { createSongPackager } from './dj/song-packages.ts'
 import { coverCardHook, createCoverScout } from './dj/covers.ts'
+import { filterActionCard, loadBlocklist } from './dj/blocklist.ts'
+import { KnexMutedArtistRepository } from './repositories/muted-artist-repository.ts'
 import { createDjPicker } from './dj/picks.ts'
 import { chatText, spokenText, voiceFor } from './dj/voice-profile.ts'
 import { synthesizeSpeech } from './voice/speech.ts'
@@ -77,6 +79,10 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   const likedSongRepo = new KnexLikedSongRepository(db)
   const djTrackEventRepo = new KnexDjTrackEventRepository(db)
   const mutedTrackRepo = new KnexMutedTrackRepository(db)
+  const mutedArtistRepo = new KnexMutedArtistRepository(db)
+  // The room owner's mute list: songs and artists the DJ must never pick.
+  const blocklistFor = (ownerId: string) =>
+    loadBlocklist({ mutedTrackRepo, mutedArtistRepo }, ownerId)
   const playbackEventRepo = new KnexPlaybackEventRepository(db)
   const playlistRepo = new KnexPlaylistRepository(db)
   const chatMessageRepo = new KnexChatMessageRepository(db)
@@ -176,7 +182,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
         ...(actionCard ? { actionCard } : {}),
       })
     },
-    coverCard: coverCardHook({ scout: coverScout, roomRepo, queueRepo, djRepo }),
+    coverCard: coverCardHook({ scout: coverScout, roomRepo, queueRepo, djRepo, blocklistFor }),
   })
   const api = createApi(auth, {
     packager,
@@ -192,6 +198,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     likedSongRepo,
     djTrackEventRepo,
     mutedTrackRepo,
+    mutedArtistRepo,
     playbackEventRepo,
     playlistRepo,
     chatMessageRepo,
@@ -286,11 +293,12 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
         if (!room || message.dj !== room.dj) return
         const { djPrompt, djStyle } = await djPersona(room.ownerId, room.dj)
         const requests = await queueRepo.getRequests(room.id, room.dj)
+        const blocklist = await blocklistFor(room.ownerId)
         const candidates = tracksForDj(
           await roomTrackRepo.findByRoom(room.id),
           requests,
           room.currentTrack,
-        )
+        ).filter((track) => track.id === room.currentTrack || !blocklist.blocks(track))
         const currentRecord = candidates.find((r) => r.id === room.currentTrack)
         const chatHistory = await chatMessageRepo.findByRoom(room.id, {
           dj: room.dj,
@@ -328,7 +336,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
           const delivered = await chatRef.sendDjMessage(room.id, {
             dj: room.dj,
             text: reply.text,
-            actionCard: reply.actionCard,
+            // The DJ never offers a song on the host's mute list.
+            actionCard: filterActionCard(reply.actionCard, blocklist),
           })
           if (!delivered) {
             console.warn('Encore: DJ reply rejected or room closed')

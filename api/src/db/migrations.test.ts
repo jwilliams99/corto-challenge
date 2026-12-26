@@ -11,6 +11,7 @@ import {
   djNameSchema,
   djTrackEventSchema,
   listeningItemSchema,
+  muteArtistInputSchema,
   muteTrackInputSchema,
   playlistSchema,
   playlistTrackSchema,
@@ -1113,6 +1114,31 @@ test('migration 0016 adds a per-DJ cover interval limited to the offered choices
   }
 })
 
+test('migration 0017 adds a private, per-account artist mute list reversibly', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0017_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+  const testDb = createDb({ ...createDbConfig(), searchPath: [schemaName] })
+  try {
+    for (let i = 0; i < 17; i++) await testDb.migrate.up()
+    for (const col of ['id', 'account_id', 'artist_key', 'artist_name', 'created_at'])
+      assert.ok(await testDb.schema.hasColumn('muted_artists', col), `muted_artists.${col}`)
+    await testDb('accounts').insert({ id: 'owner', name: 'Owner' })
+    const row = { account_id: 'owner', artist_key: 'polaris', artist_name: 'Polaris' }
+    await testDb('muted_artists').insert({ id: 'm1', ...row })
+    await assert.rejects(testDb('muted_artists').insert({ id: 'm2', ...row }), /unique/i)
+    await testDb.migrate.down()
+    assert.equal(await testDb.schema.hasTable('muted_artists'), false)
+    assert.ok(await testDb.schema.hasTable('custom_djs'), 'rollback drops only the new table')
+    await testDb.migrate.up()
+    assert.equal(await testDb.schema.hasTable('muted_artists'), true)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
+
 test('bounded columns are at least as wide as the validation limits that feed them', async () => {
   // Column widths are storage ceilings: a value that passes validation but
   // exceeds its column fails at the database with a 500 instead of a 400.
@@ -1196,6 +1222,18 @@ test('bounded columns are at least as wide as the validation limits that feed th
     ['muted_tracks', 'title', 'muteTrackInputSchema.title', muteTrackInputSchema.shape.title],
     ['muted_tracks', 'artist', 'muteTrackInputSchema.artist', muteTrackInputSchema.shape.artist],
     ['muted_tracks', 'reason', 'muteTrackInputSchema.reason', muteTrackInputSchema.shape.reason],
+    [
+      'muted_artists',
+      'artist_name',
+      'muteArtistInputSchema.artist',
+      muteArtistInputSchema.shape.artist,
+    ],
+    [
+      'muted_artists',
+      'artist_key',
+      'muteArtistInputSchema.artist',
+      muteArtistInputSchema.shape.artist,
+    ],
     ['dj_track_events', 'track_id', 'djTrackEventSchema.trackId', djTrackEventSchema.shape.trackId],
     ['dj_track_events', 'room_id', 'djTrackEventSchema.roomId', djTrackEventSchema.shape.roomId],
     ['dj_track_events', 'dj_id', 'djTrackEventSchema.djId', djTrackEventSchema.shape.djId],

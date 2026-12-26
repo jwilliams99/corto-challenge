@@ -4417,3 +4417,189 @@ test('a slow AI DJ pick gives way to the genre search within the request time li
   assert.equal((await response.json()).track.id, 'genre-1')
   assert.ok(performance.now() - started < 2000, 'the fallback must not wait for the slow pick')
 })
+
+// The host's mute list: songs and artists the DJ must never pick.
+const muteTrack = (id: string, title: string, artist: string) => ({
+  id,
+  provider: 'spotify' as const,
+  uri: `spotify:track:${id}`,
+  title,
+  artist,
+  durationMs: 200000,
+})
+
+test('muted artists are private to each account and can be unmuted', async () => {
+  const stack = setup()
+  const host = await signIn(stack, 'mute-list-host')
+  const other = await signIn(stack, 'mute-list-other')
+  const mute = await stack.api(
+    makeRequest('/api/library/muted-artists', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      body: { artist: 'The Afterhours' },
+    }),
+  )
+  assert.equal(mute.status, 201)
+  const created = await mute.json()
+  assert.equal(created.artistKey, 'afterhours')
+  const list = async (cookie: string) =>
+    (
+      await (await stack.api(makeRequest('/api/library/muted-artists', { cookie }))).json()
+    ).artists.map((a: { artistName: string }) => a.artistName)
+  assert.deepEqual(await list(host.sessionCookie), ['The Afterhours'])
+  assert.deepEqual(await list(other.sessionCookie), [])
+  const bad = await stack.api(
+    makeRequest('/api/library/muted-artists', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      body: { artist: '   ' },
+    }),
+  )
+  assert.equal(bad.status, 400)
+  const unmute = await stack.api(
+    makeRequest('/api/library/muted-artists/afterhours', {
+      method: 'DELETE',
+      cookie: host.sessionCookie,
+    }),
+  )
+  assert.deepEqual(await unmute.json(), { unmuted: true })
+  assert.deepEqual(await list(host.sessionCookie), [])
+})
+
+test('muting removes the DJ picks it covers from the host room; people keep their requests', async () => {
+  const stack = setup()
+  const host = await signIn(stack, 'mute-clean-host')
+  const guest = await signIn(stack, 'mute-clean-guest')
+  const room = await createRoom(stack, host.sessionCookie)
+  const queue = async (cookie: string, track: ReturnType<typeof muteTrack>, djPick: boolean) =>
+    assert.equal(
+      (
+        await stack.api(
+          makeRequest('/api/party/requests', {
+            method: 'POST',
+            cookie,
+            token: room.guest,
+            body: { track, ...(djPick ? { djPick: true } : {}) },
+          }),
+        )
+      ).status,
+      200,
+    )
+  await queue(guest.sessionCookie, muteTrack('p-req', 'Nightmare', 'Polaris'), false)
+  await queue(host.sessionCookie, muteTrack('p-dj', 'Masochist', 'Polaris'), true)
+  await queue(host.sessionCookie, muteTrack('a-dj', 'Blackhole', 'Architects'), true)
+  await queue(host.sessionCookie, muteTrack('e-dj', 'Gungrave', 'ERRA'), true)
+  const requests = async () =>
+    (
+      await (
+        await stack.api(
+          makeRequest('/api/party', { cookie: host.sessionCookie, token: room.guest }),
+        )
+      ).json()
+    ).requests
+  assert.deepEqual(await requests(), ['p-req', 'p-dj', 'a-dj', 'e-dj'])
+
+  await stack.api(
+    makeRequest('/api/library/muted-artists', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      body: { artist: 'Polaris' },
+    }),
+  )
+  assert.deepEqual(await requests(), ['p-req', 'a-dj', 'e-dj'], "the guest's request stays")
+
+  await stack.api(
+    makeRequest('/api/library/muted', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      body: { trackId: 'a-dj', title: 'Blackhole', artist: 'Architects' },
+    }),
+  )
+  assert.deepEqual(await requests(), ['p-req', 'e-dj'])
+})
+
+test('the DJ can never queue a muted song or artist, but people still can', async () => {
+  const stack = setup()
+  const host = await signIn(stack, 'mute-gate-host')
+  const room = await createRoom(stack, host.sessionCookie)
+  await stack.api(
+    makeRequest('/api/library/muted-artists', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      body: { artist: 'Polaris' },
+    }),
+  )
+  const add = (djPick: boolean) =>
+    stack.api(
+      makeRequest('/api/party/requests', {
+        method: 'POST',
+        cookie: host.sessionCookie,
+        token: room.guest,
+        body: {
+          track: muteTrack('p-1', 'Nightmare', 'Polaris'),
+          ...(djPick ? { djPick: true } : {}),
+        },
+      }),
+    )
+  const refused = await add(true)
+  assert.equal(refused.status, 422)
+  assert.match((await refused.json()).error, /mute list/)
+  assert.equal((await add(false)).status, 200, "a person's own request is not blocked")
+})
+
+test("the DJ's picks and suggestions skip the host's muted songs and artists", async () => {
+  let aiTrack = muteTrack('ai-p', 'Nightmare', 'Polaris')
+  const picker: DjPicker = {
+    next: async () => ({ track: aiTrack, reason: 'Heavy.' }),
+    reset: () => true,
+  }
+  let genreItems = [
+    {
+      id: 'g-p',
+      name: 'Masochist',
+      uri: 'spotify:track:g-p',
+      artists: [{ name: 'Polaris' }],
+      duration_ms: 200000,
+    },
+    {
+      id: 'g-ok',
+      name: 'Gungrave',
+      uri: 'spotify:track:g-ok',
+      artists: [{ name: 'ERRA' }],
+      duration_ms: 200000,
+    },
+  ]
+  const stack = setup({ picker, handler: async () => json({ tracks: { items: genreItems } }) })
+  const host = await signIn(stack, 'mute-pick-host')
+  const room = await createRoom(stack, host.sessionCookie, { dj: 'Roxy', current: realTrack() })
+  await stack.api(
+    makeRequest('/api/library/muted-artists', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      body: { artist: 'Polaris' },
+    }),
+  )
+  const call = async (path: string, body: unknown) =>
+    (
+      await stack.api(
+        makeRequest(path, { method: 'POST', cookie: host.sessionCookie, token: room.guest, body }),
+      )
+    ).json()
+  // The AI's pick by a muted artist is skipped; the genre search skips one too.
+  const rotation = await call('/api/party/rotation', { genre: 'metalcore', offset: 0 })
+  assert.equal(rotation.track.id, 'g-ok')
+  const suggestion = await call('/api/party/recommendation', {})
+  assert.notEqual(suggestion.track?.artist, 'Polaris')
+  // A muted song is skipped the same way.
+  aiTrack = muteTrack('ai-ok', 'Blackhole', 'Architects')
+  await stack.api(
+    makeRequest('/api/library/muted', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      body: { trackId: 'ai-ok', title: 'Blackhole', artist: 'Architects' },
+    }),
+  )
+  genreItems = genreItems.filter((item) => item.id !== 'g-ok')
+  const none = await call('/api/party/rotation', { genre: 'metalcore', offset: 0 })
+  assert.equal(none.track, null, 'nothing left that is not muted')
+})

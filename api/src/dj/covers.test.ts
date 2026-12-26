@@ -9,7 +9,9 @@ import {
   creditIncludes,
   normaliseTitle,
   type CoverIdea,
+  coverCardHook,
 } from './covers.ts'
+import { makeBlocklist } from './blocklist.ts'
 
 const track = (id: string, title: string, artist: string): RoomTrack => ({
   id,
@@ -384,4 +386,30 @@ test('a suggested song Spotify can’t confirm is never claimed; the DJ says it 
   const reply = await engine.handleMessage(chat('anything like slipknot?'))
   assert.equal(reply?.text, 'Can’t track down Nowhere Song by Slipknot right now. Another title?')
   assert.equal(reply?.actionCard, undefined)
+})
+
+test("a due cover card never offers a song on the host's mute list", async () => {
+  const cover: RoomTrack = {
+    id: 'cv-1',
+    provider: 'spotify',
+    uri: 'spotify:track:cv-1',
+    title: 'Since U Been Gone',
+    artist: 'A Day To Remember',
+  }
+  const hook = (blocked: boolean) =>
+    coverCardHook({
+      scout: { discover: async () => {}, pick: () => ({ dj: 'Roxy', track: cover }) } as never,
+      roomRepo: { findById: async () => ({ ownerId: 'owner', currentTrack: null }) },
+      queueRepo: { getRequests: async () => [] },
+      djRepo: { listByAccount: async () => [] },
+      blocklistFor: async (ownerId) => {
+        assert.equal(ownerId, 'owner', "the room owner's list applies")
+        return makeBlocklist([], blocked ? ['A Day To Remember'] : [])
+      },
+    })
+  assert.equal(
+    ((await hook(false)({ roomId: 'r', dj: 'Roxy' })) as { track?: RoomTrack } | null)?.track?.id,
+    'cv-1',
+  )
+  assert.equal(await hook(true)({ roomId: 'r', dj: 'Roxy' }), null)
 })

@@ -1,6 +1,7 @@
 import { MAX_TOTAL_ACTIVE_ROOMS, type DjChatActionCard, type RoomTrack } from '@encore/contracts'
 import { config } from '../config/index.ts'
 import type { DjRepository } from '../repositories/dj-repository.ts'
+import type { Blocklist } from './blocklist.ts'
 
 /**
  * DJ cover suggestions. When the DJ queues a song, the scout quietly asks
@@ -229,6 +230,8 @@ export function coverCardHook(deps: {
   }
   queueRepo: { getRequests(roomId: string, dj: string): Promise<string[]> }
   djRepo: Pick<DjRepository, 'listByAccount'>
+  // The room owner's mute list: a cover on it is never offered.
+  blocklistFor?: (ownerId: string) => Promise<Pick<Blocklist, 'blocks'>>
 }) {
   return async ({ roomId, dj }: { roomId: string; dj: string }) => {
     const room = await deps.roomRepo.findById(roomId)
@@ -237,6 +240,14 @@ export function coverCardHook(deps: {
     if (intervalMinutes <= 0) return null
     const exclude = new Set(await deps.queueRepo.getRequests(roomId, dj))
     if (room.currentTrack) exclude.add(room.currentTrack)
-    return deps.scout.pick({ roomId, dj, intervalMinutes, exclude })
+    const card = deps.scout.pick({ roomId, dj, intervalMinutes, exclude })
+    if (
+      card &&
+      'track' in card &&
+      deps.blocklistFor &&
+      (await deps.blocklistFor(room.ownerId)).blocks(card.track)
+    )
+      return null
+    return card
   }
 }

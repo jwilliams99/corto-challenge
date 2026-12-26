@@ -217,3 +217,10 @@ test('dedupeRecentTracks removes duplicate tracks by title and artist, preservin
     ],
   )
 })
+
+test('muting an artist from a queue row mutes its first credited artist', async () => {
+  const { primaryArtist } = await import('./logic.ts')
+  assert.equal(primaryArtist('Polaris'), 'Polaris')
+  assert.equal(primaryArtist('Polaris, Guest Singer'), 'Polaris')
+  assert.equal(primaryArtist('  ERRA  '), 'ERRA')
+})

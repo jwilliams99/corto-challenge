@@ -27,6 +27,8 @@ export type PickRequest = {
   current?: { title: string; artist: string }
   // The host's permitted taste, gathered only when a new batch is needed.
   taste: () => Promise<PickTaste>
+  // False for songs the DJ must never pick (the host's mute list).
+  allowed?: (track: RoomTrack) => boolean
 }
 
 export type DjPickerDeps = {
@@ -108,6 +110,7 @@ export function createDjPicker(deps: DjPickerDeps) {
       if (
         !track ||
         request.excluded.has(track.id) ||
+        (request.allowed && !request.allowed(track)) ||
         normaliseTitle(track.title) !== normaliseTitle(idea.title) ||
         !creditIncludes(track.artist, idea.artist)
       )

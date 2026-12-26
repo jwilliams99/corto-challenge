@@ -121,3 +121,8 @@ export function dedupeRecentTracks(items: readonly ListeningItem[]): ListeningIt
   }
   return result
 }
+
+/** The first credited artist of a Spotify credit such as "Polaris, Guest". */
+export function primaryArtist(credit: string): string {
+  return credit.split(',')[0].trim()
+}

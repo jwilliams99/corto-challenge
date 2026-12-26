@@ -35,6 +35,8 @@ function checkWithdrawal(removed: boolean, addedBy?: string) {
 
 export interface QueueRepository {
   getRequests(roomId: string, dj?: string): Promise<string[]>
+  // The DJ's own picks (nobody's request) queued for the room's DJ.
+  getDjPicks(roomId: string, dj: string): Promise<string[]>
   // A person's request (addedBy set) queues ahead of DJ picks (no addedBy),
   // so the songs a DJ keeps queued never delay what people asked for. A DJ
   // pick queues at the end.
@@ -83,6 +85,14 @@ export class KnexQueueRepository implements QueueRepository {
 
   async getRequests(roomId: string, dj?: string): Promise<string[]> {
     return this.getRequestsTrx(this.db, roomId, dj)
+  }
+
+  async getDjPicks(roomId: string, dj: string): Promise<string[]> {
+    const rows = await this.db('queue_items')
+      .where({ room_id: roomId, dj })
+      .whereNull('added_by')
+      .select('track_id')
+    return rows.map((row) => String(row.track_id))
   }
 
   async addTrack(
@@ -273,6 +283,12 @@ export class InMemoryQueueRepository implements QueueRepository {
     const list = this.items.get(roomId) ?? []
     return list
       .filter((i) => dj === undefined || i.dj === null || i.dj === dj)
+      .map((i) => i.trackId)
+  }
+
+  async getDjPicks(roomId: string, dj: string): Promise<string[]> {
+    return (this.items.get(roomId) ?? [])
+      .filter((i) => (i.dj === null || i.dj === dj) && !i.addedBy)
       .map((i) => i.trackId)
   }
 

@@ -1477,6 +1477,31 @@ try {
     { timeout: 6500 },
   )
   assert.equal((await statusBar.boundingBox()).height, barHeight)
+
+  // Queue mute buttons: a tooltip on hover; muting adds to the host's private
+  // list (shown on My music) and never removes a person's own request.
+  const sunRow = queued.filter({ hasText: 'Sun Room' })
+  const muteArtistButton = sunRow.getByRole('button', { name: 'Mute Mira Lane' })
+  await muteArtistButton.hover()
+  await hostPage.waitForFunction(() => {
+    const button = document.querySelector('.queue .icon-btn:hover')
+    return button && getComputedStyle(button, '::after').opacity === '1'
+  })
+  assert.equal(
+    await muteArtistButton.evaluate((el) => getComputedStyle(el, '::after').content),
+    '"Mute Mira Lane: the DJ will never pick their songs"',
+  )
+  await muteArtistButton.click()
+  await hostPage.getByText("Muted Mira Lane. The DJ won't pick their songs again.").waitFor()
+  assert.equal(await sunRow.count(), 1, "the host's own request stays queued")
+  await hostPage.locator('nav').getByRole('button', { name: 'My music' }).click()
+  const mutedCard = hostPage.locator('.muted-card')
+  await mutedCard.getByText('Mira Lane').waitFor()
+  await mutedCard.getByRole('button', { name: 'Unmute Mira Lane' }).click()
+  await hostPage.getByText('Unmuted Mira Lane.').waitFor()
+  await mutedCard.getByText(/^Nothing muted\./).waitFor()
+  await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
+  await queued.filter({ hasText: 'Sun Room' }).waitFor()
   await expectCover(hostPage, redCover)
   assert.equal(await hostPage.locator('.hero h1').innerText(), 'Red Lights')
   assert.equal(
