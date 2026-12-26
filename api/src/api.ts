@@ -899,6 +899,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           artist: parsed.data.artist,
           reason: parsed.data.reason ?? null,
           expiresAt,
+          albumArtUrl: parsed.data.albumArtUrl ?? null,
         })
         await removeMutedDjPicks(account.id, now)
         return Response.json(muted, { status: 201 })
@@ -910,7 +911,11 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         if (!isJson(req)) return error(415, 'Send JSON')
         const parsed = muteArtistInputSchema.safeParse(await readJson(req))
         if (!parsed.success || !artistKey(parsed.data.artist)) return error(400, 'Invalid artist')
-        const muted = await mutedArtistRepo.muteArtist(account.id, parsed.data.artist)
+        const muted = await mutedArtistRepo.muteArtist(
+          account.id,
+          parsed.data.artist,
+          parsed.data.albumArtUrl ?? null,
+        )
         await removeMutedDjPicks(account.id, now)
         return Response.json(muted, { status: 201 })
       }

@@ -31,6 +31,7 @@ export type MutedTrackRecord = {
   reason: string | null
   createdAt: string
   expiresAt: string | null
+  albumArtUrl: string | null
 }
 
 export interface LikedSongRepository {
@@ -65,6 +66,7 @@ export interface MutedTrackRepository {
     artist: string
     reason?: string | null
     expiresAt?: string | null
+    albumArtUrl?: string | null
   }): Promise<MutedTrackRecord>
   unmuteTrack(accountId: string, trackId: string): Promise<boolean>
   findActiveMuted(accountId: string, now?: number): Promise<MutedTrackRecord[]>
@@ -158,6 +160,7 @@ export class InMemoryMutedTrackRepository implements MutedTrackRepository {
     artist: string
     reason?: string | null
     expiresAt?: string | null
+    albumArtUrl?: string | null
   }): Promise<MutedTrackRecord> {
     const idx = this.muted.findIndex(
       (m) => m.accountId === data.accountId && m.trackId === data.trackId,
@@ -171,6 +174,8 @@ export class InMemoryMutedTrackRepository implements MutedTrackRepository {
       reason: data.reason ?? null,
       createdAt: new Date().toISOString(),
       expiresAt: data.expiresAt ?? null,
+      // Muting again without a cover keeps the one already known.
+      albumArtUrl: data.albumArtUrl ?? (idx >= 0 ? this.muted[idx].albumArtUrl : null),
     }
     if (idx >= 0) {
       this.muted[idx] = record
@@ -325,6 +330,7 @@ export class KnexMutedTrackRepository implements MutedTrackRepository {
     artist: string
     reason?: string | null
     expiresAt?: string | null
+    albumArtUrl?: string | null
   }): Promise<MutedTrackRecord> {
     const id = randomUUID()
     const [record] = await this.knex('muted_tracks')
@@ -337,9 +343,17 @@ export class KnexMutedTrackRepository implements MutedTrackRepository {
         reason: data.reason ?? null,
         created_at: this.knex.fn.now(),
         expires_at: data.expiresAt ? new Date(data.expiresAt) : null,
+        album_art_url: data.albumArtUrl ?? null,
       })
       .onConflict(['account_id', 'track_id'])
-      .merge(['title', 'artist', 'reason', 'expires_at'])
+      // Muting again without a cover keeps the one already stored.
+      .merge([
+        'title',
+        'artist',
+        'reason',
+        'expires_at',
+        ...(data.albumArtUrl ? ['album_art_url'] : []),
+      ])
       .returning('*')
     return {
       id: record.id,
@@ -350,6 +364,7 @@ export class KnexMutedTrackRepository implements MutedTrackRepository {
       reason: record.reason,
       createdAt: new Date(record.created_at).toISOString(),
       expiresAt: record.expires_at ? new Date(record.expires_at).toISOString() : null,
+      albumArtUrl: record.album_art_url ?? null,
     }
   }
 
@@ -377,6 +392,7 @@ export class KnexMutedTrackRepository implements MutedTrackRepository {
       reason: r.reason,
       createdAt: new Date(r.created_at).toISOString(),
       expiresAt: r.expires_at ? new Date(r.expires_at).toISOString() : null,
+      albumArtUrl: r.album_art_url ?? null,
     }))
   }
 

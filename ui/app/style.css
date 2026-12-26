@@ -524,24 +524,33 @@ nav button.soon:first-of-type {
   margin: 4px 0 0;
 }
 
-/* Coming up */
-.queue {
+/* Song lists (Coming up, Spotify recent tracks, Muted): one panel style.
+   The list shows exactly five 62px rows; longer lists scroll under the
+   heading. */
+.track-panel {
   background: var(--panel);
   border-radius: 30px;
   padding: 0 22px 14px;
   min-width: 0;
-  /* Fixed height: heading plus five 62px rows; longer queues scroll. */
-  height: calc(76px + 5 * 62px + 14px);
+  display: flex;
+  flex-direction: column;
+}
+.track-panel .heading {
+  margin: 0;
+  padding: 20px 0 12px;
+}
+.track-panel-note {
+  color: var(--muted);
+  margin: -6px 0 10px;
+}
+.track-panel-rows {
+  height: calc(5 * 62px);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.queue .heading {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--panel);
-  margin: 0;
-  padding: 20px 0 12px;
+.track-panel-rows > p {
+  margin: 8px 10px;
+  color: var(--muted);
 }
 .heading {
   justify-content: space-between;
@@ -1187,18 +1196,6 @@ p.chat-text {
 .listen-list li > span {
   font-weight: 700;
 }
-.listen-track-info {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.listen-track-info span {
-  font-weight: 700;
-}
-.queue-badge.active {
-  background: var(--amber);
-  color: var(--bg);
-}
 .listen-actions {
   display: flex;
   gap: 8px;
@@ -1633,14 +1630,21 @@ p.chat-text {
   fill: currentColor;
   stroke: none;
 }
-.muted-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+.icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+/* Recent tracks: a song already in the queue shows its remove button in amber. */
+.icon-btn.queued {
+  color: var(--amber);
 }
 /* At the start of a line, the + opens its tooltip to the right. */
 .dj-text .song-add[data-tip]::after {
   right: auto;
   left: calc(100% + 8px);
+}
+/* My music rows do nothing on click; only their buttons act. */
+.recent-pane .track,
+.muted-card .track {
+  cursor: default;
 }

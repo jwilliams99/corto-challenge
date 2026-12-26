@@ -72,7 +72,12 @@ const apiFetcher = async (input, init) => {
       items: [
         {
           played_at: '2026-03-15T12:00:00.000Z',
-          track: { id: 'sp-1', name: 'Spotify Song', artists: [{ name: 'Spotify Artist' }] },
+          track: {
+            id: 'sp-1',
+            name: 'Spotify Song',
+            artists: [{ name: 'Spotify Artist' }],
+            album: { images: [{ url: 'https://i.scdn.co/image/recent-sp-1' }] },
+          },
         },
       ],
     })
@@ -953,6 +958,52 @@ try {
   await hostPage.locator('nav').getByRole('button', { name: 'My music', exact: true }).click()
   await hostPage.getByText('Spotify Song').waitFor()
   await hostPage.getByText('Recent tracks').waitFor()
+  // My music lists use the Coming up template: covers, five rows, icon buttons.
+  const recentPane = hostPage.locator('.recent-pane')
+  assert.equal(
+    await recentPane
+      .locator('.track', { hasText: 'Spotify Song' })
+      .locator('img.track-art')
+      .getAttribute('src'),
+    'https://i.scdn.co/image/recent-sp-1',
+    'the cover Spotify sends with the play is shown',
+  )
+  for (const pane of ['.recent-pane', '.muted-card'])
+    assert.equal(
+      await hostPage.locator(`${pane} .track-panel-rows`).evaluate((el) => el.clientHeight),
+      5 * 62,
+      `${pane} shows exactly five rows`,
+    )
+  // One button per recent song: add it to the queue, then it becomes remove.
+  await hostPage.route(
+    `${base}/api/spotify/resolve`,
+    (route) =>
+      route.fulfill({
+        json: {
+          track: {
+            id: 'sp-1',
+            uri: 'spotify:track:sp-1',
+            title: 'Spotify Song',
+            artist: 'Spotify Artist',
+            previewUrl: null,
+            durationMs: 200000,
+            albumArtUrl: 'https://i.scdn.co/image/recent-sp-1',
+          },
+        },
+      }),
+    { times: 1 },
+  )
+  await recentPane.getByRole('button', { name: 'Add Spotify Song to the queue' }).click()
+  const removeRecent = recentPane.getByRole('button', {
+    name: 'Remove Spotify Song from the queue',
+  })
+  await removeRecent.waitFor()
+  assert.equal(
+    await removeRecent.evaluate((el) => getComputedStyle(el, '::after').content),
+    '"Remove from queue"',
+  )
+  await removeRecent.click()
+  await recentPane.getByRole('button', { name: 'Add Spotify Song to the queue' }).waitFor()
   await hostPage.getByLabel(/Share my recent listens/).check()
   await hostPage.getByRole('link', { name: 'Connect with MetaBrainz' }).click()
   await hostPage.getByText('ListenBrainz connected with AI sharing on.').waitFor()
@@ -1696,7 +1747,13 @@ try {
   await hostPage.locator('nav').getByRole('button', { name: 'My music' }).click()
   const mutedCard = hostPage.locator('.muted-card')
   await mutedCard.getByText('Mira Lane').waitFor()
-  await mutedCard.getByRole('button', { name: 'Unmute Mira Lane' }).click()
+  const unmuteMira = mutedCard.getByRole('button', { name: 'Unmute Mira Lane' })
+  assert.equal(
+    await unmuteMira.evaluate((el) => getComputedStyle(el, '::after').content),
+    '"Unmute"',
+  )
+  assert.equal(await mutedCard.locator('.track').count(), 1, 'one row per muted artist or song')
+  await unmuteMira.click()
   await hostPage.getByText('Unmuted Mira Lane.').waitFor()
   await mutedCard.getByText(/^Nothing muted\./).waitFor()
   await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()

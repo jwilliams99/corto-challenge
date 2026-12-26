@@ -1333,3 +1333,53 @@ test('migration 0019 removes the retired evaluator demo account and its data, an
     await closeDb()
   }
 })
+
+test('migration 0020 adds covers to mutes and backfills songs from room_tracks', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0020_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+  const testDb = createDb({ ...createDbConfig(), searchPath: [schemaName] })
+  try {
+    for (let i = 0; i < 19; i++) await testDb.migrate.up()
+    await testDb('accounts').insert({ id: 'acc_0020', spotify_id: 'sp_0020', name: 'Owner' })
+    const room = await new KnexRoomRepository(testDb).create({
+      ownerId: 'acc_0020',
+      hostKey: 'host_0020',
+      guestKey: 'guest_0020',
+      dj: 'DJ',
+      currentTrack: null,
+    })
+    await testDb('room_tracks').insert({
+      id: 'rt_0020',
+      room_id: room.id,
+      track_id: 'sp-known',
+      provider: 'spotify',
+      uri: 'spotify:track:sp-known',
+      title: 'Known',
+      artist: 'Band',
+      source: 'request',
+      album_art_url: 'https://i.scdn.co/image/known',
+    })
+    for (const trackId of ['sp-known', 'sp-unknown'])
+      await testDb('muted_tracks').insert({
+        id: `m_${trackId}`,
+        account_id: 'acc_0020',
+        track_id: trackId,
+        title: 'T',
+        artist: 'A',
+      })
+    await testDb.migrate.up()
+    const art = async (trackId: string) =>
+      (await testDb('muted_tracks').where({ track_id: trackId }).first()).album_art_url
+    assert.equal(await art('sp-known'), 'https://i.scdn.co/image/known')
+    assert.equal(await art('sp-unknown'), null)
+    assert.equal(await testDb.schema.hasColumn('muted_artists', 'album_art_url'), true)
+    await testDb.migrate.down()
+    assert.equal(await testDb.schema.hasColumn('muted_tracks', 'album_art_url'), false)
+    assert.equal(await testDb.schema.hasColumn('muted_artists', 'album_art_url'), false)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})

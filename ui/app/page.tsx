@@ -1,4 +1,5 @@
 'use client'
+import { IconButton, TrackPanel, TrackRow, icons } from './track-list'
 import { useCallback, useEffect, useState, useRef } from 'react'
 import {
   albumArtUrlSchema,
@@ -1139,7 +1140,12 @@ export default function Home() {
   const muteSong = (track: RoomTrack) =>
     mute(
       'library/muted',
-      { trackId: track.id, title: track.title, artist: track.artist },
+      {
+        trackId: track.id,
+        title: track.title,
+        artist: track.artist,
+        ...(track.albumArtUrl ? { albumArtUrl: track.albumArtUrl } : {}),
+      },
       `Muted ${track.title}. The DJ won't pick it again.`,
     )
   // Mute on the now-playing card: mute the song playing, then move on to the
@@ -1158,7 +1164,10 @@ export default function Home() {
   const muteArtist = (track: RoomTrack) =>
     mute(
       'library/muted-artists',
-      { artist: primaryArtist(track.artist) },
+      {
+        artist: primaryArtist(track.artist),
+        ...(track.albumArtUrl ? { albumArtUrl: track.albumArtUrl } : {}),
+      },
       `Muted ${primaryArtist(track.artist)}. The DJ won't pick their songs again.`,
     )
   async function loadMuted() {
@@ -1894,51 +1903,56 @@ export default function Home() {
             </p>
           </div>
           <div className="listen-grid">
-            <article className="listen-card">
-              <h3>Spotify · Recent tracks</h3>
-              <small>
-                Requires Spotify sign-in. Spotify content is never sent to the model or marked
-                AI-eligible.
-              </small>
+            <TrackPanel
+              className="recent-pane"
+              title="Spotify · Recent tracks"
+              count={
+                spotifyRecent?.items.length
+                  ? `${dedupeRecentTracks(spotifyRecent.items).length} songs`
+                  : undefined
+              }
+              note="Requires Spotify sign-in. Spotify content is never sent to the model or marked AI-eligible."
+            >
               {spotifyError ? (
                 <p role="status">{spotifyError}</p>
-              ) : spotifyRecent ? (
-                spotifyRecent.items.length ? (
-                  <ul className="listen-list">
-                    {dedupeRecentTracks(spotifyRecent.items).map((item) => {
-                      const queued = isTrackQueued(item)
-                      return (
-                        <li key={item.id}>
-                          <div className="listen-track-info">
-                            <span>{item.title}</span>
-                            <small>{item.artist}</small>
-                          </div>
-                          <button
-                            className={queued ? 'pill queue-badge active' : 'pill'}
+              ) : !spotifyRecent ? (
+                <p>Loading recent plays…</p>
+              ) : !spotifyRecent.items.length ? (
+                <p>No recent plays found.</p>
+              ) : (
+                dedupeRecentTracks(spotifyRecent.items).map((item) => {
+                  const queued = isTrackQueued(item)
+                  return (
+                    <TrackRow
+                      key={item.id}
+                      title={item.title}
+                      subtitle={item.artist}
+                      artUrl={item.albumArtUrl}
+                      actions={
+                        <div className="track-actions">
+                          {/* One button: adds the song, or takes it out once queued. */}
+                          <IconButton
+                            className={queued ? 'queued' : undefined}
+                            label={
+                              queued
+                                ? `Remove ${item.title} from the queue`
+                                : `Add ${item.title} to the queue`
+                            }
+                            tip={queued ? 'Remove from queue' : 'Add to queue'}
                             disabled={!party || queueBusyId === item.id}
                             onClick={() =>
-                              queued ? unqueueRecentTrack(item) : queueRecentTrack(item)
+                              void (queued ? unqueueRecentTrack(item) : queueRecentTrack(item))
                             }
                           >
-                            {queueBusyId === item.id
-                              ? queued
-                                ? 'Removing…'
-                                : 'Queuing…'
-                              : queued
-                                ? '− Queue'
-                                : '＋ Queue'}
-                          </button>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                ) : (
-                  <p>No recent plays found.</p>
-                )
-              ) : (
-                <p>Loading recent plays…</p>
+                            {queued ? icons.removeFromQueue : icons.addToQueue}
+                          </IconButton>
+                        </div>
+                      }
+                    />
+                  )
+                })
               )}
-            </article>
+            </TrackPanel>
             <article className="listen-card">
               <h3>ListenBrainz · AI evidence</h3>
               <small>
@@ -2009,61 +2023,74 @@ export default function Home() {
                 </p>
               )}
             </article>
-            <article className="listen-card muted-card">
-              <h3>Muted</h3>
-              <small>Your DJ never picks these. Only you can see this list.</small>
+            <TrackPanel
+              className="muted-card"
+              title="Muted"
+              count={
+                mutedSongs.length + mutedArtists.length
+                  ? `${mutedSongs.length + mutedArtists.length} muted`
+                  : undefined
+              }
+              note="Your DJ never picks these. Only you can see this list."
+            >
               {mutedSongs.length === 0 && mutedArtists.length === 0 ? (
                 <p>
                   Nothing muted. Use the mute buttons on a song in Coming up to keep it, or its
                   artist, out of the DJ's picks.
                 </p>
               ) : (
-                <ul className="listen-list muted-list">
+                <>
                   {mutedArtists.map((artist) => (
-                    <li key={`artist-${artist.artistKey}`}>
-                      <span>
-                        {artist.artistName}
-                        <small>Artist</small>
-                      </span>
-                      <button
-                        type="button"
-                        className="pill"
-                        aria-label={`Unmute ${artist.artistName}`}
-                        onClick={() =>
-                          unmute(
-                            `library/muted-artists/${encodeURIComponent(artist.artistKey)}`,
-                            `Unmuted ${artist.artistName}.`,
-                          )
-                        }
-                      >
-                        Unmute
-                      </button>
-                    </li>
+                    <TrackRow
+                      key={`artist-${artist.artistKey}`}
+                      title={artist.artistName}
+                      subtitle="Artist"
+                      artUrl={artist.albumArtUrl}
+                      actions={
+                        <div className="track-actions">
+                          <IconButton
+                            label={`Unmute ${artist.artistName}`}
+                            tip="Unmute"
+                            onClick={() =>
+                              void unmute(
+                                `library/muted-artists/${encodeURIComponent(artist.artistKey)}`,
+                                `Unmuted ${artist.artistName}.`,
+                              )
+                            }
+                          >
+                            {icons.unmuteArtist}
+                          </IconButton>
+                        </div>
+                      }
+                    />
                   ))}
                   {mutedSongs.map((song) => (
-                    <li key={`song-${song.trackId}`}>
-                      <span>
-                        {song.title}
-                        <small>Song · {song.artist}</small>
-                      </span>
-                      <button
-                        type="button"
-                        className="pill"
-                        aria-label={`Unmute ${song.title}`}
-                        onClick={() =>
-                          unmute(
-                            `library/muted/${encodeURIComponent(song.trackId)}`,
-                            `Unmuted ${song.title}.`,
-                          )
-                        }
-                      >
-                        Unmute
-                      </button>
-                    </li>
+                    <TrackRow
+                      key={`song-${song.trackId}`}
+                      title={song.title}
+                      subtitle={`Song · ${song.artist}`}
+                      artUrl={song.albumArtUrl}
+                      actions={
+                        <div className="track-actions">
+                          <IconButton
+                            label={`Unmute ${song.title}`}
+                            tip="Unmute"
+                            onClick={() =>
+                              void unmute(
+                                `library/muted/${encodeURIComponent(song.trackId)}`,
+                                `Unmuted ${song.title}.`,
+                              )
+                            }
+                          >
+                            {icons.unmuteSong}
+                          </IconButton>
+                        </div>
+                      }
+                    />
                   ))}
-                </ul>
+                </>
               )}
-            </article>
+            </TrackPanel>
           </div>
           <article className="listen-card musical-dna-card">
             <h3>Musical DNA</h3>
@@ -2382,21 +2409,29 @@ export default function Home() {
                 Coming up · {requestTracks.length}
               </button>
             </div>
-            <section className="queue">
-              <div className="heading">
-                <h3>Coming up</h3>
-                <small>
+            <TrackPanel
+              className="queue"
+              title="Coming up"
+              count={
+                <>
                   {requestTracks.length} {requestTracks.length === 1 ? 'song' : 'songs'}
                   {!guest && requestTracks.length > 1 ? ' · drag to reorder' : ''}
-                </small>
-              </div>
-              {!guest && playing && !requestTracks.length && rotationStatus && (
-                <p role="status">{rotationStatus}</p>
-              )}
+                </>
+              }
+              status={
+                !guest &&
+                playing &&
+                !requestTracks.length &&
+                rotationStatus && <p role="status">{rotationStatus}</p>
+              }
+            >
               {requestTracks.map((track, i) => (
-                <div
+                <TrackRow
                   key={track.id}
-                  className={`track ${draggedIndex === i ? 'dragging' : ''}`}
+                  className={draggedIndex === i ? 'dragging' : undefined}
+                  title={track.title}
+                  subtitle={track.artist}
+                  artUrl={track.albumArtUrl}
                   draggable={!guest}
                   onDragStart={(e) => {
                     if (guest) return
@@ -2420,96 +2455,57 @@ export default function Home() {
                   onDragEnd={() => setDraggedIndex(null)}
                   // Clicking a queued song (its cover included) plays it straight away.
                   onClick={() => !guest && change(track, true)}
-                >
-                  {!guest && (
-                    <i
-                      className="drag-handle"
-                      aria-hidden="true"
-                      title="Drag to reorder"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      ⋮⋮
-                    </i>
-                  )}
-                  {track.albumArtUrl ? (
-                    <img className="track-art" src={track.albumArtUrl} alt="" />
-                  ) : (
-                    <i className="track-art" aria-hidden="true" />
-                  )}
-                  <span>
-                    {track.title}
-                    <small>{track.artist}</small>
-                  </span>
-                  {track.genre && <small className="style">{track.genre}</small>}
-                  {guest ? (
-                    <b>Requested</b>
-                  ) : (
-                    // One horizontal row of icon buttons, each with a tooltip.
-                    <div className="track-actions">
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        aria-label={`Mute ${track.title}`}
-                        data-tip="Mute song"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          void muteSong(track)
-                        }}
+                  lead={
+                    !guest && (
+                      <i
+                        className="drag-handle"
+                        aria-hidden="true"
+                        title="Drag to reorder"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                          <path d="M9 18V5l11-2v13" />
-                          <circle cx="6" cy="18" r="3" />
-                          <circle cx="17" cy="16" r="3" />
-                          <path d="M3 3l18 18" />
-                        </svg>
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        aria-label={`Mute ${primaryArtist(track.artist)}`}
-                        data-tip="Mute artist"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          void muteArtist(track)
-                        }}
-                      >
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                          <rect x="9" y="2" width="6" height="12" rx="3" />
-                          <path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8" />
-                          <path d="M3 3l18 18" />
-                        </svg>
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        aria-label="Remove"
-                        data-tip="Remove"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          void removeQueuedTrack(track.id)
-                        }}
-                      >
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                          <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6" />
-                        </svg>
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn play-icon"
-                        aria-label="Play now"
-                        data-tip="Play now"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          void change(track, true)
-                        }}
-                      >
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                          <path d="M8 5v14l11-7z" />
-                        </svg>
-                      </button>
-                    </div>
-                  )}
-                </div>
+                        ⋮⋮
+                      </i>
+                    )
+                  }
+                  meta={track.genre && <small className="style">{track.genre}</small>}
+                  actions={
+                    guest ? (
+                      <b>Requested</b>
+                    ) : (
+                      <div className="track-actions">
+                        <IconButton
+                          label={`Mute ${track.title}`}
+                          tip="Mute song"
+                          onClick={() => void muteSong(track)}
+                        >
+                          {icons.muteSong}
+                        </IconButton>
+                        <IconButton
+                          label={`Mute ${primaryArtist(track.artist)}`}
+                          tip="Mute artist"
+                          onClick={() => void muteArtist(track)}
+                        >
+                          {icons.muteArtist}
+                        </IconButton>
+                        <IconButton
+                          label="Remove"
+                          tip="Remove"
+                          onClick={() => void removeQueuedTrack(track.id)}
+                        >
+                          {icons.remove}
+                        </IconButton>
+                        <IconButton
+                          className="play-icon"
+                          label="Play now"
+                          tip="Play now"
+                          onClick={() => void change(track, true)}
+                        >
+                          {icons.play}
+                        </IconButton>
+                      </div>
+                    )
+                  }
+                />
               ))}
               {!guest && djSearching && (
                 <div className="track dj-searching" role="status">
@@ -2531,7 +2527,7 @@ export default function Home() {
                   </span>
                 </div>
               )}
-            </section>
+            </TrackPanel>
           </div>
           <ChatPane
             key={`${party.id}:${activeDj}`}

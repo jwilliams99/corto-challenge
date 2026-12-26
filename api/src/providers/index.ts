@@ -51,10 +51,15 @@ const spotifyRecentSchema = z.object({
         id: z.string().min(1),
         name: z.string().min(1),
         artists: z.array(z.object({ name: z.string().min(1) })).min(1),
+        album: z.object({ images: z.array(z.object({ url: z.string() })) }).optional(),
       }),
     }),
   ),
 })
+
+// Only a cover the shared schema accepts (https, no credentials); otherwise none.
+const recentArt = (url: string | undefined) =>
+  url && albumArtUrlSchema.safeParse(url).success ? { albumArtUrl: url } : {}
 
 function toPlayedAtIso(value: number | string): string | undefined {
   const date =
@@ -92,6 +97,8 @@ export async function spotifyRecent(
         title: entry.track.name.trim().slice(0, MAX_LISTENING_TEXT_LENGTH),
         artist: entry.track.artists[0].name.trim().slice(0, MAX_LISTENING_TEXT_LENGTH),
         playedAt,
+        // The cover comes with the play: no extra Spotify call.
+        ...recentArt(entry.track.album?.images[0]?.url),
       }),
     )
     if (items.length >= maxItems) break

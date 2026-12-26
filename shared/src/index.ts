@@ -203,6 +203,8 @@ export const listeningItemSchema = z.object({
   // Provider play timestamp when known; durable listening_events use it in event keys
   // so repeat plays of the same track at distinct times are preserved.
   playedAt: z.string().datetime().optional(),
+  // The album cover Spotify sends with the play (display only).
+  albumArtUrl: albumArtUrlSchema.nullish(),
 })
 export type ListeningItem = z.infer<typeof listeningItemSchema>
 
@@ -456,6 +458,8 @@ export const muteTrackInputSchema = z
     artist: z.string().min(1).max(255),
     reason: z.string().max(255).optional(),
     durationMs: z.number().int().positive().optional(),
+    // The song's cover, kept so My music can show it.
+    albumArtUrl: albumArtUrlSchema.nullish(),
   })
   .strict()
 export type MuteTrackInput = z.infer<typeof muteTrackInputSchema>
@@ -469,6 +473,7 @@ export const mutedTrackSchema = z.object({
   reason: z.string().nullable().optional(),
   createdAt: z.string(),
   expiresAt: z.string().nullable().optional(),
+  albumArtUrl: z.string().nullable().optional(),
 })
 export type MutedTrack = z.infer<typeof mutedTrackSchema>
 
@@ -476,6 +481,8 @@ export type MutedTrack = z.infer<typeof mutedTrackSchema>
 export const muteArtistInputSchema = z
   .object({
     artist: z.string().trim().min(1).max(255),
+    // The cover of the song the artist was muted from, shown on My music.
+    albumArtUrl: albumArtUrlSchema.nullish(),
   })
   .strict()
 export type MuteArtistInput = z.infer<typeof muteArtistInputSchema>
@@ -487,6 +494,7 @@ export const mutedArtistSchema = z.object({
   artistKey: z.string().min(1).max(255),
   artistName: z.string().min(1).max(255),
   createdAt: z.string(),
+  albumArtUrl: z.string().nullable().optional(),
 })
 export type MutedArtist = z.infer<typeof mutedArtistSchema>
 

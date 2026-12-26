@@ -3743,3 +3743,81 @@ test('song lookups are cached: repeats and "not found" are free, failures are re
   await lookup('Flaky', 'Band')
   assert.ok(searches > afterFailure, 'a failed request is never cached')
 })
+
+test('My music covers: recent tracks carry the cover Spotify sends, and mutes keep the song cover', async () => {
+  const cover = 'https://i.scdn.co/image/recent-cover'
+  const stack = setup({
+    handler: async (url) => {
+      if (url.startsWith('https://api.spotify.com/v1/me/player/recently-played'))
+        return json({
+          items: [
+            {
+              played_at: '2026-03-15T10:00:00.000Z',
+              track: {
+                id: 'sp-covered',
+                name: 'Covered Song',
+                artists: [{ name: 'Cover Band' }],
+                album: { images: [{ url: cover }] },
+              },
+            },
+            {
+              played_at: '2026-03-15T09:00:00.000Z',
+              // A cover the shared schema rejects is dropped, never passed on.
+              track: {
+                id: 'sp-bad-cover',
+                name: 'Plain Song',
+                artists: [{ name: 'Plain Band' }],
+                album: { images: [{ url: 'http://insecure.example/cover.jpg' }] },
+              },
+            },
+          ],
+        })
+      throw new Error('unexpected fetch ' + url)
+    },
+  })
+  const { sessionCookie: cookie } = await signIn(stack, 'covers-host')
+  const recent = await (await stack.api(makeRequest('/api/listening/spotify', { cookie }))).json()
+  assert.equal(recent.items[0].albumArtUrl, cover)
+  assert.equal('albumArtUrl' in recent.items[1], false)
+
+  const post = (path: string, body: unknown) =>
+    stack.api(makeRequest(path, { method: 'POST', cookie, body }))
+  const songCover = 'https://i.scdn.co/image/muted-song'
+  assert.equal(
+    (
+      await post('/api/library/muted', {
+        trackId: 'sp-muted',
+        title: 'Muted Song',
+        artist: 'Muted Band',
+        albumArtUrl: songCover,
+      })
+    ).status,
+    201,
+  )
+  // Muting again without a cover keeps the one already stored.
+  await post('/api/library/muted', {
+    trackId: 'sp-muted',
+    title: 'Muted Song',
+    artist: 'Muted Band',
+  })
+  await post('/api/library/muted-artists', { artist: 'Muted Band', albumArtUrl: songCover })
+  const songs = (await (await stack.api(makeRequest('/api/library/muted', { cookie }))).json())
+    .muted
+  assert.equal(songs[0].albumArtUrl, songCover)
+  const artists = (
+    await (await stack.api(makeRequest('/api/library/muted-artists', { cookie }))).json()
+  ).artists
+  assert.equal(artists[0].albumArtUrl, songCover)
+  // Only https covers are accepted.
+  assert.equal(
+    (
+      await post('/api/library/muted', {
+        trackId: 'sp-x',
+        title: 'X',
+        artist: 'Y',
+        albumArtUrl: 'javascript:alert(1)',
+      })
+    ).status,
+    400,
+  )
+})
