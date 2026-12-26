@@ -2651,6 +2651,44 @@ test('evaluator demo mode resolves and plays without calling real Spotify API', 
   assert.equal(outboundCalled, false)
 })
 
+test('the demo DJ chooses an opener from the sample playlist without calling Spotify', async () => {
+  let outboundCalled = false
+  const stack = setup({
+    handler: async (url) => {
+      outboundCalled = true
+      throw new Error('unexpected outbound call: ' + url)
+    },
+  })
+  const demoRes = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
+  const demoCookie = readCookie(demoRes, 'encore_session')!
+  const keys = await createRoom(stack, demoCookie)
+  const rotate = async () =>
+    (
+      await stack.api(
+        makeRequest('/api/party/rotation', {
+          method: 'POST',
+          cookie: demoCookie,
+          token: keys.guest,
+          body: { genre: 'house', offset: 0 },
+        }),
+      )
+    ).json()
+  const first = await rotate()
+  assert.equal(first.track.title, 'Solar Echoes')
+  const queued = await stack.api(
+    makeRequest('/api/party/requests', {
+      method: 'POST',
+      cookie: demoCookie,
+      token: keys.guest,
+      body: { track: first.track },
+    }),
+  )
+  assert.equal(queued.status, 200)
+  const second = await rotate()
+  assert.notEqual(second.track.id, first.track.id, 'a queued sample is not picked again')
+  assert.equal(outboundCalled, false)
+})
+
 test('scope leak: model inputs exclude imported Spotify listening_items', async () => {
   let modelRequest: { url: string; init?: RequestInit } | undefined
   const spotifyTrackTitle = 'Exclusive Spotify Secret'
