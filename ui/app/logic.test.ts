@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import type { ConnectionStatus, RoomTrack, PlaylistTrack } from '@encore/contracts'
 import { MAX_CUSTOM_DJS_PER_ACCOUNT, roomTrackSchema } from '@encore/contracts'
 import {
+  roomDjOptions,
   authMessage,
   connectedMessage,
   inviteToken,
@@ -223,4 +224,20 @@ test('muting an artist from a queue row mutes its first credited artist', async 
   assert.equal(primaryArtist('Polaris'), 'Polaris')
   assert.equal(primaryArtist('Polaris, Guest Singer'), 'Polaris')
   assert.equal(primaryArtist('  ERRA  '), 'ERRA')
+})
+
+test('the room DJ menu lists custom DJs then presets, each with its genre', () => {
+  const custom = [
+    { name: 'DJ Blast Beats', style: 'Metalcore' },
+    { name: 'Luna', style: 'Dark synthwave' },
+  ]
+  assert.deepEqual(roomDjOptions(custom), [
+    { name: 'DJ Blast Beats', genre: 'Metalcore' },
+    // A custom DJ with a preset's name replaces that preset.
+    { name: 'Luna', genre: 'Dark synthwave' },
+    { name: 'Roxy', genre: 'indie dance' },
+    { name: 'Frankie', genre: 'disco' },
+  ])
+  // A DJ that has no style (for example, deleted) shows no genre.
+  assert.deepEqual(roomDjOptions([{ name: 'Blank', style: '  ' }])[0], { name: 'Blank', genre: '' })
 })

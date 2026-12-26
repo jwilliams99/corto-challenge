@@ -1,5 +1,5 @@
 import type { ConnectionStatus, PlaylistTrack, RoomTrack, ListeningItem } from '@encore/contracts'
-import { MAX_CUSTOM_DJS_PER_ACCOUNT } from '@encore/contracts'
+import { MAX_CUSTOM_DJS_PER_ACCOUNT, presetDjs } from '@encore/contracts'
 
 const authMessages: Record<string, string> = {
   denied: 'Spotify sign-in was cancelled.',
@@ -60,6 +60,21 @@ export function resolveNextRoomDj(
 ): string {
   if (selectedPresetDj) return selectedPresetDj
   return currentRoomDj ?? 'Roxy'
+}
+
+export type RoomDjOption = { name: string; genre: string }
+
+// The DJs a host can put in the room: their custom DJs, then the presets they
+// haven't replaced with a custom DJ of the same name. Each shows its genre,
+// never its prompt.
+export function roomDjOptions(custom: { name: string; style: string }[]): RoomDjOption[] {
+  const names = new Set(custom.map((dj) => dj.name))
+  return [
+    ...custom.map((dj) => ({ name: dj.name, genre: dj.style.trim() })),
+    ...presetDjs
+      .filter((preset) => !names.has(preset.dj))
+      .map((preset) => ({ name: preset.dj, genre: preset.style })),
+  ]
 }
 
 export function inviteToken(hash: string): string | null {

@@ -158,6 +158,9 @@ export const partySchema = z
     current: z.string().min(1).max(64).nullable(),
     currentTrack: roomTrackSchema.nullable(),
     dj: djNameSchema,
+    // The room DJ's genre (its style, never its prompt), so guests can see it
+    // too; empty when the DJ has no style, for example after it was deleted.
+    djGenre: z.string().max(64).optional(),
     requests: z.array(z.string().min(1).max(64)),
     requestTracks: z.array(roomTrackSchema),
     revision: z.number().int().nonnegative(),

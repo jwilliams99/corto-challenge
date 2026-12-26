@@ -553,6 +553,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       current: currentRoom.currentTrack,
       currentTrack: currentRecord ? toRoomTrack(currentRecord) : null,
       dj: currentRoom.dj,
+      djGenre: (await djStyleFor(currentRoom.ownerId, currentRoom.dj)).trim(),
       requests,
       requestTracks: requests
         .map((id) => byId.get(id))

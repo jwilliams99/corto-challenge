@@ -61,6 +61,7 @@ import {
   djSlotLabel,
   formatDiscoveryPosture,
   resolveNextRoomDj,
+  roomDjOptions,
   listenbrainzMessage,
   nextTrack,
   recommendationEvidenceLabel,
@@ -538,6 +539,20 @@ export default function Home() {
       active = false
     }
   }, [session, tab, connection?.connected, connection?.shareForAi])
+
+  // The host's DJ menu on the room page lists their custom DJs.
+  useEffect(() => {
+    if (session !== 'signed-in' || tab !== 'room' || guest) return
+    let active = true
+    call<{ djs: CustomDj[] }>('djs')
+      .then((res) => {
+        if (active) setCustomDjs(res.djs)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [session, tab, guest])
 
   useEffect(() => {
     if (session !== 'signed-in' || tab !== 'profile') return
@@ -2146,9 +2161,46 @@ export default function Home() {
                       ? transportLabel(currentTrack.id, lastPlayedTrackId.current, playing, paused)
                       : next
                         ? 'First in queue'
-                        : 'Listening room'}{' '}
-                  · {party.dj}
+                        : 'Listening room'}
                 </span>
+                {/* The room's DJ and genre; the host switches DJ from here. */}
+                <div className="dj-chip">
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                    <path
+                      d="M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v6H5a1 1 0 0 1-1-1zm16 0h-3v6h2a1 1 0 0 0 1-1z"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                  {guest ? (
+                    <span>
+                      <b>{party.dj}</b>
+                      {party.djGenre ? ` · ${party.djGenre}` : ''}
+                    </span>
+                  ) : (
+                    <label>
+                      <span className="sr-only">Room DJ</span>
+                      <select
+                        aria-label="Room DJ"
+                        value={party.dj}
+                        onChange={(e) => void selectRoomDj(e.target.value)}
+                      >
+                        {(roomDjOptions(customDjs).some((dj) => dj.name === party.dj)
+                          ? []
+                          : [{ name: party.dj, genre: party.djGenre ?? '' }]
+                        )
+                          .concat(roomDjOptions(customDjs))
+                          .map((dj) => (
+                            <option key={dj.name} value={dj.name}>
+                              {dj.genre ? `${dj.name} · ${dj.genre}` : dj.name}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
                 <h1>{playerTrack?.title ?? 'No song yet'}</h1>
                 {playerTrack ? (
                   <>

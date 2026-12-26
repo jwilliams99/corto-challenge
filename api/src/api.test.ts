@@ -941,6 +941,7 @@ test('host and guest party flow tracks revisions and suppresses duplicates', asy
       current: 'sp-red-1',
       currentTrack: realTrack(),
       dj: 'Roxy',
+      djGenre: 'Electronic / Pop',
       requests: [],
       requestTracks: [],
       revision: 1,
@@ -990,6 +991,7 @@ test('host and guest party flow tracks revisions and suppresses duplicates', asy
       current: 'sp-red-1',
       currentTrack: realTrack(),
       dj: 'Roxy',
+      djGenre: 'Electronic / Pop',
       requests: ['sp-sun-1'],
       requestTracks: [sunTrack()],
       revision: 2,
@@ -1027,6 +1029,7 @@ test('host and guest party flow tracks revisions and suppresses duplicates', asy
       current: 'sp-sun-1',
       currentTrack: sunTrack(),
       dj: 'Luna',
+      djGenre: 'downtempo',
       requests: [],
       requestTracks: [],
       revision: 3,
@@ -1277,6 +1280,7 @@ test('PUT /api/party opens one idle room, preserves the latest owned room and re
   assert.deepEqual(room, {
     id: room.id,
     dj: 'Roxy',
+    djGenre: 'Electronic / Pop',
     current: null,
     currentTrack: null,
     revision: 1,
@@ -1344,7 +1348,12 @@ test('only the host can switch DJ without playing or losing the first request', 
     assert.equal(result.status, 200)
     return result.json()
   }
-  assert.deepEqual(await change('Luna', 2), { ...room, dj: 'Luna', revision: 3 })
+  assert.deepEqual(await change('Luna', 2), {
+    ...room,
+    dj: 'Luna',
+    djGenre: 'downtempo',
+    revision: 3,
+  })
   assert.equal((await stack.api(makeRequest('/api/party/messages?dj=Roxy', invite))).status, 404)
   assert.deepEqual(await change('Roxy', 3), { ...(await queued.json()), revision: 4 })
   const events = async () =>
@@ -1360,6 +1369,7 @@ test('only the host can switch DJ without playing or losing the first request', 
   assert.deepEqual(await change('Luna', 5), {
     ...playing,
     dj: 'Luna',
+    djGenre: 'downtempo',
     revision: 6,
     requests: [],
     requestTracks: [],
@@ -3769,4 +3779,23 @@ test("Request suggestion picks in the DJ's genre and never from the room's histo
   const none = await (await room.post('/api/party/recommendation', {})).json()
   assert.equal(none.track, undefined)
   assert.match(none.reason, /metalcore/i)
+})
+
+test("guests see the room DJ's genre, never its prompt, and it follows a DJ switch", async () => {
+  const stack = setup()
+  const { keys, post } = await blastBeatsRoom(stack, 'genre-chip-host')
+  const guest = await signIn(stack, 'genre-chip-guest')
+  const asGuest = async () =>
+    (
+      await stack.api(makeRequest('/api/party', { cookie: guest.sessionCookie, token: keys.guest }))
+    ).json()
+  const seen = await asGuest()
+  assert.equal(seen.dj, 'DJ Blast Beats')
+  assert.equal(seen.djGenre, 'Metalcore')
+  assert.doesNotMatch(JSON.stringify(seen), /Heavy riffs/)
+  // The host switches to a preset: the genre follows.
+  const switched = await post('/api/party/current', { dj: 'Luna', revision: seen.revision })
+  assert.equal(switched.status, 200)
+  assert.equal((await switched.json()).djGenre, 'downtempo')
+  assert.equal((await asGuest()).djGenre, 'downtempo')
 })

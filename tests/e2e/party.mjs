@@ -340,6 +340,14 @@ const apiFetcher = async (input, init) => {
   throw new Error('unexpected api fetch ' + url)
 }
 
+// The room DJ shown in the host's DJ chip.
+async function roomDjIs(page, name) {
+  await page.waitForFunction(
+    (expected) => document.querySelector('.dj-chip select')?.value === expected,
+    name,
+  )
+}
+
 const roomRepo = new InMemoryRoomRepository()
 const invitationRepo = roomRepo.invitations
 const queueRepo = new InMemoryQueueRepository(roomRepo)
@@ -866,7 +874,7 @@ try {
   assert.equal(lastPlayUrl, '', 'opening an idle room never starts playback')
   assert.deepEqual(await readPlaybackEvents(hostPage), [])
   // First-time accounts are hosted by their seeded custom DJ; the room has no DJ pane.
-  await hostPage.locator('.hero .eyebrow').getByText(/Roxy/).waitFor()
+  await roomDjIs(hostPage, 'Roxy')
   assert.equal(await hostPage.locator('section.dj').count(), 0, 'no DJ pane in the room')
   await hostPage.getByLabel('Chat message').fill('Before the opener')
   await hostPage.getByRole('button', { name: 'Send', exact: true }).click()
@@ -964,12 +972,21 @@ try {
 
   await hostPage.getByRole('button', { name: 'Host room' }).click()
   await hostPage.getByText('Room DJ set to Steel DJ.').waitFor()
-  await hostPage
-    .locator('.hero .eyebrow')
-    .getByText(/Steel DJ/)
-    .waitFor()
-  // The room has no DJ switcher; DJs are chosen from My DJs.
-  assert.equal(await hostPage.getByRole('button', { name: 'Roxy', exact: true }).count(), 0)
+  await roomDjIs(hostPage, 'Steel DJ')
+  // The chip shows each DJ's genre, never its prompt, and switches the room DJ.
+  const djMenu = hostPage.getByLabel('Room DJ')
+  assert.deepEqual(await djMenu.locator('option').allInnerTexts(), [
+    'Steel DJ · Electronic / Pop',
+    'Roxy · indie dance',
+    'Luna · downtempo',
+    'Frankie · disco',
+  ])
+  await djMenu.selectOption('Luna')
+  await hostPage.getByText('Room DJ set to Luna.').waitFor()
+  await roomDjIs(hostPage, 'Luna')
+  await djMenu.selectOption('Steel DJ')
+  await hostPage.getByText('Room DJ set to Steel DJ.').waitFor()
+  await roomDjIs(hostPage, 'Steel DJ')
   assert.equal(await hostPage.getByRole('button', { name: 'Luna', exact: true }).count(), 0)
   assert.equal(await hostPage.getByRole('button', { name: 'Frankie', exact: true }).count(), 0)
 
@@ -1018,10 +1035,7 @@ try {
   assert.equal((await (await resume).json()).id, initialRoom.id)
   await expectCover(hostPage, redCover)
   assert.equal(playRequests, 1, 'recovering the room with its opener does not start audio')
-  await hostPage
-    .locator('.hero .eyebrow')
-    .getByText(/Steel DJ/)
-    .waitFor()
+  await roomDjIs(hostPage, 'Steel DJ')
 
   // Request suggestion picks only in the room DJ's genre (Steel DJ: Electronic
   // / Pop): no chat history, listening evidence or room history.
@@ -1177,7 +1191,9 @@ try {
   await expectCover(guestPage, nightCover)
   assert.deepEqual(guestOpens, [], 'an admitted guest must never open an owner room or SDK')
   // Issue #139: the guest sees the room hosted by the custom DJ.
-  await guestPage.getByText(/Host selection · Steel DJ/).waitFor()
+  // Guests see the DJ and its genre on the chip, but cannot switch DJ.
+  await guestPage.locator('.dj-chip').getByText('Steel DJ · Electronic / Pop').waitFor()
+  assert.equal(await guestPage.getByLabel('Room DJ').count(), 0)
   await guestPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
   assert.equal(await guestPage.getByRole('button', { name: 'Request suggestion' }).count(), 0)
   assert.equal(await guestPage.getByRole('button', { name: 'Next ↠' }).count(), 0)

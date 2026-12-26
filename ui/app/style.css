@@ -357,6 +357,41 @@ nav button.soon:first-of-type {
   min-width: 0;
   flex: 1;
 }
+/* The room's DJ and genre, under the eyebrow; a menu for the host. */
+.dj-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  margin: 6px 0 2px;
+  padding: 5px 12px;
+  border: 1px solid rgb(255 255 255 / 30%);
+  border-radius: 999px;
+  background: rgb(0 0 0 / 22%);
+  color: #fff;
+  font-size: 14px;
+}
+.dj-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dj-chip select {
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dj-chip select option {
+  color: #1b1020;
+}
+.dj-chip:focus-within {
+  outline: 2px solid var(--amber, #f5b942);
+  outline-offset: 2px;
+}
 .art {
   position: relative;
   overflow: hidden;
