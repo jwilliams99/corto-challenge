@@ -14,6 +14,15 @@ export function needsDjTopUp(
   if (guest || !room) return false
   return room.requests.length < (room.queueDepth ?? DEFAULT_DJ_QUEUE_DEPTH)
 }
+// The searching row's text: how many more songs the DJ needs to fill the
+// queue (at least one, since a search is running).
+export function djSearchLabel(
+  dj: string,
+  room: { requests: readonly string[]; queueDepth?: number },
+): string {
+  const wanted = Math.max(1, (room.queueDepth ?? DEFAULT_DJ_QUEUE_DEPTH) - room.requests.length)
+  return `${dj} is looking for ${wanted} more ${wanted === 1 ? 'song' : 'songs'}`
+}
 type Genre = (typeof rotationGenres)[number]
 export type RotationMemory = { genre: Genre; offset: number }
 

@@ -181,7 +181,6 @@ nav,
 .controls,
 .heading,
 .presets,
-.invite,
 .account-actions {
   display: flex;
   align-items: center;
@@ -281,14 +280,6 @@ nav button.soon:first-of-type {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.invite {
-  gap: 10px;
-  margin: 0 0 16px;
-}
-.invite input {
-  flex: 1;
-  min-width: 0;
 }
 
 /* Room layout: hero and queue on the left, chat on the right */
@@ -637,6 +628,34 @@ nav button.soon:first-of-type {
 }
 .searching-art em:nth-child(3) {
   animation-delay: -0.6s;
+}
+/* The label sits on one line with its three dots, which pulse in turn. */
+.track.dj-searching .searching-label {
+  display: block;
+  flex: none;
+}
+.track.dj-searching .searching-dots {
+  display: inline;
+}
+.searching-dots i {
+  font-style: normal;
+  animation: searching-dot 1.2s ease-in-out infinite;
+}
+.searching-dots i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.searching-dots i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+@keyframes searching-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.2;
+  }
+  40% {
+    opacity: 1;
+  }
 }
 @keyframes dj-searching {
   0%,

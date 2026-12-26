@@ -50,6 +50,7 @@ import { playDjVoice, stopDjVoice } from './dj-voice'
 import {
   DJ_SEARCH_INDICATOR_DELAY_MS,
   DJ_TOP_UP_RETRY_MS,
+  djSearchLabel,
   type RotationMemory,
   needsDjTopUp,
   rotation,
@@ -1028,11 +1029,12 @@ export default function Home() {
         link = { url: location.origin + '/#invite=' + token, expiresAt }
         setInvitation(link)
       }
+      // The link shows in the status bar, the one place messages appear.
       try {
         await navigator.clipboard.writeText(link.url)
-        tell('Invite link copied.')
+        tell(`Invite link copied: ${link.url}`)
       } catch {
-        tell('Select the link below to share it.')
+        tell(`Copy this invite link: ${link.url}`)
       }
     } catch {
       tell('Could not create an invitation. Please try again.')
@@ -1601,16 +1603,6 @@ export default function Home() {
       <div role="status" className="message">
         {message}
       </div>
-      {invitation && (
-        <div className="invite">
-          <input
-            aria-label="Invite link"
-            value={invitation.url}
-            onFocus={(e) => e.target.select()}
-            readOnly
-          />
-        </div>
-      )}
       {tab === 'profile' ? (
         <section className="profile-page">
           <div className="profile-head">
@@ -2472,7 +2464,14 @@ export default function Home() {
                     <em />
                   </i>
                   <span>
-                    {party.dj} is looking for more music…
+                    <span className="searching-label">
+                      {djSearchLabel(party.dj, party)}
+                      <span className="searching-dots" aria-hidden="true">
+                        <i>.</i>
+                        <i>.</i>
+                        <i>.</i>
+                      </span>
+                    </span>
                     {party.djGenre ? <small>{party.djGenre}</small> : null}
                   </span>
                 </div>

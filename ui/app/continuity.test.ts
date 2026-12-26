@@ -1,6 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DJ_TOP_UP_RETRY_MS, needsDjTopUp, trackCompletion, rotation } from './continuity.ts'
+import {
+  DJ_TOP_UP_RETRY_MS,
+  djSearchLabel,
+  needsDjTopUp,
+  trackCompletion,
+  rotation,
+} from './continuity.ts'
 
 test('only a natural SDK completion advances once, never a pause or another track', () => {
   const end = trackCompletion('uri')
@@ -50,4 +56,16 @@ test('the DJ tops up whenever the host has the room open, until the queue holds 
   assert.equal(needsDjTopUp(room(0), true), false)
   assert.equal(needsDjTopUp(undefined, false), false)
   assert.ok(DJ_TOP_UP_RETRY_MS > 0)
+})
+
+test('the searching row says how many more songs the DJ is looking for', () => {
+  const room = (requests: number, queueDepth?: number) => ({
+    requests: Array.from({ length: requests }, (_, i) => `sp-${i}`),
+    queueDepth,
+  })
+  assert.equal(djSearchLabel('Steel DJ', room(2)), 'Steel DJ is looking for 3 more songs')
+  assert.equal(djSearchLabel('Steel DJ', room(4)), 'Steel DJ is looking for 1 more song')
+  assert.equal(djSearchLabel('Luna', room(1, 3)), 'Luna is looking for 2 more songs')
+  // Never zero or negative while a search is running.
+  assert.equal(djSearchLabel('Luna', room(7, 5)), 'Luna is looking for 1 more song')
 })

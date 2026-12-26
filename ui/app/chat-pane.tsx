@@ -22,7 +22,15 @@ import { parseDjText, type DjSpan } from './dj-text'
 // A DJ message laid out for reading: paragraphs, lists and bold, all as text.
 function DjText({ text }: { text: string }) {
   const line = (spans: DjSpan[]) =>
-    spans.map((span, i) => (span.bold ? <strong key={i}>{span.text}</strong> : span.text))
+    spans.map((span, i) =>
+      span.bold ? (
+        <strong key={i}>{span.text}</strong>
+      ) : span.italic ? (
+        <em key={i}>{span.text}</em>
+      ) : (
+        span.text
+      ),
+    )
   return (
     <div className="chat-text dj-text">
       {parseDjText(text).map((block, i) =>

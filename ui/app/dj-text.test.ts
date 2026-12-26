@@ -47,3 +47,20 @@ test('**bold** becomes emphasis and nothing is ever treated as HTML', () => {
   ])
   assert.deepEqual(parseDjText('  \n\n '), [])
 })
+
+test('*single asterisks* become italics, as for an album title', () => {
+  assert.deepEqual(parseDjText('Off their album *What Separates Me from You*. **Huge**.'), [
+    {
+      kind: 'p',
+      spans: [
+        { text: 'Off their album ' },
+        { text: 'What Separates Me from You', italic: true },
+        { text: '. ' },
+        { text: 'Huge', bold: true },
+        { text: '.' },
+      ],
+    },
+  ])
+  // A lone asterisk is left as it is.
+  assert.deepEqual(parseDjText('5 * 3 riffs'), [{ kind: 'p', spans: [{ text: '5 * 3 riffs' }] }])
+})

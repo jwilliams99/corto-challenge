@@ -340,6 +340,13 @@ const apiFetcher = async (input, init) => {
   throw new Error('unexpected api fetch ' + url)
 }
 
+// The invite link, as shown in the status bar after "Invite friends".
+async function inviteFromStatus(page) {
+  const bar = page.locator('.message')
+  await bar.getByText(/^(Invite link copied|Copy this invite link): https?:\/\//).waitFor()
+  return (await bar.innerText()).match(/https?:\/\/\S+/)[0]
+}
+
 // The room DJ shown in the host's DJ chip.
 async function roomDjIs(page, name) {
   await page.waitForFunction(
@@ -1027,7 +1034,7 @@ try {
   await hostPage.getByRole('button', { name: '■ Stop' }).click()
   await hostPage.getByRole('button', { name: '▶ Play' }).waitFor()
   await expectCover(hostPage, redCover)
-  assert.equal(await hostPage.getByLabel('Invite link').count(), 0)
+  assert.equal(await hostPage.locator('.invite').count(), 0)
   const resume = hostPage.waitForResponse(
     (res) => res.request().method() === 'PUT' && res.url() === `${base}/api/party`,
   )
@@ -1159,7 +1166,10 @@ try {
   assert.equal(await hostPage.getByRole('button', { name: 'Find another connection' }).count(), 0)
 
   await hostPage.getByRole('button', { name: /Copy invite|Invite friends/ }).click()
-  const inviteValue = await hostPage.locator('.invite input').inputValue()
+  // The invite link shows in the one status bar; no second bar appears.
+  const inviteValue = await inviteFromStatus(hostPage)
+  assert.equal(await hostPage.locator('.invite').count(), 0, 'no separate invite bar')
+  assert.equal(await hostPage.locator('[role="status"].message').count(), 1)
   const invite = new URL(inviteValue).hash.replace(/^#invite=/, '')
   assert.match(invite, /^[\w-]{32}$/)
 
@@ -1386,7 +1396,13 @@ try {
     await route.continue()
   })
   const searchingRow = hostPage.locator('.queue .track.dj-searching')
-  await searchingRow.getByText('Steel DJ is looking for more music…').waitFor({ timeout: 8000 })
+  await searchingRow.waitFor({ timeout: 8000 })
+  // It says how many more songs fill the queue (five by default).
+  const queuedSongs = await hostPage.locator('.queue .track:not(.dj-searching)').count()
+  const wanted = 5 - queuedSongs
+  await searchingRow
+    .getByText(`Steel DJ is looking for ${wanted} more ${wanted === 1 ? 'song' : 'songs'}`)
+    .waitFor()
   assert.equal(
     await hostPage.locator('.queue .track').last().getAttribute('class'),
     'track dj-searching',
@@ -1575,7 +1591,7 @@ try {
   )
   await hostPage.getByRole('button', { name: /Invite friends/ }).click()
   const waitingGuest = await guestContext.newPage()
-  await waitingGuest.goto(await hostPage.getByLabel('Invite link').inputValue())
+  await waitingGuest.goto(await inviteFromStatus(hostPage))
   await waitingGuest.getByRole('tab', { name: /^Coming up/ }).click() // phone layout
   await waitingGuest.locator('.queue .track').getByText('Red Lights').waitFor()
   assert.ok(await waitingGuest.getByRole('button', { name: '▶ Play' }).isDisabled())

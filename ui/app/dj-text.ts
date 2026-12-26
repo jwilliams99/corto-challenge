@@ -1,9 +1,9 @@
 // Formats a DJ chat message for easy reading: paragraphs at line breaks,
 // lists from dash, star, bullet or numbered lines (and from a run of inline
-// " • " bullets), and **bold** emphasis. The result is plain data rendered as
+// " • " bullets), **bold** and *italic* emphasis. The result is plain data rendered as
 // React text, so nothing in a message is ever treated as HTML.
 
-export type DjSpan = { text: string; bold?: true }
+export type DjSpan = { text: string; bold?: true; italic?: true }
 export type DjBlock = { kind: 'p'; spans: DjSpan[] } | { kind: 'ul' | 'ol'; items: DjSpan[][] }
 
 const BULLET = /^\s*[-*•]\s+(.*)$/
@@ -12,11 +12,14 @@ const INLINE_BULLET = /\s+•\s+/
 
 function spans(text: string): DjSpan[] {
   const out: DjSpan[] = []
-  const pattern = /\*\*(.+?)\*\*/g
+  // **bold** first, then *italic* (not across spaces at its edges).
+  const pattern = /\*\*(.+?)\*\*|\*(\S(?:[^*]*\S)?)\*/g
   let last = 0
   for (const match of text.matchAll(pattern)) {
     if (match.index > last) out.push({ text: text.slice(last, match.index) })
-    out.push({ text: match[1], bold: true })
+    out.push(
+      match[1] !== undefined ? { text: match[1], bold: true } : { text: match[2], italic: true },
+    )
     last = match.index + match[0].length
   }
   if (last < text.length) out.push({ text: text.slice(last) })
