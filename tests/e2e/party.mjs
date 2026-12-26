@@ -1402,6 +1402,13 @@ try {
   const djList = guestPage.locator('.chat-message-dj .dj-text ul').last()
   await djList.getByText('"Hold Fast" – Harbour Lights').waitFor()
   assert.equal(await djList.getByRole('button').count(), 1, 'only the song gets a + button')
+  // The + is the song's bullet, at the start of its line.
+  assert.equal(
+    await djList
+      .locator('li', { hasText: 'Hold Fast' })
+      .evaluate((li) => li.firstElementChild?.getAttribute('aria-label')),
+    'Add Hold Fast to the queue',
+  )
   await hostPage
     .locator('.dj-text')
     .getByRole('button', { name: 'Add Hold Fast to the queue' })
@@ -1468,6 +1475,22 @@ try {
   await hostPage.unroute(rotationUrl)
   releaseSearch()
   await searchingRow.waitFor({ state: 'detached', timeout: 5000 })
+
+  // When Spotify rate-limits the app, the status bar says until when.
+  await hostPage.route(
+    rotationUrl,
+    (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Spotify is busy.', retryAfterMs: 1000 }),
+      }),
+    { times: 1 },
+  )
+  await hostPage
+    .locator('.message')
+    .getByText(/^Spotify is rate-limiting Encore until \d{1,2}:\d{2}:\d{2} (am|pm)\.$/)
+    .waitFor({ timeout: 10000 })
 
   // A queued listener request takes precedence. After natural completion the
   // next DJ pick should already be queued while the new song is still playing.

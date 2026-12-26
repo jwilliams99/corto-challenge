@@ -1,3 +1,4 @@
+import { resetSpotifyRateLimitForTesting } from './providers/rate-limit.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { MAX_CUSTOM_DJS_PER_ACCOUNT } from '@encore/contracts'
@@ -3798,4 +3799,42 @@ test("guests see the room DJ's genre, never its prompt, and it follows a DJ swit
   assert.equal(switched.status, 200)
   assert.equal((await switched.json()).djGenre, 'downtempo')
   assert.equal((await asGuest()).djGenre, 'downtempo')
+})
+
+test('when Spotify rate-limits the app, the DJ waits as told instead of retrying', async (t) => {
+  t.after(resetSpotifyRateLimitForTesting)
+  let spotifyCalls = 0
+  const stack = setup({
+    handler: async (url) => {
+      if (url.startsWith('https://api.spotify.com/v1/search')) {
+        spotifyCalls += 1
+        return new Response('{"error":{"status":429}}', {
+          status: 429,
+          headers: { 'retry-after': '20' },
+        })
+      }
+      throw new Error('unexpected fetch ' + url)
+    },
+  })
+  const { post, host } = await blastBeatsRoom(stack, 'rate-limit-host')
+  const topUp = await post('/api/party/rotation', { genre: 'metalcore', offset: 0 })
+  assert.equal(topUp.status, 503)
+  const body = await topUp.json()
+  assert.equal(body.retryAfterMs, 20_000)
+  assert.match(body.error, /Spotify is busy/)
+  assert.equal(topUp.headers.get('retry-after'), '20')
+  // While paused, the DJ does not ask Spotify again: not for a top-up, a
+  // suggestion, or a listener's + lookup (which says busy, not "not found").
+  assert.equal((await post('/api/party/rotation', { genre: 'metalcore', offset: 0 })).status, 503)
+  assert.equal((await post('/api/party/recommendation', {})).status, 503)
+  const lookup = await stack.api(
+    makeRequest('/api/spotify/resolve', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      body: { title: 'Sound of Truth', artist: 'As I Lay Dying' },
+    }),
+  )
+  assert.equal(lookup.status, 503)
+  assert.match((await lookup.json()).error, /Spotify is busy/)
+  assert.equal(spotifyCalls, 1)
 })

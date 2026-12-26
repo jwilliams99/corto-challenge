@@ -1,3 +1,4 @@
+import { SpotifyRateLimitError, spotifyFetch } from './rate-limit.ts'
 import { z } from 'zod'
 import {
   MAX_LISTENING_TEXT_LENGTH,
@@ -65,10 +66,14 @@ export async function spotifyRecent(
   accessToken: string,
   fetcher: typeof fetch = fetch,
 ): Promise<ListeningItem[]> {
-  const response = await fetcher(`${spotifyApi()}/v1/me/player/recently-played?limit=20`, {
-    headers: { authorization: `Bearer ${accessToken}` },
-    signal: AbortSignal.timeout(providerTimeoutMs()),
-  })
+  const response = await spotifyFetch(
+    `${spotifyApi()}/v1/me/player/recently-played?limit=20`,
+    {
+      headers: { authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(providerTimeoutMs()),
+    },
+    fetcher,
+  )
   if (!response.ok) throw new Error('Spotify listening request failed')
   const parsed = spotifyRecentSchema.parse(await response.json())
   // Dedupe by track + play time so repeat plays at distinct timestamps survive.
@@ -158,10 +163,14 @@ export async function resolveSpotifyTrack(
 ): Promise<ResolvedSpotifyTrack | null> {
   const search = async (q: string) => {
     const query = encodeURIComponent(q)
-    const response = await fetcher(`${spotifyApi()}/v1/search?q=${query}&type=track&limit=5`, {
-      headers: { authorization: `Bearer ${accessToken}` },
-      signal: AbortSignal.timeout(providerTimeoutMs()),
-    })
+    const response = await spotifyFetch(
+      `${spotifyApi()}/v1/search?q=${query}&type=track&limit=5`,
+      {
+        headers: { authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(providerTimeoutMs()),
+      },
+      fetcher,
+    )
     if (!response.ok) {
       const errorBody = await response.text().catch(() => '')
       console.error(
@@ -214,6 +223,8 @@ export async function resolveSpotifyTrack(
       albumArtUrl: albumArt(item),
     }
   } catch (err) {
+    // A rate limit is not "no such song": callers say Spotify is busy.
+    if (err instanceof SpotifyRateLimitError) throw err
     console.error('Spotify track resolve error:', err)
     return null
   }
@@ -275,9 +286,10 @@ export async function spotifyPlaylists(
     if (response.status === 403) throw new SpotifyInsufficientScopeError()
     if (!response.ok) throw new Error('Spotify playlists request failed')
   }
-  const playlistsResponse = await fetcher(
+  const playlistsResponse = await spotifyFetch(
     `${spotifyApi()}/v1/me/playlists?limit=${maxSyncedPlaylists}`,
     { headers, signal: AbortSignal.timeout(providerTimeoutMs()) },
+    fetcher,
   )
   guard(playlistsResponse)
   const page = spotifyPlaylistsPageSchema.parse(await playlistsResponse.json())
@@ -289,9 +301,10 @@ export async function spotifyPlaylists(
   for (const item of page.items) {
     if (seen.has(item.id)) continue
     seen.add(item.id)
-    const tracksResponse = await fetcher(
+    const tracksResponse = await spotifyFetch(
       `${spotifyApi()}/v1/playlists/${encodeURIComponent(item.id)}/tracks?limit=${maxTracksPerPlaylist}&fields=${fields}`,
       { headers, signal: AbortSignal.timeout(providerTimeoutMs()) },
+      fetcher,
     )
     guard(tracksResponse)
     const tracksPage = spotifyPlaylistTracksSchema.parse(await tracksResponse.json())
@@ -389,10 +402,14 @@ export async function searchRotation(
     limit: '5',
     offset: String(offset),
   })
-  const response = await fetcher(`${spotifyApi()}/v1/search?` + params, {
-    headers: { authorization: 'Bearer ' + accessToken },
-    signal: AbortSignal.timeout(providerTimeoutMs()),
-  })
+  const response = await spotifyFetch(
+    `${spotifyApi()}/v1/search?` + params,
+    {
+      headers: { authorization: 'Bearer ' + accessToken },
+      signal: AbortSignal.timeout(providerTimeoutMs()),
+    },
+    fetcher,
+  )
   if (!response.ok) throw new Error('Genre search unavailable')
   const result = spotifySearchSchema.parse(await response.json())
   const hit = result.tracks.items.find(

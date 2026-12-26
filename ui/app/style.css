@@ -815,13 +815,19 @@ p.chat-text {
 .dj-text li + li {
   margin-top: 3px;
 }
-/* The + beside a song in a DJ list adds it to Coming up. */
+/* A song in a DJ list has a + for its bullet, which adds it to Coming up. */
+.dj-text li.song-item {
+  list-style: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-left: -28px;
+}
 .dj-text li .song-add {
-  display: inline-grid;
-  width: 26px;
-  height: 26px;
-  margin-left: 8px;
-  vertical-align: middle;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
 }
 .dj-text li .song-add svg {
   width: 15px;
@@ -1638,4 +1644,9 @@ p.chat-text {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+/* At the start of a line, the + opens its tooltip to the right. */
+.dj-text .song-add[data-tip]::after {
+  right: auto;
+  left: calc(100% + 8px);
 }

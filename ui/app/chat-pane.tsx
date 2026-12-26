@@ -18,6 +18,7 @@ import {
   type ChatConnectionStatus,
 } from './chat'
 import { addRequest, type RoomApiCall } from './transport'
+import { spotifyLimitMessage } from './logic'
 import { listItemSong, parseDjText, type DjListSong, type DjSpan } from './dj-text'
 
 // A DJ message laid out for reading: paragraphs, lists and bold, all as text.
@@ -39,8 +40,7 @@ function DjText({ text, onAdd }: { text: string; onAdd?: (song: DjListSong) => P
     const song = onAdd ? listItemSong(spans) : null
     const state = added[key]
     return (
-      <li key={key}>
-        {line(spans)}
+      <li key={key} className={song ? 'song-item' : undefined}>
         {song && (
           <button
             type="button"
@@ -66,6 +66,7 @@ function DjText({ text, onAdd }: { text: string; onAdd?: (song: DjListSong) => P
             </svg>
           </button>
         )}
+        <span>{line(spans)}</span>
       </li>
     )
   }
@@ -263,7 +264,10 @@ export function ChatPane({
       onStatus?.(`Added ${named} to Coming up.`)
       return true
     } catch (err) {
-      onStatus?.((err as Error).message || `Couldn't add ${named}.`)
+      const { retryAfterMs, message } = err as Error & { retryAfterMs?: number }
+      onStatus?.(
+        retryAfterMs ? spotifyLimitMessage(retryAfterMs) : message || `Couldn't add ${named}.`,
+      )
       return false
     }
   }

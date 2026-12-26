@@ -69,6 +69,7 @@ import {
   formatDiscoveryPosture,
   resolveNextRoomDj,
   roomDjOptions,
+  spotifyLimitMessage,
   listenbrainzMessage,
   nextTrack,
   recommendationEvidenceLabel,
@@ -116,9 +117,14 @@ async function call<T>(
   if (body) headers['content-type'] = 'application/json'
   const res = await fetch('/api/' + path, { method, headers, body: body && JSON.stringify(body) })
   if (!res.ok) {
-    const data = (await res.json().catch(() => null)) as { error?: string } | null
+    const data = (await res.json().catch(() => null)) as {
+      error?: string
+      retryAfterMs?: number
+    } | null
     throw Object.assign(new Error(data?.error || 'Room or resource unavailable'), {
       status: res.status,
+      // Set when Spotify is rate-limiting the app: how long to wait.
+      retryAfterMs: data?.retryAfterMs,
     })
   }
   return res.json()
@@ -624,8 +630,8 @@ export default function Home() {
     }, DJ_SEARCH_INDICATOR_DELAY_MS)
     const active = () =>
       !cancelled && partyRef.current?.revision === room.revision && partyRef.current.id === room.id
-    const retryLater = () => {
-      retry = setTimeout(() => setTopUpAttempt((n) => n + 1), DJ_TOP_UP_RETRY_MS)
+    const retryLater = (waitMs = DJ_TOP_UP_RETRY_MS) => {
+      retry = setTimeout(() => setTopUpAttempt((n) => n + 1), Math.max(DJ_TOP_UP_RETRY_MS, waitMs))
     }
     const prepare = async () => {
       const pick = rotation(style, cursors.current.get(preferenceKey))
@@ -649,10 +655,16 @@ export default function Home() {
         retryLater()
       }
     }
-    preparing.current = prepare().catch(() => {
+    preparing.current = prepare().catch((err: { retryAfterMs?: number }) => {
       if (!active()) return
       clearTimeout(showSearching)
       setDjSearching(false)
+      // Spotify is rate-limiting the app: wait as long as it asks.
+      if (err.retryAfterMs) {
+        tell(spotifyLimitMessage(err.retryAfterMs))
+        retryLater(err.retryAfterMs)
+        return
+      }
       setRotationStatus('Could not prepare the next song. Check the queue.')
       retryLater()
     })

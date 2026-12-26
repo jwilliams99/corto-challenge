@@ -64,6 +64,7 @@ import {
   spotifyPlaylists,
   spotifyRecent,
 } from './providers/index.ts'
+import { SpotifyRateLimitError, spotifyFetch, spotifyRetryAfterMs } from './providers/rate-limit.ts'
 import {
   type ListeningItemRepository,
   InMemoryListeningItemRepository,
@@ -357,6 +358,13 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     loadBlocklist({ mutedTrackRepo, mutedArtistRepo }, accountId, at)
   // The room DJ's style, worked out on the server (a custom DJ's own style,
   // otherwise the preset's): proactive picks never trust the browser's genre.
+  // Spotify is rate-limiting the app: 503 with how long to wait, so the page
+  // waits that long instead of retrying straight away.
+  const spotifyBusy = (err: SpotifyRateLimitError) =>
+    Response.json(
+      { error: err.message, retryAfterMs: err.retryAfterMs },
+      { status: 503, headers: { 'retry-after': String(Math.ceil(err.retryAfterMs / 1000)) } },
+    )
   const djStyleFor = async (ownerId: string, dj: string): Promise<string> => {
     try {
       const custom = (await djRepo.listByAccount(ownerId)).find((d) => d.name === dj || d.id === dj)
@@ -376,6 +384,10 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     offset: number,
     at: number,
   ): Promise<ProactiveResult> => {
+    // While Spotify is rate-limiting the app, every pick would need Spotify,
+    // so say so straight away rather than waiting on the AI first.
+    const paused = spotifyRetryAfterMs()
+    if (paused > 0) throw new SpotifyRateLimitError(paused)
     const blocklist = await blocklistFor(room.ownerId, at)
     const allowed = (track: { id: string; artist: string }) => !blocklist.blocks(track)
     const queued = await queueRepo.getRequests(room.id, room.dj)
@@ -406,7 +418,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     let result
     try {
       result = await searchRotation(token, genre, offset, excluded, fetcher, allowed)
-    } catch {
+    } catch (err) {
+      if (err instanceof SpotifyRateLimitError) throw err
       throw new Error('Genre search unavailable')
     }
     return {
@@ -896,13 +909,18 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       }
       const accessToken = await auth.accessToken(req)
       if (!accessToken) return error(502, 'Spotify access unavailable')
-      const track = await resolveSpotifyTrack(
-        accessToken,
-        parsed.data.title,
-        parsed.data.artist,
-        fetcher,
-      )
-      return Response.json({ track })
+      try {
+        const track = await resolveSpotifyTrack(
+          accessToken,
+          parsed.data.title,
+          parsed.data.artist,
+          fetcher,
+        )
+        return Response.json({ track })
+      } catch (err) {
+        if (err instanceof SpotifyRateLimitError) return spotifyBusy(err)
+        throw err
+      }
     }
     // MU0b: session-authenticated exchange that feeds the Web Playback SDK. The strict
     // shared contract keeps the response data-minimal: only the short-lived access token.
@@ -986,12 +1004,13 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         const accessToken = await auth.accessToken(req)
         if (!accessToken) return error(502, 'Spotify access unavailable')
         try {
-          const spotifyRes = await fetcher(
+          const spotifyRes = await spotifyFetch(
             `${config().providers.spotifyApiBase}/v1/me/tracks?limit=50`,
             {
               headers: { authorization: `Bearer ${accessToken}` },
               signal: AbortSignal.timeout(config().providers.timeoutMs),
             },
+            fetcher,
           )
           if (!spotifyRes.ok) return error(502, 'Failed to fetch Spotify liked songs')
           const data = (await spotifyRes.json()) as {
@@ -1014,7 +1033,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
             .filter((t) => !!t.providerTrackId && !!t.title)
           const synced = await likedSongRepo.upsertBatch(account.id, tracks)
           return Response.json({ synced })
-        } catch {
+        } catch (err) {
+          if (err instanceof SpotifyRateLimitError) return spotifyBusy(err)
           return error(502, 'Failed to fetch Spotify liked songs')
         }
       }
@@ -1386,6 +1406,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           ? await demoPick(room, now)
           : await proactivePick(room, req, input.data.offset, now)
       } catch (err) {
+        if (err instanceof SpotifyRateLimitError) return spotifyBusy(err)
         return error(502, (err as Error).message || 'Genre search unavailable')
       }
       const pick = result.pick
@@ -1589,7 +1610,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         result = isDemoAccount(account)
           ? await demoPick(room, now)
           : await proactivePick(room, req, 0, now)
-      } catch {
+      } catch (err) {
+        if (err instanceof SpotifyRateLimitError) return spotifyBusy(err)
         return error(502, 'The DJ could not reach Spotify. Try again shortly.')
       }
       const pick = result.pick

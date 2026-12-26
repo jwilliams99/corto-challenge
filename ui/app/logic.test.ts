@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import type { ConnectionStatus, RoomTrack, PlaylistTrack } from '@encore/contracts'
 import { MAX_CUSTOM_DJS_PER_ACCOUNT, roomTrackSchema } from '@encore/contracts'
 import {
+  spotifyLimitMessage,
   roomDjOptions,
   authMessage,
   connectedMessage,
@@ -240,4 +241,17 @@ test('the room DJ menu lists custom DJs then presets, each with its genre', () =
   ])
   // A DJ that has no style (for example, deleted) shows no genre.
   assert.deepEqual(roomDjOptions([{ name: 'Blank', style: '  ' }])[0], { name: 'Blank', genre: '' })
+})
+
+test('the rate-limit message gives the clock time Spotify will accept calls again', () => {
+  const now = new Date(2026, 11, 26, 18, 30, 0)
+  assert.equal(
+    spotifyLimitMessage(12 * 60_000, now),
+    'Spotify is rate-limiting Encore until 6:42 pm.',
+  )
+  // Under two minutes away, the seconds matter.
+  assert.equal(
+    spotifyLimitMessage(45_000, now),
+    'Spotify is rate-limiting Encore until 6:30:45 pm.',
+  )
 })

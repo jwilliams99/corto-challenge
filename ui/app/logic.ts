@@ -141,3 +141,15 @@ export function dedupeRecentTracks(items: readonly ListeningItem[]): ListeningIt
 export function primaryArtist(credit: string): string {
   return credit.split(',')[0].trim()
 }
+
+// Spotify is rate-limiting the app: the status bar says until when, as a
+// clock time (with seconds when it is under two minutes away).
+export function spotifyLimitMessage(retryAfterMs: number, now = new Date()): string {
+  const until = new Date(now.getTime() + retryAfterMs)
+  const time = until.toLocaleTimeString('en-AU', {
+    hour: 'numeric',
+    minute: '2-digit',
+    ...(retryAfterMs < 120_000 ? { second: '2-digit' as const } : {}),
+  })
+  return `Spotify is rate-limiting Encore until ${time}.`
+}

@@ -1,6 +1,10 @@
-import { test } from 'node:test'
+import { afterEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { json } from '../test-utils.ts'
+import { SpotifyRateLimitError, resetSpotifyRateLimitForTesting } from './rate-limit.ts'
+
+// A faked 429 pauses Spotify calls app-wide; never let it reach the next test.
+afterEach(resetSpotifyRateLimitForTesting)
 import { MAX_SYNCED_PLAYLISTS, MAX_TRACKS_PER_PLAYLIST } from '@encore/contracts'
 import {
   isPlayableRoomTrack,
@@ -77,10 +81,14 @@ test('spotifyRecent maps, trims and deduplicates recent tracks', async () => {
 test('spotifyRecent returns empty list and throws on provider failures or malformed data', async () => {
   const empty = (async () => json({ items: [] })) as typeof fetch
   assert.deepEqual(await spotifyRecent('token', empty), [])
-  for (const status of [401, 403, 429, 500]) {
+  for (const status of [401, 403, 500]) {
     const failing = (async () => json({ error: 'provider' }, status)) as typeof fetch
     await assert.rejects(() => spotifyRecent('token', failing))
   }
+  // A 429 is Spotify's rate limit, reported as such.
+  const limited = (async () => json({ error: 'provider' }, 429)) as typeof fetch
+  await assert.rejects(() => spotifyRecent('token', limited), SpotifyRateLimitError)
+  resetSpotifyRateLimitForTesting()
   const malformed = (async () => json({ items: [{ track: { id: 'x' } }] })) as typeof fetch
   await assert.rejects(() => spotifyRecent('token', malformed))
   const timeout = (async () => {
@@ -379,13 +387,16 @@ test('spotifyPlaylists discriminates insufficient scope and fails honestly upstr
   }) as typeof fetch
   await assert.rejects(() => spotifyPlaylists('token', tracksScoped), SpotifyInsufficientScopeError)
 
-  for (const status of [401, 429, 500]) {
+  for (const status of [401, 500]) {
     const failing = (async () => json({ error: 'provider' }, status)) as typeof fetch
     await assert.rejects(
       () => spotifyPlaylists('token', failing),
       /Spotify playlists request failed/,
     )
   }
+  const limited = (async () => json({ error: 'provider' }, 429)) as typeof fetch
+  await assert.rejects(() => spotifyPlaylists('token', limited), SpotifyRateLimitError)
+  resetSpotifyRateLimitForTesting()
   const malformed = (async () => json({ items: [{ name: 'Missing ID' }] })) as typeof fetch
   await assert.rejects(() => spotifyPlaylists('token', malformed))
   const timeout = (async () => {
