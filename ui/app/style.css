@@ -815,6 +815,27 @@ p.chat-text {
 .dj-text li + li {
   margin-top: 3px;
 }
+/* The + beside a song in a DJ list adds it to Coming up. */
+.dj-text li .song-add {
+  display: inline-grid;
+  width: 26px;
+  height: 26px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+.dj-text li .song-add svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dj-text li .song-add:disabled {
+  color: var(--mint);
+  opacity: 1;
+}
 .dj-text strong {
   color: var(--amber);
 }

@@ -62,3 +62,24 @@ export function parseDjText(text: string): DjBlock[] {
   }
   return blocks
 }
+
+export type DjListSong = { title: string; artist: string }
+
+// "Song" – Artist, “Song” — Artist or "Song" by Artist: only a quoted title
+// counts, so people, bands and *albums* (italics) never look like songs. A
+// trailing "(2013)" or similar note after the artist is dropped.
+const LISTED_SONG = /^["“]([^"“”]{1,255})["”]\s*(?:[-–—]|by)\s+(.+?)(?:\s*\([^)]*\))?$/u
+
+export function listItemSong(spans: DjSpan[]): DjListSong | null {
+  if (spans.some((span) => span.italic)) return null
+  const match = LISTED_SONG.exec(
+    spans
+      .map((span) => span.text)
+      .join('')
+      .trim(),
+  )
+  if (!match) return null
+  const title = match[1].trim()
+  const artist = match[2].trim()
+  return title && artist && artist.length <= 255 ? { title, artist } : null
+}

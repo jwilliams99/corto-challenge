@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseDjText } from './dj-text.ts'
+import { listItemSong, parseDjText } from './dj-text.ts'
 
 test('DJ text splits into paragraphs at line breaks', () => {
   assert.deepEqual(parseDjText('First thought.\n\nSecond thought.\nThird line.'), [
@@ -63,4 +63,33 @@ test('*single asterisks* become italics, as for an album title', () => {
   ])
   // A lone asterisk is left as it is.
   assert.deepEqual(parseDjText('5 * 3 riffs'), [{ kind: 'p', spans: [{ text: '5 * 3 riffs' }] }])
+})
+
+test('a list item is a song only when written as "Song" – Artist or "Song" by Artist', () => {
+  const song = (text: string) => listItemSong([{ text }])
+  assert.deepEqual(song('"Sound of Truth" – As I Lay Dying'), {
+    title: 'Sound of Truth',
+    artist: 'As I Lay Dying',
+  })
+  assert.deepEqual(song('“Bring Me the Horizon” — Oli Sykes'), {
+    title: 'Bring Me the Horizon',
+    artist: 'Oli Sykes',
+  })
+  assert.deepEqual(song('"Chunk! No, Captain Chunk!" by Captain Chunk (2013)'), {
+    title: 'Chunk! No, Captain Chunk!',
+    artist: 'Captain Chunk',
+  })
+  assert.deepEqual(song('"Blackhole" - Lydia'), { title: 'Blackhole', artist: 'Lydia' })
+  // People, bands and albums are not songs.
+  assert.equal(song('Oli Sykes – Bring Me the Horizon'), null)
+  assert.equal(song('The Devil Wears Prada'), null)
+  assert.equal(listItemSong([{ text: 'What Separates Me from You', italic: true }]), null)
+  assert.equal(
+    listItemSong([
+      { text: 'What Separates Me from You', italic: true },
+      { text: ' – A Day to Remember' },
+    ]),
+    null,
+  )
+  assert.equal(song('"Unfinished – nobody'), null)
 })

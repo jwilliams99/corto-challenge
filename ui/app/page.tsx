@@ -2508,6 +2508,7 @@ export default function Home() {
             room={party}
             callApi={call}
             onPartyUpdated={applyRoom}
+            onStatus={tell}
             onAnnouncement={guest ? undefined : speakAnnouncement}
             isHost={!guest}
             toolbarEnd={

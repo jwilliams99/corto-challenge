@@ -251,6 +251,22 @@ const apiFetcher = async (input, init) => {
         },
       })
     }
+    if (q.includes('Hold Fast')) {
+      return json({
+        tracks: {
+          items: [
+            {
+              id: 'sp-hold-1',
+              uri: 'spotify:track:sp-hold-1',
+              name: 'Hold Fast',
+              artists: [{ name: 'Harbour Lights' }],
+              preview_url: null,
+              duration_ms: 199000,
+            },
+          ],
+        },
+      })
+    }
     if (q.includes('Open Highway')) {
       return json({
         tracks: {
@@ -298,6 +314,20 @@ const apiFetcher = async (input, init) => {
       const parsedBody = JSON.parse(modelBody)
       const userContent = parsedBody.messages?.find((m) => m.role === 'user')?.content ?? ''
       const systemContent = parsedBody.messages?.find((m) => m.role === 'system')?.content ?? ''
+      if (userContent.includes('list some songs')) {
+        return json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  reply:
+                    'Three for the road:\n- "Hold Fast" – Harbour Lights\n- *Night Atlas* (the album)\n- Harbour Lights live',
+                }),
+              },
+            },
+          ],
+        })
+      }
       if (
         systemContent.includes('Encore Platform Governance') ||
         userContent.includes('userMessage')
@@ -1364,6 +1394,30 @@ try {
   await hostPage.getByRole('button', { name: 'Queue suggestion' }).click()
   await hostPage.getByRole('button', { name: 'Queued' }).waitFor()
   await hostPage.locator('.queue').getByText('Sun Room').waitFor()
+
+  // 6b. Songs in a DJ list get a + that anyone can use; albums and other
+  // items do not. The guest's click adds the song as their request.
+  await guestPage.getByLabel('Chat message').fill('@Steel DJ list some songs')
+  await guestPage.getByRole('button', { name: 'Send' }).click()
+  const djList = guestPage.locator('.chat-message-dj .dj-text ul').last()
+  await djList.getByText('"Hold Fast" – Harbour Lights').waitFor()
+  assert.equal(await djList.getByRole('button').count(), 1, 'only the song gets a + button')
+  await hostPage
+    .locator('.dj-text')
+    .getByRole('button', { name: 'Add Hold Fast to the queue' })
+    .waitFor()
+  await djList.getByRole('button', { name: 'Add Hold Fast to the queue' }).click()
+  await djList.getByRole('button', { name: 'Added Hold Fast' }).waitFor()
+  await guestPage
+    .locator('.message')
+    .getByText('Added "Hold Fast" by Harbour Lights to Coming up.')
+    .waitFor()
+  await hostPage.locator('.queue').getByText('Hold Fast').waitFor()
+  // (A guest's request goes ahead of DJ picks; the host removes it so the
+  // rest of the journey keeps its running order.)
+  const holdFast = hostPage.locator('.queue .track', { hasText: 'Hold Fast' })
+  await holdFast.getByRole('button', { name: 'Remove' }).click()
+  await holdFast.waitFor({ state: 'detached' })
 
   // 7. Socket-drop recovery: guest socket drops, reconnects, history is replayed and deduplicated
   await guestPage.evaluate(() => {

@@ -6,6 +6,7 @@ import {
   type DjChatActionCard,
   type DjChatMessage,
   type Party,
+  type ResolvedSpotifyTrack,
 } from '@encore/contracts'
 import {
   ChatClient,
@@ -16,11 +17,13 @@ import {
   acceptRunningOrderAction,
   type ChatConnectionStatus,
 } from './chat'
-import type { RoomApiCall } from './transport'
-import { parseDjText, type DjSpan } from './dj-text'
+import { addRequest, type RoomApiCall } from './transport'
+import { listItemSong, parseDjText, type DjListSong, type DjSpan } from './dj-text'
 
 // A DJ message laid out for reading: paragraphs, lists and bold, all as text.
-function DjText({ text }: { text: string }) {
+// Songs in a DJ list get a + button that adds them to Coming up; onAdd says
+// whether it worked, and the button then shows a tick.
+function DjText({ text, onAdd }: { text: string; onAdd?: (song: DjListSong) => Promise<boolean> }) {
   const line = (spans: DjSpan[]) =>
     spans.map((span, i) =>
       span.bold ? (
@@ -31,23 +34,50 @@ function DjText({ text }: { text: string }) {
         span.text
       ),
     )
+  const [added, setAdded] = useState<Record<string, 'adding' | 'added'>>({})
+  const item = (spans: DjSpan[], key: string) => {
+    const song = onAdd ? listItemSong(spans) : null
+    const state = added[key]
+    return (
+      <li key={key}>
+        {line(spans)}
+        {song && (
+          <button
+            type="button"
+            className="icon-btn song-add"
+            aria-label={
+              state === 'added' ? `Added ${song.title}` : `Add ${song.title} to the queue`
+            }
+            data-tip={state === 'added' ? 'Added' : 'Add to queue'}
+            disabled={!!state}
+            onClick={async () => {
+              setAdded((a) => ({ ...a, [key]: 'adding' }))
+              const ok = await onAdd!(song)
+              setAdded((a) => {
+                const next = { ...a }
+                if (ok) next[key] = 'added'
+                else delete next[key]
+                return next
+              })
+            }}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d={state === 'added' ? 'M5 12l5 5 9-10' : 'M12 5v14M5 12h14'} />
+            </svg>
+          </button>
+        )}
+      </li>
+    )
+  }
   return (
     <div className="chat-text dj-text">
       {parseDjText(text).map((block, i) =>
         block.kind === 'p' ? (
           <p key={i}>{line(block.spans)}</p>
         ) : block.kind === 'ul' ? (
-          <ul key={i}>
-            {block.items.map((item, j) => (
-              <li key={j}>{line(item)}</li>
-            ))}
-          </ul>
+          <ul key={i}>{block.items.map((spans, j) => item(spans, `${i}:${j}`))}</ul>
         ) : (
-          <ol key={i}>
-            {block.items.map((item, j) => (
-              <li key={j}>{line(item)}</li>
-            ))}
-          </ol>
+          <ol key={i}>{block.items.map((spans, j) => item(spans, `${i}:${j}`))}</ol>
         ),
       )}
     </div>
@@ -67,6 +97,8 @@ export type ChatPaneProps = {
   // A DJ message shown only on this device, after the shared messages:
   // the DJ's suggested song with its Queue button (host only).
   localDjMessage?: ReactNode
+  // Shows a message in the page's one status bar.
+  onStatus?: (text: string) => void
 }
 
 function formatChatTime(createdAt: string): string {
@@ -114,6 +146,7 @@ export function ChatPane({
   isHost = false,
   toolbarEnd,
   localDjMessage,
+  onStatus,
 }: ChatPaneProps) {
   const { id: roomId, dj: djName } = room
   const [messages, setMessages] = useState<DjChatMessage[]>([])
@@ -206,6 +239,35 @@ export function ChatPane({
     inputRef.current?.focus()
   }
 
+  // A song from a DJ list: confirmed on Spotify, then added to the end of
+  // Coming up (the host's as a DJ pick, a guest's as their request).
+  const addListedSong = async (song: DjListSong): Promise<boolean> => {
+    const named = `"${song.title}" by ${song.artist}`
+    try {
+      const { track } = await callApi<{ track: ResolvedSpotifyTrack | null }>(
+        'spotify/resolve',
+        room.id,
+        song,
+      )
+      if (!track) {
+        onStatus?.(`Couldn't find ${named} on Spotify.`)
+        return false
+      }
+      const updated = await addRequest(
+        callApi,
+        room,
+        { ...track, provider: 'spotify' },
+        { djPick: isHost },
+      )
+      onPartyUpdated?.(updated)
+      onStatus?.(`Added ${named} to Coming up.`)
+      return true
+    } catch (err) {
+      onStatus?.((err as Error).message || `Couldn't add ${named}.`)
+      return false
+    }
+  }
+
   const handleActionCardClick = async (cardKey: string, card: DjChatActionCard) => {
     setCardStatusMap((prev) => ({ ...prev, [cardKey]: 'queuing' }))
     try {
@@ -260,7 +322,7 @@ export function ChatPane({
                   <time className="chat-time">{formatChatTime(msg.createdAt)}</time>
                 </div>
                 {msg.sender === 'dj' ? (
-                  <DjText text={msg.text} />
+                  <DjText text={msg.text} onAdd={addListedSong} />
                 ) : (
                   <p className="chat-text">{msg.text}</p>
                 )}

@@ -1141,3 +1141,9 @@ test('chat replies are asked for short paragraphs and one-per-line lists; other 
   const task = composeLayeredPrompt({ outputContract: '{"reply": "<one line>"}' }).systemPrompt
   assert.doesNotMatch(task, /short paragraphs/)
 })
+
+test('chat replies write songs as "Song" – Artist and albums in italics, so songs can be queued', () => {
+  const chat = composeLayeredPrompt({ djStyle: 'Metalcore' }).systemPrompt
+  assert.match(chat, /each song as "Song title" – Artist/)
+  assert.match(chat, /album titles in \*italics\*, never in quotes/)
+})
