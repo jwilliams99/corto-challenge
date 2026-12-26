@@ -77,9 +77,14 @@ test('direct requests clarify missing, unresolved and failed matches without a m
       return null
     },
   })
-  for (const text of ['play "Unknown"', 'play Missing by Band', 'play Failure by Band']) {
+  for (const [text, expected] of [
+    ['play "Unknown"', /artist/i],
+    // Not on Spotify: the DJ says conversationally that it can't find it.
+    ['play Missing by Band', /Missing by Band/],
+    ['play Failure by Band', /artist/i],
+  ] as const) {
     const reply = await engine.handleMessage({ ...request(text), humansPresent: 1 })
-    assert.match(reply?.text ?? '', /artist/i)
+    assert.match(reply?.text ?? '', expected)
     assert.equal(reply?.actionCard, undefined)
   }
 })

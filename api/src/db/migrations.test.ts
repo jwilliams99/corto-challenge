@@ -5,6 +5,7 @@ import {
   MAX_CHAT_MESSAGE_LENGTH,
   MAX_CUSTOM_DJ_PROMPT_LENGTH,
   MAX_CUSTOM_DJS_PER_ACCOUNT,
+  COVER_INTERVAL_MINUTES_CHOICES,
   createDjInputSchema,
   djChatMessageSchema,
   djNameSchema,
@@ -1071,6 +1072,40 @@ test('migration 0015 raises the custom DJ ceiling from 3 to 20 and refuses a los
     await testDb.migrate.up()
     await addDjs(4, 20)
     assert.equal((await testDb('custom_djs')).length, 20)
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
+
+test('migration 0016 adds a per-DJ cover interval limited to the offered choices', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0016_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+  const testDb = createDb({ ...createDbConfig(), searchPath: [schemaName] })
+  try {
+    for (let i = 0; i < 16; i++) await testDb.migrate.up()
+    await testDb('accounts').insert({ id: 'owner', name: 'Owner' })
+    await testDb('custom_djs').insert({
+      id: 'dj-1',
+      account_id: 'owner',
+      name: 'Punk',
+      style: 'Punk',
+    })
+    const [fresh] = await testDb('custom_djs').where({ id: 'dj-1' })
+    assert.equal(fresh.cover_interval_minutes, null, 'unset means the configured default')
+    for (const minutes of COVER_INTERVAL_MINUTES_CHOICES) {
+      await testDb('custom_djs').where({ id: 'dj-1' }).update({ cover_interval_minutes: minutes })
+    }
+    await assert.rejects(
+      testDb('custom_djs').where({ id: 'dj-1' }).update({ cover_interval_minutes: 20 }),
+      /custom_djs_cover_interval_minutes_check/,
+    )
+    await testDb.migrate.down()
+    assert.equal(await testDb.schema.hasColumn('custom_djs', 'cover_interval_minutes'), false)
+    await testDb.migrate.up()
+    assert.equal(await testDb.schema.hasColumn('custom_djs', 'cover_interval_minutes'), true)
   } finally {
     await testDb.destroy()
     await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)

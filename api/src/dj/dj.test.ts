@@ -1081,7 +1081,10 @@ test('unresolved suggestions ask for clarification without announcing a differen
     currentTrack: disco,
   })
   assert.equal(reply?.actionCard, undefined)
-  assert.match(reply?.text ?? '', /version/i)
+  // The model's claim is never posted (its not-found reply carries an
+  // adaptation, so a conversational line names the missing song instead).
+  assert.doesNotMatch(reply?.text ?? '', /Playing Missing now/)
+  assert.match(reply?.text ?? '', /Missing by Unknown/)
 })
 
 test('running_order resolves suggested tracks against Spotify when not already in candidates', async () => {

@@ -4,6 +4,8 @@ import {
   changeSchema,
   changeSchemaWithRevision,
   connectionStatusSchema,
+  COVER_INTERVAL_MINUTES_CHOICES,
+  DEFAULT_COVER_INTERVAL_MINUTES,
   createDjInputSchema,
   customDjSchema,
   evidenceSchema,
@@ -33,8 +35,7 @@ import {
   musicalDnaPatternSchema,
   musicalDnaSchema,
   insightRequestSchema,
-  trackConnectionSchema,
-  connectionCardSchema,
+  djChatActionCardSchema,
   partySharingInputSchema,
   consensusCandidateSchema,
   roomConsensusSchema,
@@ -888,154 +889,39 @@ test('Phase 8 MU2 Musical DNA schemas validate pattern, summary and insight requ
   assert.equal(insightRequestSchema.safeParse({ kind: 'DNA' }).success, false)
 })
 
-// Phase 8 MU3: track connection contracts for unexpected-link discovery.
-test('Phase 8 MU3 track connection schemas validate connection payloads and insight requests', () => {
-  const connectedTrack = {
-    id: 'sp-night-1',
-    provider: 'spotify' as const,
-    uri: 'spotify:track:spnight1',
-    title: 'Two Past Midnight',
-    artist: 'The Afterhours',
-    previewUrl: null,
-    durationMs: 228000,
-    genre: 'house',
-  }
-  const connection = {
-    targetTrackId: 'sp-red-1',
-    connectedTrack,
-    kind: 'artist_credit_match' as const,
-    description: 'Shares artist credit "The Afterhours" with "Two Past Midnight".',
-    linkKey: 'a'.repeat(64),
-  }
-  assert.deepEqual(trackConnectionSchema.parse(connection), connection)
-  assert.equal(trackConnectionSchema.safeParse({ ...connection, extra: true }).success, false)
-  assert.equal(
-    trackConnectionSchema.safeParse({ ...connection, kind: 'unknown_link' }).success,
-    false,
-  )
-  assert.equal(
-    trackConnectionSchema.safeParse({ ...connection, description: 'x'.repeat(301) }).success,
-    false,
-  )
-  assert.equal(
-    trackConnectionSchema.safeParse({ ...connection, linkKey: 'x'.repeat(129) }).success,
-    false,
-  )
-  assert.equal(
-    trackConnectionSchema.safeParse({ ...connection, targetTrackId: 'x'.repeat(65) }).success,
-    false,
-  )
-
-  for (const kind of [
-    'artist_credit_match',
-    'genre_bridge',
-    'cover_version',
-    'style_affinity',
-  ] as const) {
-    assert.equal(trackConnectionSchema.safeParse({ ...connection, kind }).success, true)
-  }
-
-  // Phase 5 MU3: structured connection cards for cross-participant unexpected connections.
-  const connectionCard = {
-    kind: 'cover_version' as const,
+// DJ cover suggestions: a verified cover card, and the retired connection insight.
+test('cover suggestion cards and cover intervals validate; connection insights are gone', () => {
+  const track = {
+    id: 'sp-adtr-1',
+    provider: 'spotify',
+    uri: 'spotify:track:spadtr1',
     title: 'Since U Been Gone',
-    description: 'Verified cover relationship for "Since U Been Gone" connects Host and Guest 1.',
-    participants: ['Host', 'Guest 1'],
-    evidenceCitations: ['lb-kelly-1', 'lb-adtr-1'],
-    tracks: [
-      {
-        id: 'sp-kelly-1',
-        provider: 'spotify' as const,
-        uri: 'spotify:track:spkelly1',
-        title: 'Since U Been Gone',
-        artist: 'Kelly Clarkson',
-        previewUrl: null,
-        durationMs: 188960,
-        genre: 'pop rock',
-      },
-      {
-        id: 'sp-adtr-1',
-        provider: 'spotify' as const,
-        uri: 'spotify:track:spadtr1',
-        title: 'Since U Been Gone',
-        artist: 'A Day to Remember',
-        previewUrl: null,
-        durationMs: 198000,
-        genre: 'post-hardcore',
-      },
-    ],
-    linkKey: 'b'.repeat(64),
+    artist: 'A Day to Remember',
   }
-  assert.deepEqual(connectionCardSchema.parse(connectionCard), connectionCard)
-  assert.equal(connectionCardSchema.safeParse({ ...connectionCard, extra: true }).success, false)
-  assert.equal(
-    connectionCardSchema.safeParse({ ...connectionCard, participants: ['OnlyOne'] }).success,
-    false,
-    'must require at least two participants',
-  )
-  assert.equal(
-    connectionCardSchema.safeParse({ ...connectionCard, evidenceCitations: [] }).success,
-    false,
-    'must require at least one verifiable evidence citation',
-  )
-
-  assert.deepEqual(
-    insightRequestSchema.parse({
-      kind: 'connection',
-      currentTrackId: 'sp-red-1',
-      roomId: 'room-abc',
-      excludeKeys: ['link-1'],
-    }),
-    {
-      kind: 'connection',
-      currentTrackId: 'sp-red-1',
-      roomId: 'room-abc',
-      excludeKeys: ['link-1'],
-    },
-  )
-  assert.deepEqual(insightRequestSchema.parse({ kind: 'connection', currentTrackId: 'sp-red-1' }), {
-    kind: 'connection',
-    currentTrackId: 'sp-red-1',
+  const card = {
+    type: 'cover_suggestion',
+    track,
+    original: { title: 'Since U Been Gone', artist: 'Kelly Clarkson', year: 2004 },
+  }
+  assert.deepEqual(djChatActionCardSchema.parse(card), card)
+  assert.deepEqual(djChatActionCardSchema.parse({ type: 'cover_suggestion', track }), {
+    type: 'cover_suggestion',
+    track,
   })
-  // currentTrackId is required for connection requests.
-  assert.equal(insightRequestSchema.safeParse({ kind: 'connection' }).success, false)
+  assert.equal(djChatActionCardSchema.safeParse({ ...card, extra: true }).success, false)
   assert.equal(
-    insightRequestSchema.safeParse({
-      kind: 'connection',
-      currentTrackId: 'sp-red-1',
-      excludeKeys: ['x'.repeat(129)],
-    }).success,
+    djChatActionCardSchema.safeParse({ ...card, original: { ...card.original, year: 20 } }).success,
     false,
   )
+  for (const minutes of COVER_INTERVAL_MINUTES_CHOICES) {
+    assert.equal(updateDjInputSchema.safeParse({ coverIntervalMinutes: minutes }).success, true)
+  }
+  assert.equal(updateDjInputSchema.safeParse({ coverIntervalMinutes: null }).success, true)
+  assert.equal(updateDjInputSchema.safeParse({ coverIntervalMinutes: 20 }).success, false)
+  assert.ok(COVER_INTERVAL_MINUTES_CHOICES.includes(DEFAULT_COVER_INTERVAL_MINUTES))
+  assert.deepEqual(insightRequestSchema.parse({ kind: 'dna' }), { kind: 'dna' })
   assert.equal(
-    insightRequestSchema.safeParse({
-      kind: 'connection',
-      currentTrackId: 'x'.repeat(65),
-    }).success,
-    false,
-  )
-  assert.equal(
-    insightRequestSchema.safeParse({
-      kind: 'connection',
-      currentTrackId: 'sp-red-1',
-      roomId: '',
-    }).success,
-    false,
-  )
-  assert.equal(
-    insightRequestSchema.safeParse({
-      kind: 'connection',
-      currentTrackId: 'sp-red-1',
-      roomId: 'x'.repeat(65),
-    }).success,
-    false,
-  )
-  assert.equal(
-    insightRequestSchema.safeParse({
-      kind: 'connection',
-      currentTrackId: 'sp-red-1',
-      extra: true,
-    }).success,
+    insightRequestSchema.safeParse({ kind: 'connection', currentTrackId: 'sp-red-1' }).success,
     false,
   )
 })

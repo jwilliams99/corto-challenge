@@ -24,6 +24,8 @@ export type ChatPaneProps = {
   onPartyUpdated?: (party: Party) => void
   // Called for live DJ announcements that carry a voice clip.
   onAnnouncement?: (announcementId: string) => void
+  // Only the host can queue the DJ's cover suggestions; guests see them.
+  isHost?: boolean
 }
 
 function formatChatTime(createdAt: string): string {
@@ -63,7 +65,13 @@ function ActionCardButton({
   )
 }
 
-export function ChatPane({ room, callApi, onPartyUpdated, onAnnouncement }: ChatPaneProps) {
+export function ChatPane({
+  room,
+  callApi,
+  onPartyUpdated,
+  onAnnouncement,
+  isHost = false,
+}: ChatPaneProps) {
   const { id: roomId, dj: djName } = room
   const [messages, setMessages] = useState<DjChatMessage[]>([])
   const [status, setStatus] = useState<ChatConnectionStatus>('disconnected')
@@ -159,7 +167,7 @@ export function ChatPane({ room, callApi, onPartyUpdated, onAnnouncement }: Chat
     setCardStatusMap((prev) => ({ ...prev, [cardKey]: 'queuing' }))
     try {
       let updated: Party
-      if (card.type === 'queue_suggestion') {
+      if (card.type === 'queue_suggestion' || card.type === 'cover_suggestion') {
         updated = await queueSuggestionAction(callApi, room, card)
       } else {
         updated = await acceptRunningOrderAction(callApi, room, card)
@@ -228,6 +236,31 @@ export function ChatPane({ room, callApi, onPartyUpdated, onAnnouncement }: Chat
                           completedLabel="Queued"
                           onClick={() => handleActionCardClick(msg.id, msg.actionCard!)}
                         />
+                      </>
+                    ) : msg.actionCard.type === 'cover_suggestion' ? (
+                      <>
+                        <span className="action-card-label">DJ Cover Pick</span>
+                        <div className="action-card-track">
+                          <strong>{msg.actionCard.track.title}</strong>
+                          <span className="action-card-artist">{msg.actionCard.track.artist}</span>
+                        </div>
+                        {msg.actionCard.original && (
+                          <small className="action-card-reason">
+                            Originally by {msg.actionCard.original.artist}
+                            {msg.actionCard.original.year
+                              ? ` (${msg.actionCard.original.year})`
+                              : ''}
+                          </small>
+                        )}
+                        {isHost && (
+                          <ActionCardButton
+                            status={cardStatusMap[msg.id]}
+                            activeLabel="Queue cover"
+                            pendingLabel="Queuing…"
+                            completedLabel="Queued"
+                            onClick={() => handleActionCardClick(msg.id, msg.actionCard!)}
+                          />
+                        )}
                       </>
                     ) : (
                       <>

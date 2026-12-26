@@ -1,4 +1,5 @@
 import {
+  DEFAULT_COVER_INTERVAL_MINUTES,
   CHAT_MESSAGE_RETENTION_MS,
   CHAT_RATE_LIMIT_PER_MINUTE,
   DEFAULT_DJ_COMMENTARY_INTERVAL_MS,
@@ -66,6 +67,7 @@ export function defaultConfig(): EncoreConfig {
       playlistEvidenceEnabled: false,
       queueDepth: DEFAULT_DJ_QUEUE_DEPTH,
       commentaryIntervalMs: DEFAULT_DJ_COMMENTARY_INTERVAL_MS,
+      coverIntervalMinutes: DEFAULT_COVER_INTERVAL_MINUTES,
     },
     voice: {
       enabled: true,

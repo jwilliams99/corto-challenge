@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import {
   MAX_PREPARED_SONG_PACKAGES,
   MAX_TOTAL_ACTIVE_ROOMS,
+  type DjChatActionCard,
   type RoomTrack,
 } from '@encore/contracts'
 import { config } from '../config/index.ts'
@@ -49,6 +50,8 @@ export type AnnouncementDelivery = {
   text: string
   // True when the voice clip is ready to fetch; otherwise post text only.
   audio: boolean
+  // A DJ cover suggestion riding on the comment (chat only, never voiced).
+  actionCard?: DjChatActionCard
 }
 
 export type SongPackagerDeps = {
@@ -64,6 +67,8 @@ export type SongPackagerDeps = {
   render: (text: string, dj: string) => Promise<{ bytes: Uint8Array; contentType: string } | null>
   // Posts the announcement to the room as the song starts.
   announce: (delivery: AnnouncementDelivery) => void | Promise<void>
+  // A cover card for a timed comment, when one is due (see dj/covers.ts).
+  coverCard?: (input: { roomId: string; dj: string }) => Promise<DjChatActionCard | null>
 }
 
 // The host asks for preparation about 45 s before a song ends; generation
@@ -265,12 +270,17 @@ export function createSongPackager(deps: SongPackagerDeps) {
       if (announcement.status !== 'ready') announcement.status = 'text-only'
       if (audio) spoken.set(announcement.id, { roomId: input.roomId, at: clock(), audio })
       state.lastSpokenAt = clock()
+      const actionCard =
+        announcement.kind === 'commentary' && deps.coverCard
+          ? await deps.coverCard({ roomId: input.roomId, dj: pkg.dj }).catch(() => null)
+          : null
       await deps.announce({
         roomId: input.roomId,
         dj: pkg.dj,
         announcementId: announcement.id,
         text: announcement.text,
         audio: !!audio,
+        ...(actionCard ? { actionCard } : {}),
       })
     } else if (announcement) {
       announcement.status = 'failed'

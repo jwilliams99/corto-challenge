@@ -5,6 +5,7 @@ import {
   type CustomDj,
   type CreateDjInput,
   type UpdateDjInput,
+  type CoverIntervalMinutes,
 } from '@encore/contracts'
 
 export type DjRecord = CustomDj
@@ -71,6 +72,10 @@ function mapDjRow(row: Record<string, unknown>): DjRecord {
     name: String(row.name),
     prompt: row.prompt ? String(row.prompt) : null,
     style: String(row.style),
+    coverIntervalMinutes:
+      row.cover_interval_minutes === null || row.cover_interval_minutes === undefined
+        ? null
+        : (Number(row.cover_interval_minutes) as CoverIntervalMinutes),
     createdAt:
       row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
     updatedAt:
@@ -143,6 +148,8 @@ export class KnexDjRepository implements DjRepository {
     if (input.name !== undefined) updates.name = input.name.trim()
     if (input.prompt !== undefined) updates.prompt = input.prompt.trim() || null
     if (input.style !== undefined) updates.style = input.style.trim() || 'General'
+    if (input.coverIntervalMinutes !== undefined)
+      updates.cover_interval_minutes = input.coverIntervalMinutes
 
     try {
       const [row] = await this.db('custom_djs')
@@ -213,6 +220,7 @@ export class InMemoryDjRepository implements DjRepository {
       name: input.name.trim(),
       prompt: input.prompt?.trim() || null,
       style: input.style?.trim() || 'General',
+      coverIntervalMinutes: null,
       createdAt: nowIso,
       updatedAt: nowIso,
     }
@@ -238,6 +246,8 @@ export class InMemoryDjRepository implements DjRepository {
     }
     if (input.prompt !== undefined) dj.prompt = input.prompt.trim() || null
     if (input.style !== undefined) dj.style = input.style.trim() || 'General'
+    if (input.coverIntervalMinutes !== undefined)
+      dj.coverIntervalMinutes = input.coverIntervalMinutes
     dj.updatedAt = new Date().toISOString()
     return { ...dj }
   }
