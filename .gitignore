@@ -55,3 +55,6 @@ findings*
 
 # Private handoff notes
 Encore-Handoff.md
+
+# local DJ voice audition renders (npm run voice:audition)
+/voice-auditions/
