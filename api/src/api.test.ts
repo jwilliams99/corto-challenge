@@ -2,6 +2,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { MAX_CUSTOM_DJS_PER_ACCOUNT } from '@encore/contracts'
 import { resetConfigForTesting, setConfigForTesting } from './config/index.ts'
+import {
+  createSongPackager,
+  type AnnouncementDelivery,
+  type SongPackager,
+} from './dj/song-packages.ts'
 import { createAuth } from './auth.ts'
 import { createApi, type PlayerTokenBucket } from './api.ts'
 import { createDb, createDbConfig, getDb, closeDb } from './db/connection.ts'
@@ -36,6 +41,7 @@ function setup(
     playerTokenBuckets?: Map<string, PlayerTokenBucket>
     listeningEventRepo?: ListeningEventRepository
     accountRepo?: AccountRepository
+    packager?: SongPackager
   } = {},
 ) {
   let now = 0
@@ -97,6 +103,7 @@ function setup(
       redirectUri: base + '/api/auth/musicbrainz/callback',
     },
     playerTokenBuckets: options.playerTokenBuckets,
+    packager: options.packager,
     listeningEventRepo,
   })
   return {
@@ -932,6 +939,7 @@ test('host and guest party flow tracks revisions and suppresses duplicates', asy
       requestTracks: [],
       revision: 1,
       queueDepth: 5,
+      djVoice: false,
     },
   )
 
@@ -980,6 +988,7 @@ test('host and guest party flow tracks revisions and suppresses duplicates', asy
       requestTracks: [sunTrack()],
       revision: 2,
       queueDepth: 5,
+      djVoice: false,
     },
   )
 
@@ -1016,6 +1025,7 @@ test('host and guest party flow tracks revisions and suppresses duplicates', asy
       requestTracks: [],
       revision: 3,
       queueDepth: 5,
+      djVoice: false,
     },
   )
 
@@ -1267,6 +1277,7 @@ test('PUT /api/party opens one idle room, preserves the latest owned room and re
     requests: [],
     requestTracks: [],
     queueDepth: 5,
+    djVoice: false,
   })
   assert.deepEqual(second, room)
   assert.deepEqual(third, room)
@@ -4539,4 +4550,64 @@ test('rotation never picks a song already queued for the DJ', async () => {
     }),
   )
   assert.equal((await response.json()).track.id, 'fresh-pick')
+})
+
+test('the host prepares song packages; a due announcement is posted and voiced as its song starts', async (t) => {
+  setConfigForTesting({
+    dj: { commentaryIntervalMs: 60000 },
+    secrets: { openRouterApiKey: 'test-key' },
+  })
+  t.after(resetConfigForTesting)
+  const posted: AnnouncementDelivery[] = []
+  const packager = createSongPackager({
+    writeComment: async ({ track, next }) => `[excited] ${track.title}, then ${next?.title}`,
+    render: async () => ({ bytes: new Uint8Array([7, 7]), contentType: 'audio/mpeg' }),
+    announce: (delivery) => {
+      posted.push(delivery)
+    },
+  })
+  const stack = setup({ packager })
+  const host = await signIn(stack, 'host')
+  const guest = await signIn(stack, 'guest')
+  const keys = await createRoom(stack, host.sessionCookie, { dj: 'Roxy', current: realTrack() })
+  const call = (cookie: string, path: string, body?: object) =>
+    stack.api(makeRequest(path, { method: body ? 'POST' : 'GET', cookie, token: keys.guest, body }))
+  for (const track of [sunTrack(), metalTrack()]) {
+    assert.equal((await call(host.sessionCookie, '/api/party/requests', { track })).status, 200)
+  }
+  assert.equal((await call(guest.sessionCookie, '/api/party/dj/prepare', {})).status, 403)
+  assert.equal(
+    (await call(host.sessionCookie, '/api/party/dj/prepare', { startsInMs: -1 })).status,
+    400,
+  )
+  const prepared = await (
+    await call(host.sessionCookie, '/api/party/dj/prepare', { startsInMs: 30000 })
+  ).json()
+  assert.deepEqual(
+    prepared.packages.map((p: { trackId: string }) => p.trackId),
+    [sunTrack().id, metalTrack().id],
+  )
+  await new Promise((resolve) => setImmediate(resolve))
+  const party = await (await call(host.sessionCookie, '/api/party')).json()
+  assert.equal(party.djVoice, true, 'the server voices announcements, so no browser speech')
+  const started = await call(host.sessionCookie, '/api/party/current', {
+    dj: 'Roxy',
+    current: sunTrack(),
+    revision: party.revision,
+  })
+  assert.equal(started.status, 200)
+  assert.equal(posted.length, 1)
+  assert.equal(posted[0].text, `[excited] ${sunTrack().title}, then ${metalTrack().title}`)
+  assert.equal(posted[0].audio, true)
+  const clipPath = `/api/party/dj/announcements/${posted[0].announcementId}/audio`
+  assert.equal((await call(guest.sessionCookie, clipPath)).status, 403)
+  const clip = await call(host.sessionCookie, clipPath)
+  assert.equal(clip.status, 200)
+  assert.equal(clip.headers.get('content-type'), 'audio/mpeg')
+  assert.equal(clip.headers.get('cache-control'), 'no-store')
+  assert.deepEqual([...new Uint8Array(await clip.arrayBuffer())], [7, 7])
+  assert.equal(
+    (await call(host.sessionCookie, '/api/party/dj/announcements/nope/audio')).status,
+    404,
+  )
 })

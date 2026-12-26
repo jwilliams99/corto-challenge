@@ -23,6 +23,7 @@ import {
   type PlaybackEventKind,
   type RoomConsensus,
   DEFAULT_DJ_QUEUE_DEPTH,
+  DJ_VOICE_DUCK_RATIO,
 } from '@encore/contracts'
 import {
   connectSpotifyPlayer,
@@ -48,6 +49,7 @@ import {
   cancelAnnouncement,
   executeQueueTransition,
 } from './announcements'
+import { playDjVoice, stopDjVoice } from './dj-voice'
 import { type RotationMemory, rotation } from './continuity'
 import { PLAYBACK_POLL_MS, trackObserver, transportLabel } from './completion'
 import { ChatPane } from './chat-pane'
@@ -205,6 +207,8 @@ export default function Home() {
   const [connectionBusy, setConnectionBusy] = useState(false)
   const [playbackStatus, setPlaybackStatus] = useState('')
   const [voiceEnabled, setVoiceEnabled] = useState(true)
+  const voiceEnabledRef = useRef(voiceEnabled)
+  voiceEnabledRef.current = voiceEnabled
   const [announcement, setAnnouncement] = useState<string | null>(null)
   const [isAnnouncing, setIsAnnouncing] = useState(false)
   const [isQueuing, setIsQueuing] = useState(false)
@@ -233,6 +237,10 @@ export default function Home() {
   const [paused, setPaused] = useState(false)
   const [transportReady, setTransportReady] = useState(false)
   const [volume, setVolume] = useState(() => Math.round(DEFAULT_PLAYER_VOLUME * 100))
+  const volumeRef = useRef(volume)
+  volumeRef.current = volume
+  // When the current song started on this device, to estimate when it ends.
+  const trackStartedAt = useRef(0)
   const queueGeneration = useRef(0)
   const playerHandleRef = useRef<SpotifyPlayerHandle | null>(null)
   // MU0b: the host's in-browser Web Playback SDK device, when one is connected.
@@ -599,6 +607,38 @@ export default function Home() {
     }
   }, [guest, roomId, party?.revision, playing, style, preferenceKey])
 
+  // Song packages: ask the server to prepare the next songs (and a due DJ
+  // announcement with its voice) ahead of time. The server only generates
+  // within a minute of the next song, so asking early costs nothing.
+  const prepareSongs = (room: Party) => {
+    const duration = room.currentTrack?.durationMs ?? 0
+    const elapsed = performance.now() - trackStartedAt.current
+    void call('party/dj/prepare', room.id, {
+      startsInMs: Math.max(0, Math.round(duration - elapsed)),
+      // With DJ voice off, comments are still prepared for chat but never voiced.
+      voice: voiceEnabledRef.current,
+    }).catch(() => {})
+  }
+  // About 45 seconds before the current song ends (at once for short songs):
+  // one timer per song, never reset by queue changes.
+  useEffect(() => {
+    if (guest || !partyRef.current || !playing) return
+    const duration = partyRef.current.currentTrack?.durationMs ?? 0
+    const remaining = duration - (performance.now() - trackStartedAt.current)
+    const timer = setTimeout(
+      () => partyRef.current && prepareSongs(partyRef.current),
+      Math.max(250, remaining - 45000),
+    )
+    return () => clearTimeout(timer)
+  }, [guest, party?.id, party?.current, playing])
+  // Shortly after the queue or the DJ voice switch changes, so the package
+  // follows the song that is now next.
+  useEffect(() => {
+    if (guest || !partyRef.current || !playing) return
+    const timer = setTimeout(() => partyRef.current && prepareSongs(partyRef.current), 1000)
+    return () => clearTimeout(timer)
+  }, [guest, party?.id, party?.revision, playing, voiceEnabled])
+
   async function advance(session: PlaybackResult, trackId: string, alreadyPlayingUri?: string) {
     const generation = queueGeneration.current
     const dj = partyRef.current?.dj
@@ -669,6 +709,8 @@ export default function Home() {
   // User transport during an in-flight announcement must stale the queue
   // transition so it cannot race past cancel and start the queued track.
   function invalidateInFlightQueueTransition() {
+    // A host transport action silences the DJ's voice as well.
+    stopDjVoice()
     if (!isAnnouncing) return
     queueGeneration.current += 1
     cancelAnnouncement()
@@ -737,6 +779,7 @@ export default function Home() {
       }, PLAYBACK_POLL_MS)
     }
     lastPlayedTrackId.current = trackId
+    trackStartedAt.current = performance.now()
     trackPlaybackStop.current = result.stop ?? null
     setPlaying(result.playing)
     setPaused(false)
@@ -815,6 +858,27 @@ export default function Home() {
     invalidateInFlightQueueTransition()
     stopPlayback()
     setPlaybackStatus('')
+  }
+
+  // The DJ's prepared voice clip plays over the music, which is lowered while
+  // the DJ talks and restored afterwards. Host only, and only with voice on.
+  function speakAnnouncement(announcementId: string) {
+    if (guest || !voiceEnabledRef.current || !roomId) return
+    const src = roomPath(
+      `/api/party/dj/announcements/${encodeURIComponent(announcementId)}/audio`,
+      roomId,
+    )
+    void playDjVoice(src, {
+      duck: (lowered) => {
+        const level = volumeRef.current
+        // The Spotify device persists across songs; the announcement can land
+        // while one song's session hands over to the next.
+        void applyTransportVolume(
+          playerHandleRef.current ?? playbackRef.current,
+          lowered ? Math.round(level * DJ_VOICE_DUCK_RATIO) : level,
+        )
+      },
+    })
   }
 
   function onVolumeChange(percent: number) {
@@ -2040,6 +2104,8 @@ export default function Home() {
                         setVoiceEnabled(nextVoice)
                         if (!nextVoice) {
                           cancelAnnouncement()
+                          // Silence the DJ immediately and bring the music back up.
+                          stopDjVoice()
                           setIsAnnouncing(false)
                         }
                       }}
@@ -2121,6 +2187,7 @@ export default function Home() {
               room={party}
               callApi={call}
               onPartyUpdated={applyRoom}
+              onAnnouncement={guest ? undefined : speakAnnouncement}
             />
           </div>
           <div className="columns">
@@ -2262,7 +2329,8 @@ export default function Home() {
                             try {
                               const result = await executeQueueTransition({
                                 announcementText: formatted,
-                                voiceEnabled,
+                                // The server voices it when the song starts.
+                                voiceEnabled: voiceEnabled && !party.djVoice,
                                 stopPriorAudio: stopPlayback,
                                 playAnnouncement,
                                 isStale: () => queueGeneration.current !== gen,

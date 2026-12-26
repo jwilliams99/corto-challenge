@@ -28,7 +28,10 @@ import { KnexPlaylistRepository } from './repositories/playlist-repository.ts'
 import { KnexChatMessageRepository } from './repositories/chat-message-repository.ts'
 import { KnexListeningEventRepository } from './repositories/listening-event-repository.ts'
 import { presetDjs, type DjChatMessage, type Evidence, type RoomTrack } from '@encore/contracts'
-import { createConversationalDjEngine } from './dj/conversational.ts'
+import { commentaryTemplate, createConversationalDjEngine } from './dj/conversational.ts'
+import { createSongPackager } from './dj/song-packages.ts'
+import { chatText, spokenText, voiceFor } from './dj/voice-profile.ts'
+import { synthesizeSpeech } from './voice/speech.ts'
 import { extractPlaylistPreferenceSignals } from './dj/playlist-evidence.ts'
 import { resolveSpotifyTrack } from './providers/index.ts'
 
@@ -87,7 +90,50 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       await ensureInitialCustomDj(djRepo, account.id)
     },
   })
+  // Song packages: upcoming songs prepared with the DJ's comment and voice so
+  // the host never waits on generation. The comment comes from the DJ engine
+  // (template fallback), the voice from OpenRouter text-to-speech, and the
+  // announcement is posted to chat when the song starts.
+  const packager = createSongPackager({
+    writeComment: async ({ roomId, dj, track, next }) => {
+      const room = await roomRepo.findById(roomId)
+      if (!room) return commentaryTemplate(track, next)
+      const persona = await djPersona(room.ownerId, dj)
+      return conversationalDj.commentary({
+        roomId,
+        roomOwnerId: room.ownerId,
+        djName: dj,
+        ...persona,
+        track,
+        next,
+        cueTags: voiceFor(dj).cueTags,
+      })
+    },
+    render: async (text, dj) => {
+      const profile = voiceFor(dj)
+      const result = await synthesizeSpeech(
+        {
+          model: profile.model,
+          voice: profile.voice,
+          input: spokenText(text, profile),
+          instructions: profile.instructions || undefined,
+          speed: profile.speed === 1 ? undefined : profile.speed,
+          format: 'mp3',
+        },
+        { apiKey: settings.secrets.openRouterApiKey, timeoutMs: settings.voice.timeoutMs },
+      )
+      return { bytes: result.audio, contentType: result.contentType }
+    },
+    announce: async ({ roomId, dj, announcementId, text, audio }) => {
+      await chatRef?.sendDjMessage(roomId, {
+        dj,
+        text: chatText(text),
+        ...(audio ? { announcementId } : {}),
+      })
+    },
+  })
   const api = createApi(auth, {
+    packager,
     listeningItemRepo,
     trackPlayRepo,
     roomRepo,
@@ -171,21 +217,26 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   })
 
   let chatRef: PartyChat | null = null
+  // The DJ's authored style and persona prompt: a custom DJ's own, otherwise
+  // the preset's style.
+  const djPersona = async (ownerId: string, dj: string) => {
+    let djPrompt: string | null = null
+    let djStyle = presetDjs.find((p) => p.dj === dj)?.style ?? ''
+    try {
+      const custom = (await djRepo.listByAccount(ownerId)).find((d) => d.name === dj || d.id === dj)
+      if (custom?.prompt) djPrompt = custom.prompt
+      if (custom?.style) djStyle = custom.style
+    } catch {
+      // Isolate custom DJ lookup
+    }
+    return { djStyle, djPrompt }
+  }
   const djPipeline = {
     async onHumanMessage(message: DjChatMessage) {
       try {
         const room = await roomRepo.findById(message.roomId)
         if (!room || message.dj !== room.dj) return
-        let djPrompt: string | null = null
-        let djStyle = presetDjs.find((p) => p.dj === room.dj)?.style ?? ''
-        try {
-          const djs = await djRepo.listByAccount(room.ownerId)
-          const custom = djs.find((d) => d.name === room.dj || d.id === room.dj)
-          if (custom?.prompt) djPrompt = custom.prompt
-          if (custom?.style) djStyle = custom.style
-        } catch {
-          // Isolate custom DJ lookup
-        }
+        const { djPrompt, djStyle } = await djPersona(room.ownerId, room.dj)
         const requests = await queueRepo.getRequests(room.id, room.dj)
         const candidates = tracksForDj(
           await roomTrackRepo.findByRoom(room.id),

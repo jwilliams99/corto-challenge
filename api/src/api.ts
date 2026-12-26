@@ -24,6 +24,7 @@ import {
   presetDjs,
   recommendationSchema,
   removeRequestSchema,
+  prepareSongsSchema,
   roomSchema,
   roomTrackSchema,
   rotationInputSchema,
@@ -135,6 +136,7 @@ import {
   InMemoryListeningEventRepository,
 } from './repositories/listening-event-repository.ts'
 import type { Auth } from './auth.ts'
+import type { SongPackager } from './dj/song-packages.ts'
 import { isTrustedOrigin } from './auth.ts'
 import { prunePendingStates } from './oauth.ts'
 
@@ -171,6 +173,8 @@ export type ApiOptions = {
   // (#159, #162); production callers use the defaults.
   playerTokenBuckets?: Map<string, PlayerTokenBucket>
   pendingRecommendations?: Map<string, PendingRecommendation>
+  // Prepares upcoming songs with the DJ's announcements and voice clips.
+  packager?: SongPackager
 }
 
 const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
@@ -459,6 +463,8 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         .map(toRoomTrack),
       revision: currentRoom.revision,
       queueDepth: config().dj.queueDepth,
+      // The server voices announcements; the page then skips browser speech.
+      djVoice: !!options.packager && config().voice.enabled && !!config().secrets.openRouterApiKey,
     })
   }
   // Explicit selectors must agree. A malformed or expired invite is not a
@@ -492,6 +498,16 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       trackId: recommendation.track?.id ?? recommendation.trackId,
       expires: nowMs + config().rooms.pendingRecommendationTtlMs,
     })
+    // Voice the announcement while the host decides whether to queue it.
+    const track = recommendation.track
+    if (track && options.packager) {
+      options.packager.prepareRecommendation({
+        roomId,
+        dj: recommendation.dj,
+        track,
+        text: `Here's ${track.title} by ${track.artist}. ${recommendation.reason}`,
+      })
+    }
     return Response.json(recommendationSchema.parse(recommendation))
   }
   const consumePendingRecommendation = (roomId: string, trackId: string, nowMs: number) => {
@@ -1444,7 +1460,37 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         trackId: current.id,
         kind: acceptedRecommendation ? 'accept' : 'play',
       })
+      // The song is starting: post its prepared announcement, if any.
+      try {
+        await options.packager?.take({ roomId: room.id, dj: room.dj, trackId: current.id })
+      } catch (err) {
+        console.error('Encore: DJ announcement failed:', err)
+      }
       return Response.json(await partyState(room))
+    }
+    if (req.method === 'POST' && path === '/api/party/dj/prepare') {
+      if (!isHost) return error(403, 'Host access required')
+      const parsed = prepareSongsSchema.safeParse(req.body ? await readJson(req) : {})
+      if (!parsed.success) return error(400, 'Invalid preparation')
+      if (!options.packager) return Response.json({ packages: [] })
+      const state = await partyState(room)
+      const packages = options.packager.prepare({
+        roomId: room.id,
+        dj: room.dj,
+        upNext: state.requestTracks,
+        startsInMs: parsed.data.startsInMs,
+        voice: parsed.data.voice,
+      })
+      return Response.json({ packages })
+    }
+    const announcementAudio = path.match(/^\/api\/party\/dj\/announcements\/([\w-]+)\/audio$/)
+    if (announcementAudio && req.method === 'GET') {
+      if (!isHost) return error(403, 'Host access required')
+      const clip = options.packager?.audio(room.id, announcementAudio[1])
+      if (!clip) return missing()
+      return new Response(new Uint8Array(clip.bytes), {
+        headers: { 'content-type': clip.contentType, 'cache-control': 'no-store' },
+      })
     }
     if (req.method === 'POST' && path === '/api/party/requests') {
       const parsed = changeSchemaWithRevision.safeParse(await readJson(req))

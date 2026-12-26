@@ -37,6 +37,20 @@
 #   openRouterTimeoutMs: 15000
 #   playlistEvidenceEnabled: false    # global kill-switch; or ENCORE_PLAYLIST_EVIDENCE_ENABLED
 #   queueDepth: 5                     # songs the DJ keeps queued behind requests, 1 to 20
+#   commentaryIntervalMs: 600000      # at most one spoken chat comment per 10 minutes; 0 turns it off
+
+# The DJ's voice, through OpenRouter text-to-speech (uses OPENROUTER_API_KEY).
+# voice:
+#   enabled: true
+#   model: elevenlabs/eleven-v3       # e.g. elevenlabs/eleven-flash-v2.5, hexgrad/kokoro-82m
+#   voice: dSX8MUEljgxrFygPwhF5       # provider voice name or id (ElevenLabs voice id)
+#   speed: 1
+#   instructions: ''                  # delivery directions, where the model supports them
+#   cueTags: true                     # perform [excited], [laughs], [pause]; false strips them
+#   pronunciations: {}                # e.g. { Meshuggah: Meh-shoo-gah }
+#   timeoutMs: 30000
+#   ratePerMinute: 6                  # clips per room per minute
+#   djs: {}                           # per-DJ overrides by name, e.g. { DJ Breakdown: { speed: 1.1 } }
 
 # providers:
 #   timeoutMs: 10000
