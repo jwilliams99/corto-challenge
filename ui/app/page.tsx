@@ -161,9 +161,7 @@ export default function Home() {
   const [session, setSession] = useState<'loading' | 'signed-out' | 'signed-in'>('loading')
   const [user, setUser] = useState<SessionInfo['user']>(null)
   const [tab, setTab] = useState<Tab>('room')
-  const [requestTitle, setRequestTitle] = useState('')
-  const [requestArtist, setRequestArtist] = useState('')
-  const [requestBusy, setRequestBusy] = useState(false)
+  const [openerBusy, setOpenerBusy] = useState(false)
   const [guest, setGuest] = useState(false)
   const [party, update] = useState<Party>()
   const [roomError, setRoomError] = useState('')
@@ -580,7 +578,9 @@ export default function Home() {
         return
       }
       if (active())
-        setRotationStatus('No matching DJ pick was available. Add a request to keep music playing.')
+        setRotationStatus(
+          'No matching DJ pick was available. Ask the DJ in chat to keep music playing.',
+        )
     }
     preparing.current = prepare().catch(() => {
       if (active()) setRotationStatus('Could not prepare the next song. Check the queue.')
@@ -819,6 +819,7 @@ export default function Home() {
   async function togglePlayPause() {
     if (!currentTrack) {
       if (playerTrack) await change(playerTrack, true)
+      else await startWithDjPick()
       return
     }
     invalidateInFlightQueueTransition()
@@ -983,8 +984,6 @@ export default function Home() {
     setRecommendation(undefined)
     setSdkArt(undefined)
     setFailedArt(undefined)
-    setRequestTitle('')
-    setRequestArtist('')
     tell('')
   }
 
@@ -1053,30 +1052,26 @@ export default function Home() {
     }
   }
 
-  async function requestTrack(opener = false) {
-    if (!party || (opener && (guest || currentTrack))) return
-    if (!requestTitle.trim() || !requestArtist.trim()) {
-      tell('Enter a song title and artist.')
-      return
-    }
-    setRequestBusy(true)
+  // With nothing on deck, Play asks the DJ to choose the opener, in its style.
+  async function startWithDjPick() {
+    if (!party || guest || openerBusy) return
+    const room = party
+    setOpenerBusy(true)
+    tell('Your DJ is choosing the first song…')
     try {
-      const track = await resolveTrack(requestTitle.trim(), requestArtist.trim())
-      if (!track || partyRef.current?.id !== party.id) return
-      if (opener) {
-        if (!(await change(track, false))) return
-        tell(`${track.title} is on deck. Press Play to start.`)
-      } else {
-        const updated = await addRequest(call, party, track)
-        if (!applyRoom(updated)) return
-        tell(guest ? 'Request sent to the host.' : `Queued ${track.title} by ${track.artist}.`)
+      const pick = rotation(style, cursors.current.get(preferenceKey))
+      const { track } = await call<{ track: RoomTrack | null }>('party/rotation', room.id, pick)
+      if (partyRef.current?.id !== room.id) return
+      if (!track) {
+        tell('Your DJ could not find a song right now. Try again, or ask the DJ in chat.')
+        return
       }
-      setRequestTitle('')
-      setRequestArtist('')
+      cursors.current.set(preferenceKey, pick)
+      if (await change(track, true)) tell('')
     } catch {
-      tell('Could not add the song. Check the room and try again.')
+      tell('Your DJ could not start the party. Please try again.')
     } finally {
-      setRequestBusy(false)
+      setOpenerBusy(false)
     }
   }
 
@@ -1955,17 +1950,25 @@ export default function Home() {
                 ) : (
                   <p>
                     {guest
-                      ? 'Request a song or join the chat.'
-                      : 'Chat with your DJ, add a song to the queue or set an opener.'}
+                      ? 'Waiting for the host to start the music. Join the chat in the meantime.'
+                      : 'Press Play and your DJ will choose the first song.'}
                   </p>
                 )}
                 <div className="controls">
                   <button
                     className="play"
-                    disabled={!playerTrack || (playing && !transportReady)}
+                    disabled={
+                      (!playerTrack && (guest || openerBusy)) || (playing && !transportReady)
+                    }
                     onClick={togglePlayPause}
                   >
-                    {!playing ? '▶  Play' : paused ? '▶  Resume' : 'Ⅱ  Pause'}
+                    {openerBusy
+                      ? 'Choosing…'
+                      : !playing
+                        ? '▶  Play'
+                        : paused
+                          ? '▶  Resume'
+                          : 'Ⅱ  Pause'}
                   </button>
                   {playing && (
                     <button className="pill" onClick={stopTransport}>
@@ -2179,50 +2182,9 @@ export default function Home() {
             </section>
             <section className="queue">
               <div className="heading">
-                <h3>{guest ? 'Make a request' : 'Up next'}</h3>
+                <h3>Up next</h3>
                 <small>{requestTracks.length} tracks</small>
               </div>
-              <form
-                className="dj-create-form queue-form"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  void requestTrack()
-                }}
-              >
-                <label>
-                  Song title
-                  <input
-                    aria-label={guest ? 'Request title' : 'Song title'}
-                    placeholder="e.g. Sun Room"
-                    value={requestTitle}
-                    onChange={(e) => setRequestTitle(e.target.value)}
-                    maxLength={255}
-                  />
-                </label>
-                <label>
-                  Artist
-                  <input
-                    aria-label={guest ? 'Request artist' : 'Artist'}
-                    placeholder="e.g. Mira Lane"
-                    value={requestArtist}
-                    onChange={(e) => setRequestArtist(e.target.value)}
-                    maxLength={255}
-                  />
-                </label>
-                <button type="submit" className="play" disabled={requestBusy}>
-                  {requestBusy ? 'Resolving…' : guest ? 'Request +' : 'Add to queue'}
-                </button>
-                {!guest && !currentTrack && (
-                  <button
-                    type="button"
-                    className="next"
-                    disabled={requestBusy}
-                    onClick={() => void requestTrack(true)}
-                  >
-                    Set opener
-                  </button>
-                )}
-              </form>
               {!guest && playing && !requestTracks.length && rotationStatus && (
                 <p role="status">{rotationStatus}</p>
               )}

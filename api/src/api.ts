@@ -1299,7 +1299,28 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (!isHost) return error(403, 'Host access required')
       const input = rotationInputSchema.safeParse(await readJson(req))
       if (!input.success) return error(400, 'Invalid rotation')
-      if (isDemoAccount(account)) return Response.json({ track: null })
+      if (isDemoAccount(account)) {
+        // Demo mode never calls Spotify: the DJ picks from the sample playlist.
+        const taken = new Set([
+          ...(room.currentTrack ? [room.currentTrack] : []),
+          ...(await queueRepo.getRequests(room.id, room.dj)),
+        ])
+        const sample = demoSpotifyPlaylists
+          .flatMap((playlist) => playlist.tracks)
+          .find((track) => !taken.has(track.providerTrackId))
+        return Response.json({
+          track: sample
+            ? roomTrackSchema.parse({
+                id: sample.providerTrackId,
+                provider: 'spotify',
+                uri: sample.uri,
+                title: sample.title,
+                artist: sample.artist,
+                durationMs: sample.durationMs,
+              })
+            : null,
+        })
+      }
       const token = await auth.accessToken(req)
       if (!token) return error(502, 'Spotify access unavailable')
       const muted = await mutedTrackRepo.findActiveMuted(account.id, now)
