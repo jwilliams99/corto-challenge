@@ -46,7 +46,7 @@ test('initiateTrackPlayback plays via Spotify SDK for Premium users when URI res
 
   assert.equal(result.mode, 'spotify-sdk')
   assert.equal(result.playing, true)
-  assert.match(result.label, /Spotify Web Playback/)
+  assert.equal(result.label, '', 'full Spotify playback shows no status line')
   assert.equal(requested, '/api/spotify/play')
   assert.deepEqual(JSON.parse(payload), { uri: 'spotify:track:123' })
 })

@@ -954,11 +954,11 @@ try {
   await hostPage.getByText('Steel DJ’s mix').waitFor()
 
   await hostPage.getByRole('button', { name: 'Ask DJ for next' }).click()
-  await hostPage.getByText('Model insight · grounded evidence').waitFor()
+  await hostPage.locator('.recommendation .eyebrow').getByText('DJ pick').waitFor()
   await hostPage
     .getByText('Shares artist credit "The Afterhours" with recent listen "Red Lights".')
     .waitFor()
-  await hostPage.getByText('Evidence: lb-1').waitFor()
+  await hostPage.locator('.recommendation').getByText('Based on your shared listening').waitFor()
   // MU0c added a hero attribution badge with the same text; scope this
   // assertion to the recommendation card it belongs to.
   await hostPage.locator('.recommendation').getByText('Resolved on Spotify').waitFor()
@@ -1005,8 +1005,13 @@ try {
       'Steel DJ announcing Two Past Midnight: Shares artist credit "The Afterhours" with recent listen "Red Lights".',
     )
     .waitFor()
-  await hostPage.getByText('Playing via Spotify Web Playback (Premium)').waitFor()
   await hostPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
+  await hostPage.getByRole('button', { name: '■ Stop' }).waitFor()
+  assert.equal(
+    await hostPage.getByText('Playing via Spotify Web Playback').count(),
+    0,
+    'full Spotify playback shows no status line',
+  )
   await expectCover(hostPage, nightCover)
   // MU0b: playback targets the in-browser SDK device, fed by the session-bound token endpoint.
   assert.ok(
@@ -1066,7 +1071,8 @@ try {
   await hostPage.getByRole('button', { name: '■ Stop' }).click()
   await hostPage.getByRole('button', { name: '▶ Play' }).waitFor()
   await hostPage.getByRole('button', { name: '▶ Play' }).click()
-  await hostPage.getByText('Playing via Spotify Web Playback (Premium)').waitFor()
+  await hostPage.getByRole('button', { name: '■ Stop' }).waitFor()
+  assert.equal(await hostPage.locator('.playback-status').count(), 0)
 
   // The connection finder was retired: cover suggestions come from the DJ in chat.
   assert.equal(await hostPage.getByRole('button', { name: 'Find another connection' }).count(), 0)
@@ -1137,7 +1143,6 @@ try {
   await guestPage.getByText('Requested').waitFor()
   await hostPage.locator('.queue').getByText('Red Lights').waitFor()
 
-  // Phase 8 MU7: guest opts into room taste sharing; host reads consensus and queues.
   // A provider redirect must preserve the guest room without replaying the invitation.
   await guestPage.locator('nav').getByRole('button', { name: 'Music', exact: true }).click()
   await guestPage.getByLabel(/Share my recent listens/).check()
@@ -1146,19 +1151,13 @@ try {
   await guestPage.getByRole('button', { name: 'Listening room', exact: true }).click()
   await guestPage.getByText('Make a request').waitFor()
   await guestPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
-  await guestPage.getByLabel('Share my taste with room DJ').check()
-  await guestPage.getByText('Sharing your taste with the room DJ for this session.').waitFor()
   await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
   await hostPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
-  await hostPage.getByLabel('Share my taste with room DJ').check()
-  await hostPage.getByText('Sharing your taste with the room DJ for this session.').waitFor()
-  await hostPage.getByRole('button', { name: 'Read the room' }).click()
-  await hostPage.getByText('Group consensus pick is ready.').waitFor()
-  await hostPage.getByRole('region', { name: 'Group consensus pick' }).waitFor()
-  await hostPage.getByRole('button', { name: 'Queue consensus track' }).waitFor()
-  await hostPage.getByRole('button', { name: 'Dismiss' }).waitFor()
-  await hostPage.getByRole('button', { name: 'Queue consensus track' }).click()
-  await hostPage.getByText(/Queued consensus pick:/).waitFor()
+  // Room taste sharing and "Read the room" were retired.
+  assert.equal(await guestPage.getByLabel('Share my taste with room DJ').count(), 0)
+  assert.equal(await hostPage.getByRole('button', { name: 'Read the room' }).count(), 0)
+  // The host plays the guest's request straight from the queue.
+  await hostPage.locator('.queue .track', { hasText: 'Red Lights' }).click()
   await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
 
   // Guest queues Open Highway into the room through the real-track contract.
@@ -1168,7 +1167,7 @@ try {
   await guestPage.getByText('Request sent to the host.').waitFor()
   await hostPage.locator('.queue').getByText('Open Highway').waitFor()
 
-  // Host advances from the consensus-queued Red Lights onto the playlist seed —
+  // Host advances from the requested Red Lights onto the playlist seed —
   // with a one-shot party/current failure injected first (issue #173, change()
   // path). Red Lights may already have a historical host skip from the earlier
   // DJ Queue transition, so compare against a baseline taken just before Next.
@@ -1793,7 +1792,7 @@ try {
   )
 
   console.log(
-    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, host and guest transport controls with actor-attributed telemetry, verified guest preview clips, honest preview degradation, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, evaluator demo mode, find another connection, multi-participant room consensus, interactive room chat pane with mentions, typing indicator, action cards and socket-drop recovery',
+    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, host and guest transport controls with actor-attributed telemetry, verified guest preview clips, honest preview degradation, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, evaluator demo mode, DJ cover suggestions, interactive room chat pane with mentions, typing indicator, action cards and socket-drop recovery',
   )
   await Promise.all([
     hostContext.close(),

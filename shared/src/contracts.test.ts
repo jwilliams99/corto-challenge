@@ -12,7 +12,6 @@ import {
   features,
   listenbrainzConsentSchema,
   listeningResponseSchema,
-  MAX_PROVIDER_RECENT_ITEMS,
   partySchema,
   presetDjs,
   previewSchema,
@@ -36,9 +35,6 @@ import {
   musicalDnaSchema,
   insightRequestSchema,
   djChatActionCardSchema,
-  partySharingInputSchema,
-  consensusCandidateSchema,
-  roomConsensusSchema,
 } from './index.ts'
 
 const resolvedTrack = {
@@ -374,7 +370,6 @@ test('centralized domain and protocol constants are exported and match invariant
   assert.equal(shared.MAX_HTTP_BODY_BYTES, 16384)
   assert.equal(shared.INVITATION_TTL_MS, 4 * 60 * 60 * 1000)
   assert.equal(shared.PENDING_RECOMMENDATION_TTL_MS, 4 * 60 * 60 * 1000)
-  assert.equal(shared.PARTY_SHARING_TTL_MS, 4 * 60 * 60 * 1000)
   assert.equal(shared.MAX_PENDING_OAUTH_STATES, 1000)
   assert.equal(shared.MAX_ACTIVE_ROOMS_PER_OWNER, 2)
   assert.equal(shared.MAX_TOTAL_ACTIVE_ROOMS, 100)
@@ -924,98 +919,6 @@ test('cover suggestion cards and cover intervals validate; connection insights a
     insightRequestSchema.safeParse({ kind: 'connection', currentTrackId: 'sp-red-1' }).success,
     false,
   )
-})
-
-// Phase 8 MU7: multi-participant room consensus contracts.
-test('Phase 8 MU7 party sharing and room consensus schemas validate shapes', () => {
-  assert.deepEqual(partySharingInputSchema.parse({ optedIn: true }), { optedIn: true })
-  assert.deepEqual(partySharingInputSchema.parse({ optedIn: false, itemKeys: ['lb-1', 'lb-2'] }), {
-    optedIn: false,
-    itemKeys: ['lb-1', 'lb-2'],
-  })
-  assert.equal(partySharingInputSchema.safeParse({ optedIn: 'yes' }).success, false)
-  assert.equal(partySharingInputSchema.safeParse({}).success, false)
-  assert.equal(
-    partySharingInputSchema.safeParse({ optedIn: true, itemKeys: ['x'.repeat(129)] }).success,
-    false,
-  )
-  assert.equal(
-    partySharingInputSchema.safeParse({
-      optedIn: true,
-      itemKeys: Array.from({ length: MAX_PROVIDER_RECENT_ITEMS + 1 }, (_, i) => `k-${i}`),
-    }).success,
-    false,
-  )
-  assert.equal(
-    partySharingInputSchema.safeParse({
-      optedIn: true,
-      itemKeys: Array.from({ length: MAX_PROVIDER_RECENT_ITEMS }, (_, i) => `k-${i}`),
-    }).success,
-    true,
-  )
-  assert.equal(partySharingInputSchema.safeParse({ optedIn: true, extra: true }).success, false)
-
-  const candidate = {
-    track: resolvedTrack,
-    votes: 2,
-    contributorLabels: ['Guest 1', 'Guest 2'],
-    verifiedFactIds: ['f-sp-123-1'],
-    reason: 'Shares artist credit with two consenting listeners.',
-  }
-  assert.deepEqual(consensusCandidateSchema.parse(candidate), candidate)
-  assert.equal(consensusCandidateSchema.safeParse({ ...candidate, votes: 0 }).success, false)
-  assert.equal(
-    consensusCandidateSchema.safeParse({ ...candidate, reason: 'x'.repeat(301) }).success,
-    false,
-  )
-  assert.equal(
-    consensusCandidateSchema.safeParse({
-      ...candidate,
-      contributors: ['acc-host'],
-      contributorLabels: undefined,
-    }).success,
-    false,
-  )
-  assert.equal(consensusCandidateSchema.safeParse({ ...candidate, extra: true }).success, false)
-
-  const consensus = {
-    roomId: 'room-1',
-    consensusTrack: resolvedTrack,
-    rankedCandidates: [candidate],
-    activeContributorsCount: 2,
-    status: 'ready' as const,
-  }
-  assert.deepEqual(roomConsensusSchema.parse(consensus), consensus)
-  assert.deepEqual(
-    roomConsensusSchema.parse({
-      roomId: 'room-1',
-      consensusTrack: null,
-      rankedCandidates: [],
-      activeContributorsCount: 1,
-      status: 'insufficient_contributors',
-    }),
-    {
-      roomId: 'room-1',
-      consensusTrack: null,
-      rankedCandidates: [],
-      activeContributorsCount: 1,
-      status: 'insufficient_contributors',
-    },
-  )
-  assert.equal(
-    roomConsensusSchema.safeParse({ ...consensus, status: 'no_common_ground' }).success,
-    true,
-  )
-  assert.equal(roomConsensusSchema.safeParse({ ...consensus, status: 'unknown' }).success, false)
-  assert.equal(
-    roomConsensusSchema.safeParse({ ...consensus, activeContributorsCount: -1 }).success,
-    false,
-  )
-  assert.equal(
-    roomConsensusSchema.safeParse({ ...consensus, roomId: 'x'.repeat(65) }).success,
-    false,
-  )
-  assert.equal(roomConsensusSchema.safeParse({ ...consensus, extra: true }).success, false)
 })
 
 test('model proposals require complete recording details or a single unambiguous ID', () => {

@@ -1076,23 +1076,6 @@ small {
 .recommendation .eyebrow {
   font-size: 10px;
 }
-.room-share {
-  margin: 12px 0 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  align-items: flex-start;
-}
-.consensus-card {
-  border-left: 4px solid var(--accent);
-}
-.consensus-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 4px;
-}
-
 .announcement-banner {
   background: #2a252c;
   color: #f8f5ef;

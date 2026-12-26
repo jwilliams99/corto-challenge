@@ -8,6 +8,7 @@ import {
   type SongPackager,
 } from './dj/song-packages.ts'
 import type { CoverScout } from './dj/covers.ts'
+import type { DjPicker, PickRequest } from './dj/picks.ts'
 import { createAuth } from './auth.ts'
 import { createApi, type PlayerTokenBucket } from './api.ts'
 import { createDb, createDbConfig, getDb, closeDb } from './db/connection.ts'
@@ -44,6 +45,7 @@ function setup(
     accountRepo?: AccountRepository
     packager?: SongPackager
     covers?: CoverScout
+    picker?: DjPicker
   } = {},
 ) {
   let now = 0
@@ -107,6 +109,7 @@ function setup(
     playerTokenBuckets: options.playerTokenBuckets,
     packager: options.packager,
     covers: options.covers,
+    picker: options.picker,
     listeningEventRepo,
   })
   return {
@@ -293,6 +296,20 @@ test('origin validation enforces positive authorisation, rejects untrusted origi
   )
   assert.equal(directCall.status, 201)
 })
+
+// Fallback diagnostics go to the server log; listeners get a friendly line.
+async function loggedFallback<T>(run: () => Promise<T>): Promise<{ result: T; logged: string }> {
+  const original = console.info
+  const lines: string[] = []
+  console.info = (...args: unknown[]) => {
+    lines.push(args.map(String).join(' '))
+  }
+  try {
+    return { result: await run(), logged: lines.join('\n') }
+  } finally {
+    console.info = original
+  }
+}
 
 async function createRoom(
   stack: Stack,
@@ -1822,8 +1839,8 @@ test('recommendation falls back without consent or provider access', async () =>
     trackId: 'sp-sun-1',
     track: sunTrack(),
     dj: 'Roxy',
-    reason:
-      'No permitted listening evidence is shared; fair rotation chose the next track without model inference.',
+    // The diagnostic is logged; listeners get a line the DJ would say.
+    reason: 'Keeping the vibe going with Sun Room by Mira Lane.',
     evidenceIds: [],
     source: 'fallback',
     revision: 2,
@@ -1836,10 +1853,12 @@ test('recommendation falls back without consent or provider access', async () =>
 
   stack.setHandler(listeningHandler('fail'))
   await connectListenBrainz(stack, owner.sessionCookie, true)
-  const providerFailure = await callRecommendation()
-  const providerBody = await providerFailure.json()
+  const { result: providerBody, logged } = await loggedFallback(async () =>
+    (await callRecommendation()).json(),
+  )
   assert.equal(providerBody.source, 'fallback')
-  assert.match(providerBody.reason, /ListenBrainz listening data was unavailable/)
+  assert.match(logged, /ListenBrainz listening data was unavailable/)
+  assert.equal(providerBody.reason, 'Keeping the vibe going with Sun Room by Mira Lane.')
 })
 
 test('recommendation fallback ranks the pool by DJ genre affinity', async () => {
@@ -2219,7 +2238,7 @@ test('recommendation falls back cleanly when Spotify Search fails to resolve rea
   assert.equal(res.status, 200)
   const data = await res.json()
   assert.equal(data.source, 'fallback')
-  assert.match(data.reason, /fair rotation/i)
+  assert.doesNotMatch(data.reason, /fair rotation|model inference/i)
   assert.equal(data.trackId, 'sp-sun-1')
   assert.deepEqual(data.track, sunTrack())
 })
@@ -2785,9 +2804,11 @@ test('invalid model output falls back and stale revisions discard model output',
         body: {},
       }),
     )
-  const invalid = await (await recommendation()).json()
+  const { result: invalid, logged: invalidLog } = await loggedFallback(async () =>
+    (await recommendation()).json(),
+  )
   assert.equal(invalid.source, 'fallback')
-  assert.match(invalid.reason, /invalid response/)
+  assert.match(invalidLog, /invalid response/)
   assert.equal(invalid.trackId, 'sp-sun-1')
   assert.equal(invalid.revision, 2)
 
@@ -2835,11 +2856,13 @@ test('invalid model output falls back and stale revisions discard model output',
     }
     throw new Error('unexpected api fetch ' + url)
   })
-  const stale = await (await recommendation()).json()
+  const { result: stale, logged: staleLog } = await loggedFallback(async () =>
+    (await recommendation()).json(),
+  )
   assert.equal(stale.source, 'fallback')
   assert.equal(stale.trackId, 'sp-sun-1')
   assert.equal(stale.revision, 3)
-  assert.match(stale.reason, /queue changed/)
+  assert.match(staleLog, /queue changed/)
   assert.ok(nestedRequest)
 })
 
@@ -3931,155 +3954,21 @@ test('the retired connection insight and cross-participant endpoint are gone', a
   assert.equal(party.status, 404)
 })
 
-test('POST /api/party/sharing lets joined members opt in and rejects non-members', async () => {
-  const stack = setup({ handler: listeningHandler('ok') })
-  const host = await signIn(stack, 'share-host')
-  const guest = await signIn(stack, 'share-guest')
-  const outsider = await signIn(stack, 'share-outsider')
-  const room = await createRoom(stack, host.sessionCookie)
-
-  // Guest must join before sharing.
-  await stack.api(makeRequest('/api/party', { cookie: guest.sessionCookie, token: room.guest }))
-
-  const guestShare = await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: guest.sessionCookie,
-      token: room.guest,
-      body: { optedIn: true, itemKeys: ['lb-1'] },
-    }),
-  )
-  assert.equal(guestShare.status, 200)
-  const grant = await guestShare.json()
-  assert.equal(grant.optedIn, true)
-  assert.deepEqual(grant.itemKeys, ['lb-1'])
-  assert.equal(grant.accountId, guest.account.id)
-
-  const invalid = await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: guest.sessionCookie,
-      token: room.guest,
-      body: { optedIn: 'yes' },
-    }),
-  )
-  assert.equal(invalid.status, 400)
-
-  const outsiderShare = await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: outsider.sessionCookie,
-      body: { optedIn: true },
-    }),
-  )
-  assert.equal(outsiderShare.status, 404)
-})
-
-test('POST /api/party/consensus ranks shared taste without mutating the queue', async () => {
-  const stack = setup({ handler: listeningHandler('ok') })
-  const host = await signIn(stack, 'consensus-host')
-  const guest = await signIn(stack, 'consensus-guest')
-  const silent = await signIn(stack, 'consensus-silent')
-  // Seed room with current red + a night candidate that shares Afterhours credit.
-  const room = await createRoom(stack, host.sessionCookie, {
-    dj: 'Roxy',
-    current: realTrack(),
-  })
-  await stack.api(
-    makeRequest('/api/party/requests', {
-      method: 'POST',
-      cookie: host.sessionCookie,
-      token: room.guest,
-      body: {
-        track: realTrack({
-          id: 'sp-night-1',
-          uri: 'spotify:track:spnight1',
-          title: 'Two Past Midnight',
-          artist: 'The Afterhours',
-          genre: 'house',
-        }),
-      },
-    }),
-  )
-
-  await stack.api(makeRequest('/api/party', { cookie: guest.sessionCookie, token: room.guest }))
-  await stack.api(makeRequest('/api/party', { cookie: silent.sessionCookie, token: room.guest }))
-
-  await connectListenBrainz(stack, host.sessionCookie, true)
-  await connectListenBrainz(stack, guest.sessionCookie, true)
-  await connectListenBrainz(stack, silent.sessionCookie, true)
-
-  await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: host.sessionCookie,
-      token: room.guest,
-      body: { optedIn: true },
-    }),
-  )
-  await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: guest.sessionCookie,
-      token: room.guest,
-      body: { optedIn: true },
-    }),
-  )
-  // Silent guest refuses room sharing despite ListenBrainz consent.
-  await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: silent.sessionCookie,
-      token: room.guest,
-      body: { optedIn: false },
-    }),
-  )
-
-  const before = await (
-    await stack.api(makeRequest('/api/party', { cookie: host.sessionCookie, token: room.guest }))
-  ).json()
-
-  const consensusRes = await stack.api(
-    makeRequest('/api/party/consensus', {
-      method: 'POST',
-      cookie: host.sessionCookie,
-      token: room.guest,
-      body: {},
-    }),
-  )
-  assert.equal(consensusRes.status, 200)
-  const consensus = await consensusRes.json()
-  assert.equal(consensus.status, 'ready')
-  assert.equal(consensus.consensusTrack?.id, 'sp-night-1')
-  assert.equal(consensus.rankedCandidates[0]?.votes, 2)
-  assert.equal(consensus.activeContributorsCount, 2)
-  const rotate = await stack.api(
-    makeRequest('/api/party/invitations', { method: 'POST', cookie: host.sessionCookie, body: {} }),
-  )
-  const { token } = await rotate.json()
-  await stack.api(makeRequest('/api/party', { cookie: guest.sessionCookie, token }))
-  const contributors = async (cookie: string) => {
+test('the retired room sharing and consensus endpoints are gone', async () => {
+  const stack = setup()
+  const host = await signIn(stack, 'retired-host')
+  const keys = await createRoom(stack, host.sessionCookie)
+  for (const path of ['/api/party/sharing', '/api/party/consensus']) {
     const response = await stack.api(
-      makeRequest('/api/party/consensus', { method: 'POST', cookie, body: {} }),
+      makeRequest(path, {
+        method: 'POST',
+        cookie: host.sessionCookie,
+        token: keys.guest,
+        body: { optedIn: true },
+      }),
     )
-    assert.equal(response.status, 200)
-    return (await response.json()).activeContributorsCount
+    assert.equal(response.status, 404, path)
   }
-  assert.equal(await contributors(host.sessionCookie), 1, 'a new invitation needs new consent')
-  stack.advance(4 * 60 * 60 * 1000)
-  const renewed = await signIn(stack, 'consensus-host')
-  assert.equal(await contributors(renewed.sessionCookie), 0, 'old room consent must expire')
-  assert.deepEqual(consensus.rankedCandidates[0]?.contributorLabels, ['Guest 1', 'Guest 2'])
-  assert.ok(!JSON.stringify(consensus).includes(host.account.id))
-  assert.ok(!JSON.stringify(consensus).includes(guest.account.id))
-  assert.ok(!JSON.stringify(consensus).includes(silent.account.id))
-
-  const after = await (
-    await stack.api(makeRequest('/api/party', { cookie: renewed.sessionCookie }))
-  ).json()
-  assert.equal(after.current, before.current)
-  assert.deepEqual(after.requests, before.requests)
-  assert.equal(after.revision, before.revision)
 })
 
 test('host-only rotation resolves by genre, excluding current, without sending user or room metadata', async () => {
@@ -4127,6 +4016,121 @@ test('host-only rotation resolves by genre, excluding current, without sending u
   const { track } = await response.json()
   assert.equal(track.id, 'different')
   assert.equal(track.albumArtUrl, 'https://i.scdn.co/image/different')
+})
+
+test('the AI DJ picks the queue song first; the genre search is only the fallback', async () => {
+  const requests: PickRequest[] = []
+  let pickNothing = false
+  const picker: DjPicker = {
+    next: async (request) => {
+      requests.push(request)
+      if (pickNothing) return null
+      return {
+        track: {
+          id: 'b182',
+          provider: 'spotify',
+          uri: 'spotify:track:b182',
+          title: 'All the Small Things',
+          artist: 'blink-182',
+        },
+        reason: 'Pure pop punk joy.',
+      }
+    },
+    reset: () => true,
+  }
+  const genreSearches: string[] = []
+  const stack = setup({
+    picker,
+    handler: async (url) => {
+      if (url.startsWith('https://api.listenbrainz.org/'))
+        return json({
+          payload: {
+            listens: [
+              {
+                listened_at: 1710500400,
+                track_metadata: { track_name: 'Ocean Avenue', artist_name: 'Yellowcard' },
+              },
+            ],
+          },
+        })
+      genreSearches.push(new URL(url).searchParams.get('q') ?? '')
+      return json({
+        tracks: {
+          items: [
+            {
+              id: 'genre-1',
+              name: 'Genre Song',
+              uri: 'spotify:track:genre-1',
+              artists: [{ name: 'Band' }],
+              duration_ms: 200000,
+            },
+          ],
+        },
+      })
+    },
+  })
+  const host = await signIn(stack, 'picks-host')
+  const keys = await createRoom(stack, host.sessionCookie, { dj: 'Roxy', current: realTrack() })
+  const rotate = () =>
+    stack.api(
+      makeRequest('/api/party/rotation', {
+        method: 'POST',
+        cookie: host.sessionCookie,
+        token: keys.guest,
+        body: { genre: 'pop punk', offset: 0 },
+      }),
+    )
+  const picked = await (await rotate()).json()
+  assert.deepEqual(
+    { id: picked.track.id, reason: picked.reason },
+    { id: 'b182', reason: 'Pure pop punk joy.' },
+  )
+  assert.deepEqual(genreSearches, [], 'no genre search when the DJ picks')
+  const [first] = requests
+  assert.equal(first.dj, 'Roxy')
+  assert.ok(first.excluded.has(realTrack().id), 'the current song is never picked')
+  assert.ok(first.recent.some((entry) => entry.startsWith(realTrack().title)))
+  // Listening data is used only with AI sharing on.
+  assert.deepEqual((await first.taste()).listens, [])
+  await connectListenBrainz(stack, host.sessionCookie, true)
+  assert.deepEqual((await first.taste()).listens, [{ title: 'Ocean Avenue', artist: 'Yellowcard' }])
+
+  pickNothing = true
+  const fallback = await (await rotate()).json()
+  assert.equal(fallback.track.id, 'genre-1')
+  assert.deepEqual(genreSearches, ['genre:"pop punk"'])
+})
+
+test('Ask DJ for next answers with the AI DJ pick and its in-character reason', async () => {
+  const picker: DjPicker = {
+    next: async () => ({
+      track: {
+        id: 'nfg',
+        provider: 'spotify',
+        uri: 'spotify:track:nfg',
+        title: 'My Friends Over You',
+        artist: 'New Found Glory',
+      },
+      reason: 'Singalong chorus incoming, mate!',
+    }),
+    reset: () => true,
+  }
+  const stack = setup({ picker })
+  const host = await signIn(stack, 'ask-host')
+  const keys = await createRoom(stack, host.sessionCookie, { dj: 'Roxy', current: realTrack() })
+  const response = await stack.api(
+    makeRequest('/api/party/recommendation', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: keys.guest,
+      body: {},
+    }),
+  )
+  assert.equal(response.status, 200)
+  const recommendation = await response.json()
+  assert.equal(recommendation.source, 'model')
+  assert.equal(recommendation.track.id, 'nfg')
+  assert.equal(recommendation.reason, 'Singalong chorus incoming, mate!')
 })
 
 test('a DJ rotation pick quietly starts cover discovery for its artist and room DJ', async () => {

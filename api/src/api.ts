@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
+  MAX_DJ_REASON_LENGTH,
   MAX_CUSTOM_DJ_PROMPT_LENGTH,
   MAX_PLAYBACK_EVENTS_PER_PAGE,
   changeSchemaWithRevision,
@@ -33,8 +34,6 @@ import {
   resolveTrackInputSchema,
   playSpotifyInputSchema,
   playerTokenResponseSchema,
-  partySharingInputSchema,
-  roomConsensusSchema,
   type Evidence,
   type MusicalDna,
   type PlaybackActorClass,
@@ -58,7 +57,6 @@ import {
 import { extractFacts, verifyClaims } from './insights/verifier.ts'
 import { renderVerifiedReason } from './insights/renderer.ts'
 import { computeMusicalDna } from './insights/dna.ts'
-import { rankConsensusCandidates, type ConsensusContributor } from './insights/room-consensus.ts'
 import { createMetaBrainz, type MetaBrainzOptions } from './musicbrainz.ts'
 import {
   isPlayableRoomTrack,
@@ -130,6 +128,8 @@ import {
 import type { Auth } from './auth.ts'
 import type { SongPackager } from './dj/song-packages.ts'
 import type { CoverScout } from './dj/covers.ts'
+import type { DjPicker } from './dj/picks.ts'
+import type { PickTaste } from './dj/conversational.ts'
 import { isTrustedOrigin } from './auth.ts'
 import { prunePendingStates } from './oauth.ts'
 
@@ -137,7 +137,6 @@ export { ensureInitialCustomDj, INITIAL_CUSTOM_DJ }
 
 type ListeningConnection = { username: string; shareForAi: boolean }
 // Process-local and limited to one admission, even if the room lasts for years.
-type PartySharingGrant = { accessId: string; expires: number; itemKeys?: string[] }
 // Per-account minute bucket for the player-token exchange (MU0b); buckets from
 // elapsed minutes are pruned on use (#162).
 export type PlayerTokenBucket = { minute: number; count: number }
@@ -170,6 +169,8 @@ export type ApiOptions = {
   packager?: SongPackager
   // Looks for covers the artists the DJ queues have recorded.
   covers?: CoverScout
+  // The AI DJ's picks for the queue (genre search is the fallback).
+  picker?: DjPicker
 }
 
 const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
@@ -360,9 +361,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     options.chatMessageRepo ?? new InMemoryChatMessageRepository(roomRepo, invitationRepo)
   const listeningEventRepo = options.listeningEventRepo ?? new InMemoryListeningEventRepository()
   const listening = new Map<string, ListeningConnection>()
-  const partySharing = new Map<string, PartySharingGrant>()
   const initializedDemoAccounts = new Set<string>()
-  const partySharingKey = (roomId: string, accountId: string) => `${roomId}:${accountId}`
   // Accounts already considered for first-time custom DJ seeding. Prevents
   // re-seeding after the user intentionally deletes every custom DJ.
   const initialDjSeededAccounts = new Set<string>()
@@ -440,6 +439,47 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       shareForAi: connection?.shareForAi ?? false,
     })
   }
+  // The host's taste for the AI DJ: genres they play in Encore, plus recent
+  // listens only where they permit it (ListenBrainz with AI sharing on,
+  // playlists where the feature is enabled). Guests' data is never used.
+  const hostTaste = async (accountId: string): Promise<PickTaste> => {
+    const taste: PickTaste = { genres: [], listens: [] }
+    try {
+      const plays = await trackPlayRepo.findByAccount(accountId, 30)
+      taste.genres = [
+        ...new Set(plays.map((play) => play.genre).filter((g) => g && g !== 'unknown')),
+      ]
+    } catch {
+      // Play history is optional
+    }
+    const connection = listening.get(accountId)
+    if (connection?.shareForAi) {
+      try {
+        const items =
+          connection.username === 'evaluator-demo'
+            ? demoListenbrainzRecent
+            : await listenbrainzRecent(connection.username, fetcher)
+        taste.listens.push(...items.map((item) => ({ title: item.title, artist: item.artist })))
+      } catch {
+        // ListenBrainz is optional
+      }
+    }
+    if ((await entitlementsFor(accountId)).features.playlistEvidence && playlistRepo) {
+      try {
+        const signals = extractPlaylistPreferenceSignals(
+          await playlistRepo.findByAccount(accountId),
+        )
+        taste.listens.push(
+          ...signals.evidence.map((item) => ({ title: item.title, artist: item.artist })),
+        )
+        taste.genres = [...new Set([...taste.genres, ...signals.genreAffinities])]
+      } catch {
+        // Playlists are optional
+      }
+    }
+    taste.listens = taste.listens.slice(0, 30)
+    return taste
+  }
   // Party responses carry resolved track metadata alongside the queue IDs.
   const partyState = async (currentRoom: RoomRecord) => {
     const requests = await queueRepo.getRequests(currentRoom.id, currentRoom.dj)
@@ -488,7 +528,19 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   }
   // Recommendation responses are recorded as pending acceptances for the room
   // before they are returned, so POST /api/party/current can attribute them.
-  const respondRecommendation = (roomId: string, recommendation: Recommendation, nowMs: number) => {
+  const respondRecommendation = (roomId: string, given: Recommendation, nowMs: number) => {
+    // Fallback reasons are diagnostics: log them, and give listeners a line
+    // the DJ would actually say.
+    let recommendation = given
+    if (given.source === 'fallback') {
+      console.info(`Encore: DJ fallback pick: ${given.reason}`)
+      recommendation = {
+        ...given,
+        reason: given.track
+          ? `Keeping the vibe going with ${given.track.title} by ${given.track.artist}.`
+          : 'Keeping the vibe going.',
+      }
+    }
     pendingRecommendations.set(roomId, {
       trackId: recommendation.track?.id ?? recommendation.trackId,
       expires: nowMs + config().rooms.pendingRecommendationTtlMs,
@@ -1075,7 +1127,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (req.method === 'POST' && !isJson(req)) return error(415, 'Send JSON')
     const now = clock()
     prunePendingStates(pendingRecommendations, now, config().rooms.maxTotalActive)
-    prunePendingStates(partySharing, now, partySharing.size)
     if (path === '/api/party' && (req.method === 'PUT' || req.method === 'POST')) {
       const reuseLatest = req.method === 'PUT'
       if (
@@ -1203,9 +1254,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       // Room-scoped chat purge on party close (privacy invariant).
       await chatMessageRepo.deleteByRoom(room.id)
       pendingRecommendations.delete(room.id)
-      for (const key of partySharing.keys()) {
-        if (key.startsWith(`${room.id}:`)) partySharing.delete(key)
-      }
       await roomRepo.delete(room.id)
       return Response.json({ closed: true })
     }
@@ -1259,6 +1307,29 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (room.currentTrack) excluded.add(room.currentTrack)
       // The DJ keeps several songs queued; never pick one already waiting.
       for (const queued of await queueRepo.getRequests(room.id, room.dj)) excluded.add(queued)
+      // The AI DJ chooses first: songs in the room's style and the DJ's persona,
+      // confirmed on Spotify and fit-checked. Genre search is the fallback.
+      if (options.picker) {
+        const pickRoom = room
+        const roomRecords = await roomTrackRepo.findByRoom(pickRoom.id)
+        for (const record of roomRecords) excluded.add(record.id)
+        const current = roomRecords.find((record) => record.id === pickRoom.currentTrack)
+        const pick = await options.picker
+          .next({
+            roomId: room.id,
+            dj: room.dj,
+            excluded,
+            recent: roomRecords.map((record) => `${record.title} — ${record.artist}`),
+            ...(current ? { current: { title: current.title, artist: current.artist } } : {}),
+            taste: () => hostTaste(pickRoom.ownerId),
+          })
+          .catch(() => null)
+        if (pick) {
+          const track = roomTrackSchema.parse(pick.track)
+          void options.covers?.discover({ roomId: room.id, dj: room.dj, artist: track.artist })
+          return Response.json({ track, ...(pick.reason ? { reason: pick.reason } : {}) })
+        }
+      }
       try {
         const result = await searchRotation(
           token,
@@ -1458,6 +1529,56 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     }
     if (req.method === 'POST' && path === '/api/party/recommendation') {
       if (!isHost) return error(403, 'Host access required')
+      // The AI DJ chooses: a song in the room's style and the DJ's persona,
+      // confirmed on Spotify and fit-checked, with the DJ's own reason.
+      if (options.picker && !isDemoAccount(account)) {
+        const pickRoom = room
+        const roomRecords = await roomTrackRepo.findByRoom(pickRoom.id)
+        const muted = await mutedTrackRepo.findActiveMuted(account.id, now)
+        const excluded = new Set([
+          ...muted.map((t) => t.trackId),
+          ...roomRecords.map((record) => record.id),
+          ...(await queueRepo.getRequests(pickRoom.id, pickRoom.dj)),
+        ])
+        const current = roomRecords.find((record) => record.id === pickRoom.currentTrack)
+        const pick = await options.picker
+          .next({
+            roomId: pickRoom.id,
+            dj: pickRoom.dj,
+            excluded,
+            recent: roomRecords.map((record) => `${record.title} — ${record.artist}`),
+            ...(current ? { current: { title: current.title, artist: current.artist } } : {}),
+            taste: () => hostTaste(pickRoom.ownerId),
+          })
+          .catch(() => null)
+        if (pick) {
+          const track = roomTrackSchema.parse(pick.track)
+          void options.covers?.discover({
+            roomId: pickRoom.id,
+            dj: pickRoom.dj,
+            artist: track.artist,
+          })
+          return respondRecommendation(
+            pickRoom.id,
+            {
+              trackId: track.id,
+              title: track.title,
+              artist: track.artist,
+              spotifyUri: track.uri,
+              previewUrl: track.previewUrl ?? null,
+              track,
+              dj: pickRoom.dj,
+              reason: (
+                pick.reason || `Here's one for the room: ${track.title} by ${track.artist}.`
+              ).slice(0, MAX_DJ_REASON_LENGTH),
+              evidenceIds: [],
+              source: 'model',
+              revision: pickRoom.revision,
+            },
+            now,
+          )
+        }
+      }
       const currentRequests = await queueRepo.getRequests(room.id, room.dj)
       const snapshot = {
         dj: room.dj,
@@ -1755,103 +1876,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         return respondRecommendation(room.id, staleFallback, now)
       }
       return respondRecommendation(room.id, recommendation, now)
-    }
-    // Phase 8 MU7: per-room session sharing grant. Joined members opt in to
-    // share selected listening items with the room DJ for consensus scoring.
-    if (path === '/api/party/sharing' && req.method === 'POST') {
-      const parsed = partySharingInputSchema.safeParse(await readJson(req))
-      if (!parsed.success) return error(400, 'Invalid party sharing input')
-      const key = partySharingKey(room.id, account.id)
-      if (parsed.data.optedIn) {
-        const accessId = await roomAccessId(room, account.id, invitationRepo, now)
-        if (!accessId) return missing()
-        partySharing.set(key, {
-          accessId,
-          expires: now + config().rooms.partySharingTtlMs,
-          itemKeys: parsed.data.itemKeys,
-        })
-      } else {
-        partySharing.delete(key)
-      }
-      return Response.json({ roomId: room.id, accountId: account.id, ...parsed.data })
-    }
-    // Phase 8 MU7: multi-participant consensus discovery. Does not mutate the
-    // queue; host confirmation via POST /api/party/current remains authoritative.
-    if (path === '/api/party/consensus' && req.method === 'POST') {
-      const members = await invitationRepo.findMembershipsByRoom(room.id, now)
-      const roomRecords = await roomTrackRepo.findByRoom(room.id)
-      const currentRecord = roomRecords.find((record) => record.id === room.currentTrack)
-      const currentTrack = currentRecord ? toRoomTrack(currentRecord) : undefined
-      const activeMuted = await mutedTrackRepo.findActiveMuted(room.ownerId, now)
-      const mutedTrackIds = new Set(activeMuted.map((m) => m.trackId))
-      const candidatePool = roomRecords.map(toRoomTrack)
-
-      const contributors: ConsensusContributor[] = []
-      for (const member of members) {
-        const grant = partySharing.get(partySharingKey(room.id, member.accountId))
-        if (!grant || grant.accessId !== (member.invitationId ?? 'host')) continue
-        const connection = listening.get(member.accountId)
-        if (!connection || !connection.shareForAi) continue
-
-        let evidence: Evidence[] = []
-        try {
-          if (connection.username === 'evaluator-demo') {
-            evidence = demoListenbrainzRecent.map((item) => ({
-              ...item,
-              source: 'listenbrainz' as const,
-            }))
-          } else {
-            evidence = (await listenbrainzRecent(connection.username, fetcher)).map((item) => ({
-              ...item,
-              source: 'listenbrainz' as const,
-            }))
-          }
-        } catch {
-          evidence = []
-        }
-        if (grant.itemKeys && grant.itemKeys.length > 0) {
-          const allowed = new Set(grant.itemKeys)
-          evidence = evidence.filter((item) => allowed.has(item.id))
-        }
-        if (evidence.length === 0) continue
-
-        // Prefer room-scoped playback/request events; fall back to account plays.
-        let lastRepresentedMs = 0
-        try {
-          const events = await playbackEventRepo.findByAccount(member.accountId, 50)
-          for (const event of events) {
-            if (event.roomId !== room.id) continue
-            const ts = Date.parse(event.createdAt)
-            if (Number.isFinite(ts) && ts > lastRepresentedMs) lastRepresentedMs = ts
-          }
-          if (lastRepresentedMs === 0) {
-            const plays = await trackPlayRepo.findByAccount(member.accountId, 1)
-            const playedAt = plays[0]?.playedAt
-            if (playedAt) {
-              const ts = Date.parse(playedAt)
-              if (Number.isFinite(ts)) lastRepresentedMs = ts
-            }
-          }
-        } catch {
-          lastRepresentedMs = 0
-        }
-
-        contributors.push({
-          accountId: member.accountId,
-          evidence,
-          optedIn: true,
-          lastRepresentedMs,
-        })
-      }
-
-      const consensus = rankConsensusCandidates(
-        room.id,
-        candidatePool,
-        contributors,
-        currentTrack,
-        { mutedTrackIds },
-      )
-      return Response.json(roomConsensusSchema.parse(consensus))
     }
     return missing()
   }

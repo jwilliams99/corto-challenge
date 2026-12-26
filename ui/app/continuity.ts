@@ -5,9 +5,15 @@ export type RotationMemory = { genre: Genre; offset: number }
 // Only authored style signals and the prior genre chosen before search.
 // No Spotify metadata or listening history is stored.
 export function rotation(style: string, recent?: RotationMemory) {
-  const matching = rotationGenres.filter((key) =>
-    style.toLowerCase().replaceAll('-', ' ').includes(key),
-  )
+  const words = ` ${style
+    .toLowerCase()
+    .replace(/[^a-z0-9&]+/g, ' ')
+    .trim()} `
+  // Whole-word matches only, most specific (longest) first: "Pop punk" is
+  // pop punk, not pop.
+  const matching = rotationGenres
+    .filter((key) => words.includes(` ${key} `))
+    .sort((a, b) => b.length - a.length)
   const genre =
     matching.find((key) => key === recent?.genre) ?? matching[0] ?? recent?.genre ?? 'dance'
   return { genre, offset: recent?.genre === genre ? (recent.offset + 1) % ROTATION_WINDOW : 0 }

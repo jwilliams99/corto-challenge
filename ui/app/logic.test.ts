@@ -98,10 +98,11 @@ test('search, invite and recommendation helpers enforce UI boundaries', () => {
   assert.equal(inviteToken('#invite=short'), null)
   assert.equal(inviteToken('#other=value'), null)
   assert.equal(inviteToken(''), null)
-  assert.equal(recommendationSourceLabel('model'), 'Model insight · grounded evidence')
-  assert.equal(recommendationSourceLabel('fallback'), 'Fair rotation · deterministic fallback')
-  assert.equal(recommendationEvidenceLabel('model', ['lb-1']), 'Evidence: lb-1')
-  assert.equal(recommendationEvidenceLabel('fallback', []), 'No model inference used.')
+  assert.equal(recommendationSourceLabel('model'), 'DJ pick')
+  assert.equal(recommendationSourceLabel('fallback'), 'Keeping the vibe going')
+  assert.equal(recommendationEvidenceLabel('model', ['lb-1']), 'Based on your shared listening')
+  assert.equal(recommendationEvidenceLabel('model', []), '')
+  assert.equal(recommendationEvidenceLabel('fallback', []), '')
 })
 
 test('nextTrack plays the first queued request track', () => {

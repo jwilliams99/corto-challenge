@@ -26,3 +26,10 @@ test('DJ rotation honours an authored style and advances through the pool', () =
   assert.deepEqual(rotation('disco', previous), { genre: 'disco', offset: 0 })
   assert.deepEqual(rotation('unknown', previous), { genre: 'metal', offset: 1 })
 })
+test('the most specific matching genre wins, by whole words', () => {
+  assert.equal(rotation('Pop punk').genre, 'pop punk')
+  assert.equal(rotation('Pop-Punk / Emo').genre, 'pop punk')
+  assert.equal(rotation('Thrash metal').genre, 'thrash metal')
+  assert.equal(rotation('Electronic / Pop').genre, 'electronic')
+  assert.equal(rotation('Emotional ballads').genre, 'dance', 'emo needs the whole word')
+})

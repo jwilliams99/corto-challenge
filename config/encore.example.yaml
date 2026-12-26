@@ -24,7 +24,6 @@
 #   invitationTtlMs: 14400000         # 4 hours; new invitations only
 #   maxTotalActive: 100               # across all owners
 #   pendingRecommendationTtlMs: 14400000
-#   partySharingTtlMs: 14400000
 
 # chat:
 #   presenceGraceMs: 5000             # departures settle after this window

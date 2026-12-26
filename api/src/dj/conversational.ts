@@ -20,6 +20,7 @@ import { config } from '../config/index.ts'
 import { entitlementsFor } from '../entitlements.ts'
 import type { OpenRouterConfig } from './openrouter.ts'
 import { verifyCover, type CoverIdea } from './covers.ts'
+import type { PickIdea } from './picks.ts'
 import type {
   PlaybackEventRecord,
   PlaybackEventRepository,
@@ -738,11 +739,174 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
     }
   }
 
+  // One OpenRouter JSON call with the layered prompt; null on any failure.
+  const askJson = async (
+    input: { djStyle?: string; djPrompt?: string | null },
+    outputContract: string,
+    payload: Record<string, unknown>,
+    options: { temperature: number; maxTokens: number },
+  ): Promise<unknown> => {
+    const { systemPrompt, userContext } = composeLayeredPrompt({
+      operatorPrompt,
+      djStyle: input.djStyle,
+      djPrompt: input.djPrompt,
+      outputContract,
+    })
+    try {
+      const response = await fetcher('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${openRouter.apiKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: openRouter.model,
+          temperature: options.temperature,
+          max_tokens: options.maxTokens,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: JSON.stringify({ userContext, ...payload }) },
+          ],
+        }),
+        signal: AbortSignal.timeout(openRouter.timeoutMs ?? config().dj.openRouterTimeoutMs),
+      })
+      if (!response.ok) return null
+      const data = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string } }>
+      }
+      const content = data.choices?.[0]?.message?.content
+      return content ? parseJsonContent(content) : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * A batch of songs for the room, chosen by the DJ: every song must fit the
+   * room's music classification (the DJ's style) and persona; the listener's
+   * permitted taste only chooses among fitting songs. Null when unavailable.
+   */
+  const pickIdeas = async (input: PickIdeasInput): Promise<PickIdea[] | null> => {
+    if (!openRouter.apiKey || !openRouter.model) return null
+    if (!(await checkRateLimits(input.roomOwnerId, input.roomId, input.roomOwnerId))) return null
+    const style = input.djStyle?.trim() || 'the DJ persona'
+    const output = await askJson(
+      input,
+      '{"picks": [{"title": "<song title>", "artist": "<main artist>", "genre": "<the song\'s genre>", "reason": "<short in-character reason>"}]}',
+      {
+        task: [
+          `Choose ${PICK_BATCH_SIZE} songs to play next in this room.`,
+          `The room's music classification is "${style}". Every song MUST belong to it and suit the DJ persona.`,
+          'Never choose a song outside that classification, even if the listener taste or the current song suggests it.',
+          'Among fitting songs, prefer ones the listener is likely to love given listenerTaste.',
+          'Use at most two songs per artist and never include anything in recentlyPlayed.',
+          'Only real, officially released songs that are on Spotify; use the main credited artist.',
+          'Give each song its genre and a short in-character reason under 140 characters.',
+        ].join(' '),
+        roomClassification: style,
+        nowPlaying: input.current ?? null,
+        recentlyPlayed: input.recent.slice(-30),
+        listenerTaste: input.taste,
+      },
+      { temperature: 0.7, maxTokens: 900 },
+    )
+    const parsed = pickIdeasOutputSchema.safeParse(output)
+    if (!parsed.success) return null
+    return parsed.data.picks.slice(0, PICK_BATCH_SIZE).map((pick) => ({
+      title: pick.title,
+      artist: pick.artist,
+      ...(pick.genre ? { genre: pick.genre } : {}),
+      ...(pick.reason
+        ? { reason: chatSafeReason(sanitizeDjOutput(pick.reason, operatorPrompt)) }
+        : {}),
+    }))
+  }
+
+  /**
+   * The fit check: which proposed songs clearly belong to the room's music
+   * classification and suit the persona. Strict: unsure means excluded.
+   * Part of the same pick, so it does not spend the DJ budget again.
+   */
+  const pickFits = async (input: PickFitsInput): Promise<number[] | null> => {
+    if (!openRouter.apiKey || !openRouter.model) return null
+    const style = input.djStyle?.trim() || 'the DJ persona'
+    const output = await askJson(
+      input,
+      '{"fits": [<index of each fitting song>]}',
+      {
+        task: [
+          `Check these songs against the room's music classification "${style}" and the DJ persona.`,
+          'Return the indexes of songs whose primary genre clearly belongs to the classification and that suit the persona.',
+          'Exclude a song whose primary genre is outside the classification, even if the artist sometimes crosses over.',
+          'When unsure, exclude it.',
+        ].join(' '),
+        roomClassification: style,
+        songs: input.ideas.map((idea, index) => ({
+          index,
+          title: idea.title,
+          artist: idea.artist,
+          claimedGenre: idea.genre ?? null,
+        })),
+      },
+      { temperature: 0, maxTokens: 200 },
+    )
+    const parsed = pickFitsOutputSchema.safeParse(output)
+    if (!parsed.success) return null
+    return parsed.data.fits.filter((index) => index >= 0 && index < input.ideas.length)
+  }
+
   return {
     handleMessage,
     commentary,
     coverIdeas,
+    pickIdeas,
+    pickFits,
   }
+}
+
+const PICK_BATCH_SIZE = 8
+const pickIdeasOutputSchema = z.object({
+  picks: z
+    .array(
+      z.object({
+        title: z.string().trim().min(1).max(255),
+        artist: z.string().trim().min(1).max(255),
+        genre: z.string().trim().max(64).optional().catch(undefined),
+        reason: z.string().trim().max(400).optional().catch(undefined),
+      }),
+    )
+    .max(20),
+})
+const pickFitsOutputSchema = z.object({ fits: z.array(z.number().int()).max(20) })
+const chatSafeReason = (text: string) =>
+  text
+    .replace(/\[[a-z][a-z -]{0,24}\]/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200)
+
+export type PickTaste = {
+  // Genres the host plays in Encore.
+  genres: string[]
+  // Recent listens the host permits (ListenBrainz with AI sharing, playlists).
+  listens: Array<{ title: string; artist: string }>
+}
+
+export type PickIdeasInput = {
+  roomId: string
+  roomOwnerId: string
+  djName: string
+  djStyle?: string
+  djPrompt?: string | null
+  current?: { title: string; artist: string }
+  recent: string[]
+  taste: PickTaste
+}
+
+export type PickFitsInput = {
+  djStyle?: string
+  djPrompt?: string | null
+  ideas: PickIdea[]
 }
 
 type Miss = { kind: 'song'; title: string; artist: string } | { kind: 'covers'; artist: string }
