@@ -699,7 +699,8 @@ nav button.soon:first-of-type {
   padding: 20px 10px;
 }
 .chat-message {
-  max-width: 88%;
+  /* Long messages reach the same margin on the right as on the left. */
+  max-width: 100%;
   align-self: flex-start;
 }
 .chat-message-header {
@@ -737,6 +738,26 @@ nav button.soon:first-of-type {
 }
 .chat-message-dj .chat-text {
   background: var(--bg);
+}
+/* People's line breaks are kept; DJ messages are laid out as paragraphs and lists. */
+p.chat-text {
+  white-space: pre-line;
+}
+.dj-text > * {
+  margin: 0;
+}
+.dj-text > * + * {
+  margin-top: 8px;
+}
+.dj-text ul,
+.dj-text ol {
+  padding-left: 22px;
+}
+.dj-text li + li {
+  margin-top: 3px;
+}
+.dj-text strong {
+  color: var(--amber);
 }
 .chat-message-system {
   align-self: center;

@@ -17,6 +17,34 @@ import {
   type ChatConnectionStatus,
 } from './chat'
 import type { RoomApiCall } from './transport'
+import { parseDjText, type DjSpan } from './dj-text'
+
+// A DJ message laid out for reading: paragraphs, lists and bold, all as text.
+function DjText({ text }: { text: string }) {
+  const line = (spans: DjSpan[]) =>
+    spans.map((span, i) => (span.bold ? <strong key={i}>{span.text}</strong> : span.text))
+  return (
+    <div className="chat-text dj-text">
+      {parseDjText(text).map((block, i) =>
+        block.kind === 'p' ? (
+          <p key={i}>{line(block.spans)}</p>
+        ) : block.kind === 'ul' ? (
+          <ul key={i}>
+            {block.items.map((item, j) => (
+              <li key={j}>{line(item)}</li>
+            ))}
+          </ul>
+        ) : (
+          <ol key={i}>
+            {block.items.map((item, j) => (
+              <li key={j}>{line(item)}</li>
+            ))}
+          </ol>
+        ),
+      )}
+    </div>
+  )
+}
 
 export type ChatPaneProps = {
   room: Party
@@ -223,7 +251,11 @@ export function ChatPane({
                   {attr.badge && <span className="dj-badge">{attr.badge}</span>}
                   <time className="chat-time">{formatChatTime(msg.createdAt)}</time>
                 </div>
-                <p className="chat-text">{msg.text}</p>
+                {msg.sender === 'dj' ? (
+                  <DjText text={msg.text} />
+                ) : (
+                  <p className="chat-text">{msg.text}</p>
+                )}
                 {msg.actionCard && (
                   <div className="chat-action-card" data-testid="chat-action-card">
                     {msg.actionCard.type === 'queue_suggestion' ? (

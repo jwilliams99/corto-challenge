@@ -1,0 +1,49 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { parseDjText } from './dj-text.ts'
+
+test('DJ text splits into paragraphs at line breaks', () => {
+  assert.deepEqual(parseDjText('First thought.\n\nSecond thought.\nThird line.'), [
+    { kind: 'p', spans: [{ text: 'First thought.' }] },
+    { kind: 'p', spans: [{ text: 'Second thought.' }] },
+    { kind: 'p', spans: [{ text: 'Third line.' }] },
+  ])
+})
+
+test('DJ text turns dash, star, bullet and numbered lines into lists', () => {
+  assert.deepEqual(parseDjText('Cameos:\n- Oli Sykes\n* Pete Wentz\n• Andrew W.K.\nWhat an era.'), [
+    { kind: 'p', spans: [{ text: 'Cameos:' }] },
+    {
+      kind: 'ul',
+      items: [[{ text: 'Oli Sykes' }], [{ text: 'Pete Wentz' }], [{ text: 'Andrew W.K.' }]],
+    },
+    { kind: 'p', spans: [{ text: 'What an era.' }] },
+  ])
+  assert.deepEqual(parseDjText('1. Intro\n2) Riff'), [
+    { kind: 'ol', items: [[{ text: 'Intro' }], [{ text: 'Riff' }]] },
+  ])
+})
+
+test('a run of three or more inline bullets becomes a list after its lead-in', () => {
+  assert.deepEqual(parseDjText('The cameos: Oli Sykes • Pete Wentz • Andrew W.K.'), [
+    { kind: 'p', spans: [{ text: 'The cameos:' }] },
+    {
+      kind: 'ul',
+      items: [[{ text: 'Oli Sykes' }], [{ text: 'Pete Wentz' }], [{ text: 'Andrew W.K.' }]],
+    },
+  ])
+  // Two items are just a sentence.
+  assert.deepEqual(parseDjText('Riffs • breakdowns'), [
+    { kind: 'p', spans: [{ text: 'Riffs • breakdowns' }] },
+  ])
+})
+
+test('**bold** becomes emphasis and nothing is ever treated as HTML', () => {
+  assert.deepEqual(parseDjText('Now **that** is <b>heavy</b>'), [
+    {
+      kind: 'p',
+      spans: [{ text: 'Now ' }, { text: 'that', bold: true }, { text: ' is <b>heavy</b>' }],
+    },
+  ])
+  assert.deepEqual(parseDjText('  \n\n '), [])
+})

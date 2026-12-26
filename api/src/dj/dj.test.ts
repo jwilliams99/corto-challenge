@@ -1133,3 +1133,11 @@ test('running_order resolves suggested tracks against Spotify when not already i
   assert.equal(reply.actionCard.type, 'running_order')
   assert.equal(reply.actionCard.tracks[0].title, 'Doomswitch')
 })
+
+test('chat replies are asked for short paragraphs and one-per-line lists; other tasks keep their own contract', () => {
+  const chat = composeLayeredPrompt({ djStyle: 'Metalcore' }).systemPrompt
+  assert.match(chat, /short paragraphs separated by a blank line/)
+  assert.match(chat, /one per line, each starting with "- "/)
+  const task = composeLayeredPrompt({ outputContract: '{"reply": "<one line>"}' }).systemPrompt
+  assert.doesNotMatch(task, /short paragraphs/)
+})

@@ -1,0 +1,61 @@
+// Formats a DJ chat message for easy reading: paragraphs at line breaks,
+// lists from dash, star, bullet or numbered lines (and from a run of inline
+// " • " bullets), and **bold** emphasis. The result is plain data rendered as
+// React text, so nothing in a message is ever treated as HTML.
+
+export type DjSpan = { text: string; bold?: true }
+export type DjBlock = { kind: 'p'; spans: DjSpan[] } | { kind: 'ul' | 'ol'; items: DjSpan[][] }
+
+const BULLET = /^\s*[-*•]\s+(.*)$/
+const NUMBERED = /^\s*\d{1,2}[.)]\s+(.*)$/
+const INLINE_BULLET = /\s+•\s+/
+
+function spans(text: string): DjSpan[] {
+  const out: DjSpan[] = []
+  const pattern = /\*\*(.+?)\*\*/g
+  let last = 0
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > last) out.push({ text: text.slice(last, match.index) })
+    out.push({ text: match[1], bold: true })
+    last = match.index + match[0].length
+  }
+  if (last < text.length) out.push({ text: text.slice(last) })
+  return out
+}
+
+export function parseDjText(text: string): DjBlock[] {
+  const blocks: DjBlock[] = []
+  const addItem = (kind: 'ul' | 'ol', item: string) => {
+    const previous = blocks.at(-1)
+    if (previous && previous.kind === kind) previous.items.push(spans(item.trim()))
+    else blocks.push({ kind, items: [spans(item.trim())] })
+  }
+  for (const raw of text.replace(/\r\n?/g, '\n').split('\n')) {
+    const line = raw.trim()
+    if (!line) continue
+    const bullet = BULLET.exec(line)
+    if (bullet) {
+      addItem('ul', bullet[1])
+      continue
+    }
+    const numbered = NUMBERED.exec(line)
+    if (numbered) {
+      addItem('ol', numbered[1])
+      continue
+    }
+    const parts = line.split(INLINE_BULLET)
+    if (parts.length >= 3) {
+      // A lead-in ending with a colon ("The cameos: A • B • C") stays a
+      // paragraph above the list.
+      const colon = parts[0].lastIndexOf(': ')
+      if (colon >= 0) {
+        blocks.push({ kind: 'p', spans: spans(parts[0].slice(0, colon + 1)) })
+        parts[0] = parts[0].slice(colon + 2)
+      }
+      for (const part of parts) addItem('ul', part)
+      continue
+    }
+    blocks.push({ kind: 'p', spans: spans(line) })
+  }
+  return blocks
+}

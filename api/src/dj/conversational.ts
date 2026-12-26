@@ -112,6 +112,7 @@ export function composeLayeredPrompt(options: {
       [
         '{"reply": "<in-character chat response under 1000 characters>", "adaptation"?: {"type": "queue_suggestion", "title": "<track title>", "artist": "<artist>", "reason"?: "<brief reason>"} | {"type": "running_order", "tracks": [{"title": "<track title>", "artist": "<artist>"}], "reason"?: "<brief reason>"} | {"type": "cover_lookup", "artist": "<artist>"}}',
         'When someone asks which covers an artist has recorded, return the cover_lookup adaptation for that artist and do not name covers yourself: the platform checks and lists them.',
+        'Write the reply so it is easy to read in a chat window: short paragraphs separated by a blank line (\\n\\n), and any list of three or more items one per line, each starting with "- ". No headings, tables or other markdown apart from **bold** for a song or artist name.',
       ].join('\n'),
   ].join('\n')
 
