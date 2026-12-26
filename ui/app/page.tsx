@@ -44,12 +44,7 @@ import {
   createDebouncedEmitter,
   VOLUME_TELEMETRY_DEBOUNCE_MS,
 } from './transport'
-import {
-  formatAnnouncement,
-  playAnnouncement,
-  cancelAnnouncement,
-  executeQueueTransition,
-} from './announcements'
+import { cancelAnnouncement } from './announcements'
 import { playDjVoice, stopDjVoice } from './dj-voice'
 import { type RotationMemory, rotation } from './continuity'
 import { PLAYBACK_POLL_MS, trackObserver, transportLabel } from './completion'
@@ -200,7 +195,6 @@ export default function Home() {
   voiceEnabledRef.current = voiceEnabled
   const [announcement, setAnnouncement] = useState<string | null>(null)
   const [isAnnouncing, setIsAnnouncing] = useState(false)
-  const [isQueuing, setIsQueuing] = useState(false)
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const [profileLoading, setProfileLoading] = useState(false)
   const [profileError, setProfileError] = useState('')
@@ -902,7 +896,6 @@ export default function Home() {
     const generation = ++queueGeneration.current
     cancelAnnouncement()
     setIsAnnouncing(false)
-    setIsQueuing(false)
     try {
       const accepted = await setCurrent(party, track)
       if (generation !== queueGeneration.current) return false
@@ -977,7 +970,6 @@ export default function Home() {
     queueGeneration.current += 1
     cancelAnnouncement()
     setIsAnnouncing(false)
-    setIsQueuing(false)
     stopPlayback()
     setPlaybackStatus('')
     partyRef.current = undefined
@@ -1120,17 +1112,26 @@ export default function Home() {
     }
   }
 
-  async function askDj() {
+  // Asks the DJ for a suggestion and adds it to the bottom of Coming up,
+  // leaving the current song playing.
+  async function requestSuggestion() {
     if (!party || guest) return
     setRecommendBusy(true)
     setRecommendation(undefined)
     try {
       const rec = await call<Recommendation>('party/recommendation', party.id, {})
-      if (partyRef.current?.id !== party.id || partyRef.current.dj !== rec.dj) return
+      const room = partyRef.current
+      if (!room || room.id !== party.id || room.dj !== rec.dj) return
+      if (!rec.track) {
+        tell(rec.reason || 'The DJ has no suggestion right now.')
+        return
+      }
+      const updated = await addRequest(call, room, rec.track, { djPick: true })
+      if (!applyRoom(updated)) return
       setRecommendation(rec)
-      tell('DJ recommendation ready.')
+      tell(`${rec.dj} added ${rec.track.title} to Coming up.`)
     } catch (err: unknown) {
-      tell((err as Error).message || 'The DJ could not propose a next track.')
+      tell((err as Error).message || 'The DJ could not suggest a song.')
     } finally {
       setRecommendBusy(false)
     }
@@ -1951,6 +1952,25 @@ export default function Home() {
         <div className="room" data-pane={mobilePane}>
           <div className="room-main">
             <section className="hero" style={{ background: heroTint }}>
+              {!guest && (
+                <button
+                  type="button"
+                  className="pill voice-toggle"
+                  aria-pressed={voiceEnabled}
+                  onClick={() => {
+                    const nextVoice = !voiceEnabled
+                    setVoiceEnabled(nextVoice)
+                    if (!nextVoice) {
+                      cancelAnnouncement()
+                      // Silence the DJ immediately and bring the music back up.
+                      stopDjVoice()
+                      setIsAnnouncing(false)
+                    }
+                  }}
+                >
+                  DJ voice: {voiceEnabled ? 'On' : 'Off'}
+                </button>
+              )}
               <div className="art large" aria-hidden="true">
                 {activeAlbumArt && activeAlbumArt !== failedArt ? (
                   <img
@@ -2033,7 +2053,17 @@ export default function Home() {
                     </button>
                   )}
                   <label className="volume">
-                    Volume
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                      <path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor" />
+                      <path
+                        d="M15.5 8.5a5 5 0 0 1 0 7"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                    <span className="sr-only">Volume</span>
                     <input
                       type="range"
                       min={0}
@@ -2045,25 +2075,8 @@ export default function Home() {
                       onChange={(e) => onVolumeChange(Number(e.target.value))}
                     />
                   </label>
-                  {!guest && (
-                    <button
-                      type="button"
-                      className="pill voice-toggle"
-                      aria-pressed={voiceEnabled}
-                      onClick={() => {
-                        const nextVoice = !voiceEnabled
-                        setVoiceEnabled(nextVoice)
-                        if (!nextVoice) {
-                          cancelAnnouncement()
-                          // Silence the DJ immediately and bring the music back up.
-                          stopDjVoice()
-                          setIsAnnouncing(false)
-                        }
-                      }}
-                    >
-                      DJ voice: {voiceEnabled ? 'On' : 'Off'}
-                    </button>
-                  )}
+                </div>
+                <div className="controls-notes">
                   {playbackStatus && (
                     <span className="playback-status" role="status">
                       <small>{playbackStatus}</small>
@@ -2179,14 +2192,6 @@ export default function Home() {
                 </div>
               ))}
             </section>
-            {!guest && (
-              <div className="end-party">
-                <small>Ending the party clears the room, its queue and chat for everyone.</small>
-                <button disabled={busy} onClick={close}>
-                  End party
-                </button>
-              </div>
-            )}
           </div>
           <ChatPane
             key={`${party.id}:${activeDj}`}
@@ -2201,9 +2206,9 @@ export default function Home() {
                   type="button"
                   className="suggest-next"
                   disabled={recommendBusy}
-                  onClick={() => askDj()}
+                  onClick={() => requestSuggestion()}
                 >
-                  {recommendBusy ? 'Suggesting…' : 'Suggest Next Song'}
+                  {recommendBusy ? 'Requesting…' : 'Request suggestion'}
                 </button>
               )
             }
@@ -2215,6 +2220,11 @@ export default function Home() {
                       <span className="eyebrow">
                         {recommendationSourceLabel(recommendation.source)}
                       </span>
+                      {recommendedTrack && (
+                        <strong>
+                          {recommendedTrack.title} · {recommendedTrack.artist}
+                        </strong>
+                      )}
                       <p>{recommendation.reason}</p>
                       {recommendationEvidenceLabel(
                         recommendation.source,
@@ -2238,73 +2248,24 @@ export default function Home() {
                           </a>
                         </p>
                       )}
-                      {playbackStatus && (
-                        <p className="playback-status" role="status">
-                          <small>{playbackStatus}</small>
-                        </p>
-                      )}
-                      {recommendedTrack && (
-                        <button
-                          className="play"
-                          disabled={isQueuing || isAnnouncing}
-                          onClick={async () => {
-                            const gen = ++queueGeneration.current
-                            setIsQueuing(true)
-                            const formatted = formatAnnouncement({
-                              dj: recommendation.dj,
-                              title: recommendedTrack.title,
-                              reason: recommendation.reason,
-                            })
-                            setAnnouncement(formatted)
-                            setIsAnnouncing(true)
-                            setPlaybackStatus(`Announcing next track with ${recommendation.dj}…`)
-
-                            let accepted = recommendedTrack
-                            try {
-                              const result = await executeQueueTransition({
-                                announcementText: formatted,
-                                // The server voices it when the song starts.
-                                voiceEnabled: voiceEnabled && !party.djVoice,
-                                stopPriorAudio: stopPlayback,
-                                playAnnouncement,
-                                isStale: () => queueGeneration.current !== gen,
-                                changeTrack: async () => {
-                                  accepted = await setCurrent(party, recommendedTrack)
-                                  setRecommendation(undefined)
-                                },
-                                initiatePlayback: () =>
-                                  initiateTrackPlayback({
-                                    uri: accepted.uri,
-                                    previewUrl: accepted.previewUrl,
-                                    deviceId: spotifyDeviceId.current,
-                                  }),
-                                onStatus: setPlaybackStatus,
-                              })
-
-                              if (result.success && result.playback) {
-                                // Transport state follows the transition; no 'play'
-                                // telemetry here — the server records 'accept'.
-                                applyPlaybackResult(result.playback, accepted)
-                              }
-                            } catch {
-                              if (gen === queueGeneration.current) {
-                                setAnnouncement(null)
-                                setPlaybackStatus('')
-                                tell('Could not update this party.')
-                              }
-                            } finally {
-                              setIsAnnouncing(false)
-                              setIsQueuing(false)
-                            }
-                          }}
-                        >
-                          {isAnnouncing ? 'Announcing…' : `Queue ${recommendedTrack.title}`}
+                      <div className="recommendation-footer">
+                        <span>Added to Coming up</span>
+                        <button type="button" onClick={() => setRecommendation(undefined)}>
+                          Dismiss
                         </button>
-                      )}
+                      </div>
                     </div>
                   )
             }
           />
+          {!guest && (
+            <div className="end-party">
+              <small>Ending the party clears the room, its queue and chat for everyone.</small>
+              <button disabled={busy} onClick={close}>
+                End party
+              </button>
+            </div>
+          )}
         </div>
       )}
     </main>

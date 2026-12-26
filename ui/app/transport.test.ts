@@ -3,11 +3,13 @@ import assert from 'node:assert/strict'
 import {
   PLAYBACK_EVENTS_PATH,
   VOLUME_TELEMETRY_DEBOUNCE_MS,
+  addRequest,
   applyTransportVolume,
   createDebouncedEmitter,
   emitPlaybackEvent,
   normaliseVolumePercent,
   togglePauseResume,
+  type RoomApiCall,
   type TransportHandle,
 } from './transport.ts'
 
@@ -174,4 +176,44 @@ test('createDebouncedEmitter coalesces bursts into one emission and cancels clea
   emitter.cancel()
   await sleep(60)
   assert.equal(count, 2, 'a cancelled schedule never emits')
+})
+
+test('addRequest can queue a DJ pick, keeping the flag on a revision retry', async () => {
+  const track = {
+    id: 'sp-1',
+    provider: 'spotify' as const,
+    uri: 'spotify:track:sp1',
+    title: 'Two Past Midnight',
+    artist: 'The Afterhours',
+  }
+  const room = { id: 'room-1', dj: 'Steel DJ', revision: 3 }
+  const posts: object[] = []
+  const call = (async (path: string, _roomId: string, body?: object) => {
+    if (path === 'party') return { ...room, revision: 4 }
+    posts.push(body ?? {})
+    if (posts.length === 1) throw Object.assign(new Error('conflict'), { status: 409 })
+    return { ...room, revision: 5 }
+  }) as RoomApiCall
+  await addRequest(call, room, track, { djPick: true })
+  assert.deepEqual(posts, [
+    { track, revision: 3, djPick: true },
+    { track, revision: 4, djPick: true },
+  ])
+})
+
+test('addRequest sends no DJ pick flag for ordinary requests', async () => {
+  const track = {
+    id: 'sp-2',
+    provider: 'spotify' as const,
+    uri: 'spotify:track:sp2',
+    title: 'Sun Room',
+    artist: 'Mira Lane',
+  }
+  const posts: object[] = []
+  const call = (async (_path: string, _roomId: string, body?: object) => {
+    posts.push(body ?? {})
+    return { id: 'room-1', dj: 'Roxy', revision: 2 }
+  }) as RoomApiCall
+  await addRequest(call, { id: 'room-1', dj: 'Roxy', revision: 1 }, track)
+  assert.deepEqual(posts, [{ track, revision: 1 }])
 })

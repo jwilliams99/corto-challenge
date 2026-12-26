@@ -1002,7 +1002,7 @@ try {
     .getByText(/Steel DJ/)
     .waitFor()
 
-  await hostPage.getByRole('button', { name: 'Suggest Next Song' }).click()
+  await hostPage.getByRole('button', { name: 'Request suggestion' }).click()
   await hostPage.locator('.recommendation .eyebrow').getByText('DJ pick').waitFor()
   await hostPage
     .getByText('Shares artist credit "The Afterhours" with recent listen "Red Lights".')
@@ -1021,40 +1021,26 @@ try {
     true,
     'ListenBrainz evidence should be sent to the model',
   )
-  // Issue #173 (Queue path): a room transition the API rejects must record no
-  // host 'skip' telemetry. The DJ voice is switched off for this attempt so
-  // the announcement resolves deterministically in every environment: on
-  // voiceless headless runners a spoken announcement cancels the transition
-  // before it reaches the room update (issue #177's failure class), which
-  // would strand this injection. The voice is switched back on afterwards so
-  // the real (successful) Queue transition below proceeds exactly as before.
-  await hostPage.getByRole('button', { name: 'DJ voice: On' }).click()
-  await hostPage.getByRole('button', { name: 'DJ voice: Off' }).waitFor()
-  await failNextPartyCurrentOnce(hostPage)
-  await hostPage.getByRole('button', { name: 'Queue Two Past Midnight' }).click()
-  await hostPage.getByText('Could not update this party.').waitFor()
+  // Request suggestion adds the DJ's pick to the bottom of Coming up and
+  // never interrupts the current song.
+  await hostPage.locator('.recommendation').getByText('Added to Coming up').waitFor()
+  await hostPage.getByText('Steel DJ added Two Past Midnight to Coming up.').waitFor()
+  await hostPage.locator('.queue .track').last().getByText('Two Past Midnight').waitFor()
+  await expectCover(hostPage, redCover)
+  assert.equal(playRequests, 1, 'requesting a suggestion must not start or change playback')
   await hostPage.waitForTimeout(1000) // let a wrongly fired skip POST land
-  const eventsAfterFailedQueue = await readPlaybackEvents(hostPage)
-  assert.equal(playRequests, 1, 'a rejected recommendation must not initiate Spotify playback')
   assert.equal(
-    countHostSkips(eventsAfterFailedQueue, 'sp-red-1'),
+    countHostSkips(await readPlaybackEvents(hostPage), 'sp-red-1'),
     0,
-    'a failed Queue-path transition must not record a host skip for the track it did not depart, got: ' +
-      JSON.stringify(
-        eventsAfterFailedQueue.map((event) => `${event.actorClass}:${event.kind}:${event.trackId}`),
-      ),
+    'requesting a suggestion must not skip the current song',
   )
-  await hostPage.getByRole('button', { name: 'Suggest Next Song' }).click()
-  await hostPage.getByRole('button', { name: 'Queue Two Past Midnight' }).waitFor()
-  await hostPage.getByRole('button', { name: 'DJ voice: Off' }).click()
-  await hostPage.getByRole('button', { name: 'DJ voice: On' }).waitFor()
-  await hostPage.getByRole('button', { name: 'Queue Two Past Midnight' }).click()
-  await hostPage
-    .getByText(
-      'Steel DJ announcing Two Past Midnight: Shares artist credit "The Afterhours" with recent listen "Red Lights".',
-    )
-    .waitFor()
+  await hostPage.locator('.recommendation').getByRole('button', { name: 'Dismiss' }).click()
+  assert.equal(await hostPage.locator('.recommendation').count(), 0)
+
+  // The host plays the suggestion from the queue.
+  await hostPage.locator('.queue .track').filter({ hasText: 'Two Past Midnight' }).click()
   await hostPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
+  await hostPage.getByRole('button', { name: '▶ Play' }).click()
   await hostPage.getByRole('button', { name: '■ Stop' }).waitFor()
   assert.equal(
     await hostPage.getByText('Playing via Spotify Web Playback').count(),
@@ -1073,10 +1059,9 @@ try {
     'the SDK must receive the session-bound player token from the API',
   )
 
-  // Review HIGH 2 (PR #172): queuing a DJ recommendation moves the room off
-  // the current track, so the Queue path must emit a host-class 'skip' for
-  // the departed track — the same manipulation the Next button's change()
-  // emits. The telemetry POST is fire-and-forget, so poll briefly for it.
+  // Review HIGH 2 (PR #172): playing a queued song moves the room off the
+  // current track, so it must emit a host-class 'skip' for the departed
+  // track. The telemetry POST is fire-and-forget, so poll briefly for it.
   let queueEvents = await readPlaybackEvents(hostPage)
   const departedSkipRecorded = () =>
     queueEvents.some(
@@ -1089,7 +1074,7 @@ try {
   }
   assert.ok(
     departedSkipRecorded(),
-    'queuing a DJ recommendation must emit a host-class skip for the departed track, got: ' +
+    'playing a queued song must emit a host-class skip for the departed track, got: ' +
       JSON.stringify(
         queueEvents.map((event) => `${event.actorClass}:${event.kind}:${event.trackId}`),
       ),
@@ -1161,7 +1146,7 @@ try {
   // Issue #139: the guest sees the room hosted by the custom DJ.
   await guestPage.getByText(/Host selection · Steel DJ/).waitFor()
   await guestPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
-  assert.equal(await guestPage.getByRole('button', { name: 'Suggest Next Song' }).count(), 0)
+  assert.equal(await guestPage.getByRole('button', { name: 'Request suggestion' }).count(), 0)
   assert.equal(await guestPage.getByRole('button', { name: 'Next ↠' }).count(), 0)
   assert.equal(
     await guestPage.getByRole('button', { name: /Copy invite|Invite friends/ }).count(),

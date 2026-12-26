@@ -16,8 +16,19 @@ export function roomPath(path: string, roomId: string): string {
 export type RoomApiCall = <T>(path: string, roomId: string, body?: object) => Promise<T>
 export type QueueTarget = Pick<Party, 'id' | 'dj' | 'revision'>
 
-export async function addRequest(call: RoomApiCall, room: QueueTarget, track: RoomTrack) {
-  const add = (revision: number) => call<Party>('party/requests', room.id, { track, revision })
+// djPick: the DJ's suggestion, queued as nobody's request (host only).
+export async function addRequest(
+  call: RoomApiCall,
+  room: QueueTarget,
+  track: RoomTrack,
+  options: { djPick?: boolean } = {},
+) {
+  const add = (revision: number) =>
+    call<Party>('party/requests', room.id, {
+      track,
+      revision,
+      ...(options.djPick ? { djPick: true } : {}),
+    })
   try {
     return await add(room.revision)
   } catch (err) {
