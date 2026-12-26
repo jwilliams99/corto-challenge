@@ -166,6 +166,27 @@ docker compose down -v
 
 When deploying an unmerged phase branch or in-flight commit, always verify that your working tree is clean (`git status --short`) so uncommitted local edits or test scratch files are never baked into the production image.
 
+### Home Docker host deployment
+
+`make deploy home` sends the clean, committed `HEAD` to a home Docker host over SSH, builds it with Docker Compose on that host, waits for the services to become healthy, and checks `/api/health`. It does not copy local `.env` files or other uncommitted files. The host keeps the existing `encore` Compose project and PostgreSQL volume across releases.
+
+Configure an SSH alias named `encore-home` in your local `~/.ssh/config`, or set `HOME_DEPLOY_SSH` to another configured alias or `user@host`. The remote SSH user needs Git, Docker Compose and curl, and must be able to run Docker through interactive `sudo`. Verify the server's SSH host key before deployment.
+
+The remote user must provision these files under `~/encore-deploy` before the first deployment:
+
+- `.env`: runtime settings and secrets, readable only by that user, including `COMPOSE_PROJECT_NAME=encore`.
+- `compose.yaml`: the Compose override for the `cloudflared` sidecar and its tunnel token file.
+- `tunnel-token`: the remotely managed Cloudflare Tunnel token, readable only by that user.
+
+Keep those files outside the repository and back them up securely, especially the database password and `ENCORE_TOKEN_KEY`. The command uses release checkouts under `~/encore-releases/<commit>`; a failed or incomplete release is not selected as a build source. From the development checkout:
+
+```sh
+git status --short  # must be empty
+make deploy home
+```
+
+The command prompts for remote `sudo` when starting the stack. To use a different SSH alias for one deployment, run `make HOME_DEPLOY_SSH=my-host deploy home`.
+
 ## Verification recorded on 18 December 2026 (historical foundation)
 
 - `npm ci` completed with `zod` pinned to 4.6.7; `npm audit` reports no vulnerabilities.
