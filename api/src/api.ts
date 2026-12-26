@@ -11,8 +11,6 @@ import {
   listeningResponseSchema,
   moveRequestSchema,
   musicalDnaSchema,
-  trackConnectionSchema,
-  connectionCardSchema,
   partySchema,
   playFailureResponseSchema,
   playbackEventInputSchema,
@@ -39,7 +37,6 @@ import {
   roomConsensusSchema,
   type Evidence,
   type MusicalDna,
-  type TrackConnection,
   type PlaybackActorClass,
   type PlaybackFailureReason,
   type PlayFailureResponse,
@@ -61,11 +58,6 @@ import {
 import { extractFacts, verifyClaims } from './insights/verifier.ts'
 import { renderVerifiedReason } from './insights/renderer.ts'
 import { computeMusicalDna } from './insights/dna.ts'
-import {
-  findTrackConnections,
-  findCrossParticipantConnections,
-  type ParticipantConnectionProfile,
-} from './insights/connections.ts'
 import { rankConsensusCandidates, type ConsensusContributor } from './insights/room-consensus.ts'
 import { createMetaBrainz, type MetaBrainzOptions } from './musicbrainz.ts'
 import {
@@ -137,6 +129,7 @@ import {
 } from './repositories/listening-event-repository.ts'
 import type { Auth } from './auth.ts'
 import type { SongPackager } from './dj/song-packages.ts'
+import type { CoverScout } from './dj/covers.ts'
 import { isTrustedOrigin } from './auth.ts'
 import { prunePendingStates } from './oauth.ts'
 
@@ -175,6 +168,8 @@ export type ApiOptions = {
   pendingRecommendations?: Map<string, PendingRecommendation>
   // Prepares upcoming songs with the DJ's announcements and voice clips.
   packager?: SongPackager
+  // Looks for covers the artists the DJ queues have recorded.
+  covers?: CoverScout
 }
 
 const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
@@ -1003,8 +998,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       }
       return missing()
     }
-    // Phase 8 insights: Musical DNA (MU2) and unexpected connections (MU3).
-    // Identity is session-derived; connection discovery never mutates the queue.
+    // Phase 8 insights: Musical DNA (MU2). Identity is session-derived.
     if (path === '/api/insights' && req.method === 'POST') {
       if (!isJson(req)) return error(415, 'Send JSON')
       const parsed = insightRequestSchema.safeParse(await readJson(req))
@@ -1012,130 +1006,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
 
       const demoAccount = isDemoAccount(account)
       const origin = demoAccount ? 'demo' : 'connected'
-
-      if (parsed.data.kind === 'connection') {
-        // Capture the narrowed request before awaits (TS control-flow widening).
-        const connectionRequest = parsed.data
-        const excludeKeys = connectionRequest.excludeKeys ?? []
-        if (demoAccount) {
-          const demoTarget: RoomTrack = {
-            id: connectionRequest.currentTrackId || 'demo-sp-1',
-            provider: 'spotify',
-            uri: 'spotify:track:demosp1',
-            title: 'Solar Echoes',
-            artist: 'Nigel Stanford',
-            previewUrl: null,
-            durationMs: 214000,
-            genre: 'indie dance',
-          }
-          const demoLinked: RoomTrack = {
-            id: 'demo-night-1',
-            provider: 'spotify',
-            uri: 'spotify:track:demonight1',
-            title: 'Two Past Midnight',
-            artist: 'The Afterhours',
-            previewUrl: null,
-            durationMs: 228000,
-            genre: 'house',
-          }
-          const demoKelly: RoomTrack = {
-            id: 'sp-kelly-1',
-            provider: 'spotify',
-            uri: 'spotify:track:spkelly1',
-            title: 'Since U Been Gone',
-            artist: 'Kelly Clarkson',
-            previewUrl: null,
-            durationMs: 188960,
-            genre: 'pop rock',
-          }
-          const demoAdtr: RoomTrack = {
-            id: 'sp-adtr-1',
-            provider: 'spotify',
-            uri: 'spotify:track:spadtr1',
-            title: 'Since U Been Gone',
-            artist: 'A Day to Remember',
-            previewUrl: null,
-            durationMs: 198000,
-            genre: 'post-hardcore',
-          }
-
-          let demoCurrent: RoomTrack
-          let demoPool: RoomTrack[]
-          if (
-            connectionRequest.currentTrackId === demoKelly.id ||
-            connectionRequest.currentTrackId === 'demo-kelly-1'
-          ) {
-            demoCurrent = demoKelly
-            demoPool = [demoAdtr, demoLinked, demoTarget]
-          } else if (
-            connectionRequest.currentTrackId === demoAdtr.id ||
-            connectionRequest.currentTrackId === 'demo-adtr-1'
-          ) {
-            demoCurrent = demoAdtr
-            demoPool = [demoKelly, demoLinked, demoTarget]
-          } else if (connectionRequest.currentTrackId === demoLinked.id) {
-            demoCurrent = demoLinked
-            demoPool = [demoTarget]
-          } else {
-            demoCurrent = {
-              ...demoTarget,
-              id: connectionRequest.currentTrackId,
-              uri: `spotify:track:${connectionRequest.currentTrackId.replace(/[^A-Za-z0-9_-]/g, '') || 'demosp1'}`,
-              artist: 'The Afterhours',
-              title: 'Red Lights',
-              genre: 'indie dance',
-            }
-            demoPool = [demoLinked, demoTarget].filter((track) => track.id !== demoCurrent.id)
-          }
-
-          const demoConnections = findTrackConnections(demoCurrent, demoPool, excludeKeys)
-          if (demoConnections.length === 0) {
-            return Response.json({
-              status: 'exhausted',
-              origin: 'demo',
-              method: 'rules',
-              connection: null,
-            })
-          }
-          return Response.json({
-            status: 'ready',
-            origin: 'demo',
-            method: 'rules',
-            connection: trackConnectionSchema.parse(demoConnections[0]),
-          })
-        }
-
-        const room = await resolvePartyRoom(req, account.id, connectionRequest.roomId)
-        if (!room) return missing()
-
-        const records = await roomTrackRepo.findByRoom(room.id)
-        const currentRecord = records.find(
-          (record) => record.id === connectionRequest.currentTrackId,
-        )
-        if (!currentRecord) return error(404, 'Current track is not in this room')
-        const currentTrack = toRoomTrack(currentRecord)
-        const candidates = records
-          .filter((record) => record.id !== currentTrack.id)
-          .map(toRoomTrack)
-        const connections = findTrackConnections(currentTrack, candidates, excludeKeys)
-        if (connections.length === 0) {
-          return Response.json({
-            status: 'exhausted',
-            origin,
-            method: 'rules',
-            connection: null,
-          })
-        }
-        const connection: TrackConnection = trackConnectionSchema.parse(connections[0])
-        return Response.json({
-          status: 'ready',
-          origin,
-          method: 'rules',
-          connection,
-        })
-      }
-
-      if (parsed.data.kind !== 'dna') return error(400, 'Unsupported insight kind')
 
       const listeningConnection = listening.get(account.id)
       if (!listeningConnection || !listeningConnection.shareForAi) {
@@ -1397,7 +1267,11 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           excluded,
           fetcher,
         )
-        return Response.json({ track: result ? roomTrackSchema.parse(result) : null })
+        const track = result ? roomTrackSchema.parse(result) : null
+        // The DJ is queueing this song: quietly look for covers its artist recorded.
+        if (track)
+          void options.covers?.discover({ roomId: room.id, dj: room.dj, artist: track.artist })
+        return Response.json({ track })
       } catch {
         return error(502, 'Genre search unavailable')
       }
@@ -1978,78 +1852,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         { mutedTrackIds },
       )
       return Response.json(roomConsensusSchema.parse(consensus))
-    }
-    // Phase 5 MU3: cross-participant unexpected connection discovery.
-    // Finds common ground (shared covers, cross-genre roots, artist credit matches)
-    // between room participants using only party-permitted evidence.
-    if (path === '/api/party/connections' && req.method === 'POST') {
-      const members = await invitationRepo.findMembershipsByRoom(room.id, now)
-      const parsedBody = (await readJson(req)) as { excludeKeys?: string[] } | null
-      const excludeKeys = Array.isArray(parsedBody?.excludeKeys) ? parsedBody.excludeKeys : []
-
-      const participants: ParticipantConnectionProfile[] = []
-      for (const member of members) {
-        const grant = partySharing.get(partySharingKey(room.id, member.accountId))
-        if (!grant || grant.accessId !== (member.invitationId ?? 'host')) continue
-        const connection = listening.get(member.accountId)
-
-        let listenbrainzEvidence: Evidence[] = []
-        if (connection && connection.shareForAi) {
-          try {
-            if (connection.username === 'evaluator-demo') {
-              listenbrainzEvidence = demoListenbrainzRecent.map((item) => ({
-                ...item,
-                source: 'listenbrainz' as const,
-              }))
-            } else {
-              listenbrainzEvidence = (await listenbrainzRecent(connection.username, fetcher)).map(
-                (item) => ({
-                  ...item,
-                  source: 'listenbrainz' as const,
-                }),
-              )
-            }
-          } catch {
-            listenbrainzEvidence = []
-          }
-          if (grant.itemKeys && grant.itemKeys.length > 0) {
-            const allowed = new Set(grant.itemKeys)
-            listenbrainzEvidence = listenbrainzEvidence.filter((item) => allowed.has(item.id))
-          }
-        }
-
-        let trackPlayGenres: string[] = []
-        try {
-          const plays = await trackPlayRepo.findByAccount(member.accountId, 50)
-          trackPlayGenres = [
-            ...new Set(
-              plays.map((p) => p.genre).filter((g): g is string => !!g && g !== 'unknown'),
-            ),
-          ]
-        } catch {
-          trackPlayGenres = []
-        }
-
-        participants.push({
-          participantId: member.accountId,
-          label: member.role === 'host' ? 'Host' : 'Guest',
-          optedIn: true,
-          listenbrainzEvidence,
-          trackPlayGenres,
-        })
-      }
-
-      const connectionCards = findCrossParticipantConnections(participants, excludeKeys)
-      if (connectionCards.length === 0) {
-        return Response.json({
-          status: 'no_common_ground',
-          connectionCard: null,
-        })
-      }
-      return Response.json({
-        status: 'ready',
-        connectionCard: connectionCardSchema.parse(connectionCards[0]),
-      })
     }
     return missing()
   }

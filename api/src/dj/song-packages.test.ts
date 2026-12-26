@@ -2,7 +2,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { RoomTrack } from '@encore/contracts'
 import { resetConfigForTesting, setConfigForTesting } from '../config/index.ts'
-import { createSongPackager, PREPARE_LEAD_MS, type AnnouncementDelivery } from './song-packages.ts'
+import {
+  createSongPackager,
+  PREPARE_LEAD_MS,
+  type AnnouncementDelivery,
+  type SongPackagerDeps,
+} from './song-packages.ts'
 import { chatText, spokenText, voiceFor } from './voice-profile.ts'
 
 const track = (id: string): RoomTrack => ({
@@ -21,6 +26,7 @@ function harness(
   options: {
     write?: (trackId: string) => Promise<string>
     render?: (text: string) => Promise<{ bytes: Uint8Array; contentType: string } | null>
+    coverCard?: SongPackagerDeps['coverCard']
   } = {},
 ) {
   let now = 1_000_000
@@ -41,6 +47,7 @@ function harness(
     announce: (delivery) => {
       posted.push(delivery)
     },
+    coverCard: options.coverCard,
   })
   return {
     packager,
@@ -232,4 +239,50 @@ test('with the host DJ voice off, a due comment is prepared for chat but never v
     posted.map((p) => [p.text, p.audio]),
     [['[excited] Song a', false]],
   )
+})
+
+test('a due cover card rides on a timed comment only, never on a recommendation', async (t) => {
+  setConfigForTesting({ dj: { commentaryIntervalMs: 10 * MINUTE } })
+  t.after(resetConfigForTesting)
+  const asked: string[] = []
+  const card = {
+    type: 'cover_suggestion' as const,
+    track: { ...track('cover'), title: 'Since U Been Gone', artist: 'A Day to Remember' },
+    original: { title: 'Since U Been Gone', artist: 'Kelly Clarkson', year: 2004 },
+  }
+  const { packager, posted } = harness({
+    coverCard: async ({ roomId, dj }) => {
+      asked.push(`${roomId}/${dj}`)
+      return card
+    },
+  })
+  packager.prepare({ roomId: 'r', dj: 'DJ', upNext: [track('a')], startsInMs: 0 })
+  await settle()
+  await settle()
+  await packager.take({ roomId: 'r', dj: 'DJ', trackId: 'a' })
+  assert.deepEqual(posted.at(-1)?.actionCard, card)
+  assert.deepEqual(asked, ['r/DJ'])
+
+  packager.prepareRecommendation({ roomId: 'r', dj: 'DJ', track: track('rec'), text: 'Try this.' })
+  await settle()
+  await packager.take({ roomId: 'r', dj: 'DJ', trackId: 'rec' })
+  assert.equal(posted.length, 2)
+  assert.equal(posted.at(-1)?.actionCard, undefined)
+  assert.deepEqual(asked, ['r/DJ'], 'recommendations never ask for a cover')
+})
+
+test('a failing cover lookup still posts the comment, without a card', async (t) => {
+  setConfigForTesting({ dj: { commentaryIntervalMs: 10 * MINUTE } })
+  t.after(resetConfigForTesting)
+  const { packager, posted } = harness({
+    coverCard: async () => {
+      throw new Error('scout down')
+    },
+  })
+  packager.prepare({ roomId: 'r', dj: 'DJ', upNext: [track('a')], startsInMs: 0 })
+  await settle()
+  await settle()
+  await packager.take({ roomId: 'r', dj: 'DJ', trackId: 'a' })
+  assert.equal(posted.length, 1)
+  assert.equal(posted[0].actionCard, undefined)
 })

@@ -19,6 +19,7 @@ import { fallbackRotation } from './index.ts'
 import { config } from '../config/index.ts'
 import { entitlementsFor } from '../entitlements.ts'
 import type { OpenRouterConfig } from './openrouter.ts'
+import type { CoverIdea } from './covers.ts'
 import type {
   PlaybackEventRecord,
   PlaybackEventRepository,
@@ -86,6 +87,8 @@ export function composeLayeredPrompt(options: {
   operatorPrompt?: string
   djStyle?: string
   djPrompt?: string | null
+  // Replaces the chat reply contract for tasks with their own JSON shape.
+  outputContract?: string
 }): { systemPrompt: string; userContext: string } {
   const rawOperator = options.operatorPrompt || DEFAULT_OPERATOR_PROMPT
   const operator = rawOperator.slice(0, MAX_OPERATOR_PROMPT_LENGTH)
@@ -98,7 +101,8 @@ export function composeLayeredPrompt(options: {
     '4. Musical Continuity:',
     GENRE_CONTINUITY_PROMPT,
     '5. Output Contract: You must respond in strict JSON format:',
-    '{"reply": "<in-character chat response under 1000 characters>", "adaptation"?: {"type": "queue_suggestion", "title": "<track title>", "artist": "<artist>", "reason"?: "<brief reason>"} | {"type": "running_order", "tracks": [{"title": "<track title>", "artist": "<artist>"}], "reason"?: "<brief reason>"}}',
+    options.outputContract ??
+      '{"reply": "<in-character chat response under 1000 characters>", "adaptation"?: {"type": "queue_suggestion", "title": "<track title>", "artist": "<artist>", "reason"?: "<brief reason>"} | {"type": "running_order", "tracks": [{"title": "<track title>", "artist": "<artist>"}], "reason"?: "<brief reason>"}}',
   ].join('\n')
 
   const userContext = [
@@ -540,10 +544,94 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
     }
   }
 
+  /**
+   * Covers `artist` has recorded of other artists' songs, in the style of the
+   * DJ. Unverified: callers confirm each on Spotify. Empty when the AI is
+   * unavailable or the DJ budget is spent.
+   */
+  const coverIdeas = async (input: CoverIdeasInput): Promise<CoverIdea[]> => {
+    if (!openRouter.apiKey || !openRouter.model) return []
+    if (!(await checkRateLimits(input.roomOwnerId, input.roomId, input.roomOwnerId))) return []
+    const { systemPrompt, userContext } = composeLayeredPrompt({
+      operatorPrompt,
+      djStyle: input.djStyle,
+      djPrompt: input.djPrompt,
+      outputContract:
+        '{"covers": [{"title": "<song title as the cover is released>", "originalArtist": "<artist who first released it>", "year"?: <year the original was released>}]}',
+    })
+    const payload = {
+      userContext,
+      task: [
+        `List up to ${MAX_COVER_IDEAS} cover versions that ${input.artist} has recorded and released of songs first released by other artists.`,
+        "Prefer covers that suit the DJ's genre affinities and persona.",
+        'Only include covers you are confident were officially released by this exact artist; return an empty list if unsure.',
+        'Never include songs the artist wrote and released first.',
+      ].join(' '),
+      artist: input.artist,
+    }
+    try {
+      const response = await fetcher('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${openRouter.apiKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: openRouter.model,
+          temperature: 0.2,
+          max_tokens: 400,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: JSON.stringify(payload) },
+          ],
+        }),
+        signal: AbortSignal.timeout(openRouter.timeoutMs ?? config().dj.openRouterTimeoutMs),
+      })
+      if (!response.ok) return []
+      const data = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string } }>
+      }
+      const content = data.choices?.[0]?.message?.content
+      if (!content) return []
+      const parsed = coverIdeasOutputSchema.safeParse(parseJsonContent(content))
+      if (!parsed.success) return []
+      return parsed.data.covers.slice(0, MAX_COVER_IDEAS).map((idea) => ({
+        title: idea.title,
+        originalArtist: idea.originalArtist,
+        ...(idea.year ? { year: idea.year } : {}),
+      }))
+    } catch {
+      return []
+    }
+  }
+
   return {
     handleMessage,
     commentary,
+    coverIdeas,
   }
+}
+
+const MAX_COVER_IDEAS = 5
+const coverIdeasOutputSchema = z.object({
+  covers: z
+    .array(
+      z.object({
+        title: z.string().trim().min(1).max(255),
+        originalArtist: z.string().trim().min(1).max(255),
+        year: z.number().int().min(1900).max(2100).optional().catch(undefined),
+      }),
+    )
+    .max(20),
+})
+
+export type CoverIdeasInput = {
+  roomId: string
+  roomOwnerId: string
+  djName: string
+  djStyle?: string
+  djPrompt?: string | null
+  artist: string
 }
 
 export type CommentaryInput = {

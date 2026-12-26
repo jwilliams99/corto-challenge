@@ -9,6 +9,7 @@ import { createEncoreServer } from '../../api/src/http.ts'
 import { createPartyChat } from '../../api/src/chat.ts'
 import { createConversationalDjEngine } from '../../api/src/dj/conversational.ts'
 import { createSongPackager } from '../../api/src/dj/song-packages.ts'
+import { coverCardHook, createCoverScout } from '../../api/src/dj/covers.ts'
 import { chatText } from '../../api/src/dj/voice-profile.ts'
 import { setConfigForTesting } from '../../api/src/config/index.ts'
 import { InMemoryRoomRepository } from '../../api/src/repositories/room-repository.ts'
@@ -362,23 +363,47 @@ function voiceClipWav(ms = 400, rate = 8000) {
   return new Uint8Array(wav)
 }
 const renderedVoices = []
+// DJ cover suggestions: the DJ's picks are by "Band", who (in this test) has
+// recorded one cover. Discovery is held until the scenario that shows it.
+let releaseCovers
+const coversReleased = new Promise((resolve) => (releaseCovers = resolve))
+const coverScout = createCoverScout({
+  gapMs: 0,
+  ideas: async ({ artist }) => {
+    if (artist !== 'Band') return []
+    await coversReleased
+    return [{ title: 'Cover Song', originalArtist: 'Original Band', year: 1999 }]
+  },
+  find: async (title, artist) => ({
+    id: `cover-${artist.replace(/\W/g, '').toLowerCase()}`,
+    provider: 'spotify',
+    uri: `spotify:track:cover-${artist.replace(/\W/g, '').toLowerCase()}`,
+    title,
+    artist,
+    previewUrl: null,
+    durationMs: 150000,
+  }),
+})
 const packager = createSongPackager({
   writeComment: async ({ track }) => `[laughs] Here comes ${track.title} by ${track.artist}!`,
   render: async (text) => {
     renderedVoices.push(text)
     return { bytes: voiceClipWav(), contentType: 'audio/wav' }
   },
-  announce: async ({ roomId, dj, announcementId, text, audio }) => {
+  announce: async ({ roomId, dj, announcementId, text, audio, actionCard }) => {
     await partyChat?.sendDjMessage(roomId, {
       dj,
       text: chatText(text),
       ...(audio ? { announcementId } : {}),
+      ...(actionCard ? { actionCard } : {}),
     })
   },
+  coverCard: (input) => coverCardHook({ scout: coverScout, roomRepo, queueRepo, djRepo })(input),
 })
 const encoreApi = createApi(auth, {
   fetcher: apiFetcher,
   packager,
+  covers: coverScout,
   openRouter: { apiKey: 'test-key', model: 'test/model' },
   metaBrainz: {
     clientId: 'mb-client',
@@ -872,6 +897,14 @@ try {
   await hostPage.getByRole('button', { name: 'Save' }).click()
   await hostPage.getByText('Updated DJ Steel DJ.').waitFor()
   await hostPage.getByRole('heading', { name: 'Steel DJ' }).waitFor()
+  // Each custom DJ has its own cover suggestion interval (30 minutes by default).
+  const coverSetting = hostPage.getByLabel('Cover suggestions for Steel DJ')
+  assert.equal(await coverSetting.inputValue(), '30')
+  await coverSetting.selectOption('15')
+  await hostPage.getByText('Steel DJ suggests a cover at most every 15 minutes.').waitFor()
+  await coverSetting.selectOption('0')
+  await hostPage.getByText('Steel DJ won’t suggest covers.').waitFor()
+  assert.equal(await coverSetting.inputValue(), '0')
   await hostPage.getByText(/1 \/ 20 DJ slots used/).waitFor()
 
   await hostPage.getByRole('button', { name: 'Host room' }).click()
@@ -1035,36 +1068,8 @@ try {
   await hostPage.getByRole('button', { name: '▶ Play' }).click()
   await hostPage.getByText('Playing via Spotify Web Playback (Premium)').waitFor()
 
-  // Phase 8 MU3: find another connection from the current room track without
-  // mutating the queue. Next connection excludes the visited linkKey.
-  const heroBeforeConnection = await hostPage.locator('.hero h1').innerText()
-  const queueBeforeConnection = await hostPage.locator('.queue .track').allTextContents()
-  await hostPage.getByRole('button', { name: 'Find another connection' }).click()
-  await hostPage.locator('.connection-card').waitFor()
-  await hostPage.locator('.connection-card h3').getByText('Red Lights').waitFor()
-  await hostPage
-    .locator('.connection-card .connection-artist')
-    .getByText('The Afterhours')
-    .waitFor()
-  await hostPage
-    .locator('.connection-card')
-    .getByText(/Shares artist credit "The Afterhours"/)
-    .waitFor()
-  await hostPage.getByRole('button', { name: 'Next connection' }).click()
-  await hostPage
-    .locator('.message')
-    .getByText('No more unvisited connections for this track.')
-    .waitFor()
-  assert.equal(
-    await hostPage.locator('.hero h1').innerText(),
-    heroBeforeConnection,
-    'viewing a connection must not change the current room track',
-  )
-  assert.deepEqual(
-    await hostPage.locator('.queue .track').allTextContents(),
-    queueBeforeConnection,
-    'viewing a connection must not mutate the room queue',
-  )
+  // The connection finder was retired: cover suggestions come from the DJ in chat.
+  assert.equal(await hostPage.getByRole('button', { name: 'Find another connection' }).count(), 0)
 
   await hostPage.getByRole('button', { name: /Copy invite|Invite friends/ }).click()
   const inviteValue = await hostPage.locator('.invite input').inputValue()
@@ -1602,7 +1607,6 @@ try {
     'music lowered to a quarter while the DJ talks, then restored: ' + JSON.stringify(voiceVolumes),
   )
   assert.deepEqual(guestClipRequests, [], 'guests never fetch the DJ voice')
-  setConfigForTesting({ dj: { commentaryIntervalMs: 0 } })
 
   // While songs play, the DJ keeps queueDepth songs queued (default 5),
   // adding one pick at a time behind the host's requests and never repeating
@@ -1620,6 +1624,8 @@ try {
   const picks = await upNext.allInnerTexts()
   assert.equal(new Set(picks).size, 5, 'five different DJ picks')
   assert.ok(picks.every((text) => /DJ Pick/.test(text)))
+  // The DJ queued songs by "Band": discovery finds the cover Band recorded.
+  releaseCovers()
   // A listener's request goes ahead of every DJ pick.
   const requestStatus = await guestPage.evaluate(async (id) => {
     const response = await fetch(`/api/party/requests?room=${encodeURIComponent(id)}`, {
@@ -1651,6 +1657,26 @@ try {
   await redNext
   await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
   assert.equal(playRequests, playsBeforeShortSongs + 3, 'each song started exactly once')
+
+  // Red Lights' comment carries the DJ's cover pick as a chat card (not
+  // voiced); the host can queue it.
+  const coverCard = hostPage.locator('.chat-message-dj', {
+    hasText: 'Here comes Red Lights by The Afterhours!',
+  })
+  await coverCard
+    .locator('.chat-action-card')
+    .getByText('DJ Cover Pick')
+    .waitFor({ timeout: 10000 })
+  await coverCard.getByText('Cover Song').waitFor()
+  await coverCard.getByText('Originally by Original Band (1999)').waitFor()
+  assert.ok(
+    !renderedVoices.some((text) => text.includes('Cover Song')),
+    'the cover is never voiced',
+  )
+  await coverCard.getByRole('button', { name: 'Queue cover' }).click()
+  await coverCard.getByRole('button', { name: 'Queued' }).waitFor()
+  await hostPage.locator('.queue .track').getByText('Cover Song').first().waitFor()
+  setConfigForTesting({ dj: { commentaryIntervalMs: 0 } })
 
   // MU0b: a pre-scope-expansion session gets honest labelling and a re-consent prompt,
   // and room exit disposes the SDK device cleanly.

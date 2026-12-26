@@ -7,6 +7,7 @@ import {
   type AnnouncementDelivery,
   type SongPackager,
 } from './dj/song-packages.ts'
+import type { CoverScout } from './dj/covers.ts'
 import { createAuth } from './auth.ts'
 import { createApi, type PlayerTokenBucket } from './api.ts'
 import { createDb, createDbConfig, getDb, closeDb } from './db/connection.ts'
@@ -42,6 +43,7 @@ function setup(
     listeningEventRepo?: ListeningEventRepository
     accountRepo?: AccountRepository
     packager?: SongPackager
+    covers?: CoverScout
   } = {},
 ) {
   let now = 0
@@ -104,6 +106,7 @@ function setup(
     },
     playerTokenBuckets: options.playerTokenBuckets,
     packager: options.packager,
+    covers: options.covers,
     listeningEventRepo,
   })
   return {
@@ -3860,7 +3863,7 @@ test('POST /api/insights returns verified Musical DNA when sharing is permitted'
       body: { kind: 'connection' },
     }),
   )
-  assert.equal(invalid.status, 400, 'connection insights require currentTrackId')
+  assert.equal(invalid.status, 400, 'connection insights were retired')
 
   const response = await stack.api(
     makeRequest('/api/insights', {
@@ -3911,381 +3914,23 @@ test('POST /api/insights returns simulated Musical DNA in evaluator demo mode', 
 })
 
 // Phase 8 MU3: unexpected track connection discovery.
-test('POST /api/insights connection requires authentication', async () => {
+test('the retired connection insight and cross-participant endpoint are gone', async () => {
   const stack = setup()
-  const unauthenticated = await stack.api(
-    makeRequest('/api/insights', {
-      method: 'POST',
-      body: { kind: 'connection', currentTrackId: 'sp-red-1' },
-    }),
-  )
-  assert.equal(unauthenticated.status, 401)
-})
-
-test('POST /api/insights returns a verified room connection without mutating the queue', async () => {
-  const stack = setup()
-  const { sessionCookie } = await signIn(stack, 'connection-ready')
-  const keys = await createRoom(stack, sessionCookie, { dj: 'Roxy', current: realTrack() })
-  const linked = nightTrack({ artist: 'The Afterhours', genre: 'house' })
-  await stack.api(
-    makeRequest('/api/party/requests', {
-      method: 'POST',
-      cookie: sessionCookie,
-      token: keys.guest,
-      body: { track: linked },
-    }),
-  )
-
-  const before = await (
-    await stack.api(
-      makeRequest('/api/party', { cookie: sessionCookie, token: keys.guest, hostKey: keys.host }),
-    )
-  ).json()
-
-  const response = await stack.api(
-    makeRequest('/api/insights', {
-      method: 'POST',
-      cookie: sessionCookie,
-      token: keys.guest,
-      hostKey: keys.host,
-      body: { kind: 'connection', currentTrackId: 'sp-red-1', roomId: before.id },
-    }),
-  )
-  assert.equal(response.status, 200)
-  const body = await response.json()
-  assert.equal(body.status, 'ready')
-  assert.equal(body.origin, 'connected')
-  assert.equal(body.method, 'rules')
-  assert.ok(body.connection)
-  assert.equal(body.connection.kind, 'artist_credit_match')
-  assert.equal(body.connection.connectedTrack.id, 'sp-night-1')
-  assert.equal(body.connection.targetTrackId, 'sp-red-1')
-  assert.match(body.connection.description, /The Afterhours/)
-
-  const after = await (
-    await stack.api(
-      makeRequest('/api/party', { cookie: sessionCookie, token: keys.guest, hostKey: keys.host }),
-    )
-  ).json()
-  assert.equal(after.revision, before.revision)
-  assert.deepEqual(after.requests, before.requests)
-  assert.equal(after.current, before.current)
-})
-
-test('POST /api/insights connection exclusion and exhausted state', async () => {
-  const stack = setup()
-  const { sessionCookie } = await signIn(stack, 'connection-exclude')
-  const keys = await createRoom(stack, sessionCookie, { dj: 'Roxy', current: realTrack() })
-  const linked = nightTrack({ artist: 'The Afterhours', genre: 'house' })
-  await stack.api(
-    makeRequest('/api/party/requests', {
-      method: 'POST',
-      cookie: sessionCookie,
-      token: keys.guest,
-      body: { track: linked },
-    }),
-  )
-
-  const party = await (
-    await stack.api(
-      makeRequest('/api/party', { cookie: sessionCookie, token: keys.guest, hostKey: keys.host }),
-    )
-  ).json()
-
-  const first = await stack.api(
-    makeRequest('/api/insights', {
-      method: 'POST',
-      cookie: sessionCookie,
-      token: keys.guest,
-      hostKey: keys.host,
-      body: { kind: 'connection', currentTrackId: 'sp-red-1', roomId: party.id },
-    }),
-  )
-  assert.equal(first.status, 200)
-  const firstBody = await first.json()
-  assert.equal(firstBody.status, 'ready')
-  const linkKey = firstBody.connection.linkKey as string
-  assert.ok(linkKey)
-
-  const exhausted = await stack.api(
-    makeRequest('/api/insights', {
-      method: 'POST',
-      cookie: sessionCookie,
-      token: keys.guest,
-      hostKey: keys.host,
-      body: {
-        kind: 'connection',
-        currentTrackId: 'sp-red-1',
-        roomId: party.id,
-        excludeKeys: [linkKey],
-      },
-    }),
-  )
-  assert.equal(exhausted.status, 200)
-  assert.deepEqual(await exhausted.json(), {
-    status: 'exhausted',
-    origin: 'connected',
-    method: 'rules',
-    connection: null,
-  })
-})
-
-test('POST /api/insights connection candidates stay scoped to the requested room', async () => {
-  const stack = setup()
-  const { sessionCookie } = await signIn(stack, 'connection-two-rooms')
-
-  // Room 1: Track A (current) + Track B (related artist credit).
-  const room1Keys = await createRoom(stack, sessionCookie, {
-    dj: 'Roxy',
-    current: realTrack({ id: 'sp-room1-a', uri: 'spotify:track:sproom1a', title: 'Room One A' }),
-  })
-  const room1Linked = nightTrack({
-    id: 'sp-room1-b',
-    uri: 'spotify:track:sproom1b',
-    title: 'Room One B',
-    artist: 'The Afterhours',
-    genre: 'house',
-  })
-  await stack.api(
-    makeRequest('/api/party/requests', {
-      method: 'POST',
-      cookie: sessionCookie,
-      token: room1Keys.guest,
-      body: { track: room1Linked },
-    }),
-  )
-  const room1 = await (
-    await stack.api(
-      makeRequest('/api/party', {
-        cookie: sessionCookie,
-        token: room1Keys.guest,
-        hostKey: room1Keys.host,
-      }),
-    )
-  ).json()
-
-  // Room 2: Track C (current) + Track D (would also match the same artist).
-  const room2Keys = await createRoom(stack, sessionCookie, {
-    dj: 'Luna',
-    current: realTrack({
-      id: 'sp-room2-c',
-      uri: 'spotify:track:sproom2c',
-      title: 'Room Two C',
-      artist: 'The Afterhours',
-      genre: 'indie dance',
-    }),
-  })
-  const room2Linked = nightTrack({
-    id: 'sp-room2-d',
-    uri: 'spotify:track:sproom2d',
-    title: 'Room Two D',
-    artist: 'The Afterhours',
-    genre: 'house',
-  })
-  await stack.api(
-    makeRequest('/api/party/requests', {
-      method: 'POST',
-      cookie: sessionCookie,
-      token: room2Keys.guest,
-      body: { track: room2Linked },
-    }),
-  )
-  const room2 = await (
-    await stack.api(
-      makeRequest('/api/party', {
-        cookie: sessionCookie,
-        token: room2Keys.guest,
-        hostKey: room2Keys.host,
-      }),
-    )
-  ).json()
-  assert.notEqual(room1.id, room2.id)
-
-  const response = await stack.api(
-    makeRequest('/api/insights', {
-      method: 'POST',
-      cookie: sessionCookie,
-      token: room1Keys.guest,
-      hostKey: room1Keys.host,
-      body: {
-        kind: 'connection',
-        currentTrackId: 'sp-room1-a',
-        roomId: room1.id,
-      },
-    }),
-  )
-  assert.equal(response.status, 200)
-  const body = await response.json()
-  assert.equal(body.status, 'ready')
-  assert.equal(body.connection.connectedTrack.id, 'sp-room1-b')
-  assert.notEqual(body.connection.connectedTrack.id, 'sp-room2-d')
-  assert.notEqual(body.connection.connectedTrack.id, 'sp-room2-c')
-
-  // Requesting Room 1 while presenting Room 2 keys must fail closed.
-  const mismatched = await stack.api(
-    makeRequest('/api/insights', {
-      method: 'POST',
-      cookie: sessionCookie,
-      token: room2Keys.guest,
-      hostKey: room2Keys.host,
-      body: {
-        kind: 'connection',
-        currentTrackId: 'sp-room1-a',
-        roomId: room1.id,
-      },
-    }),
-  )
-  assert.equal(mismatched.status, 404)
-})
-
-test('POST /api/insights returns simulated connection in evaluator demo mode', async () => {
-  const stack = setup()
-  const demoResponse = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
-  assert.equal(demoResponse.status, 302)
-  const sessionCookie = readCookie(demoResponse, 'encore_session')!
-
-  const response = await stack.api(
+  const { sessionCookie } = await signIn(stack, 'no-connections')
+  const insight = await stack.api(
     makeRequest('/api/insights', {
       method: 'POST',
       cookie: sessionCookie,
       body: { kind: 'connection', currentTrackId: 'sp-red-1' },
     }),
   )
-  assert.equal(response.status, 200)
-  const body = await response.json()
-  assert.equal(body.status, 'ready')
-  assert.equal(body.origin, 'demo')
-  assert.equal(body.method, 'rules')
-  assert.ok(body.connection)
-  assert.equal(body.connection.connectedTrack.id, 'demo-night-1')
-  assert.equal(body.connection.kind, 'artist_credit_match')
+  assert.equal(insight.status, 400)
+  const party = await stack.api(
+    makeRequest('/api/party/connections', { method: 'POST', cookie: sessionCookie, body: {} }),
+  )
+  assert.equal(party.status, 404)
 })
 
-test('POST /api/insights returns simulated cover connection for Kelly Clarkson Since U Been Gone in evaluator demo mode', async () => {
-  const stack = setup()
-  const demoResponse = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
-  assert.equal(demoResponse.status, 302)
-  const sessionCookie = readCookie(demoResponse, 'encore_session')!
-
-  const response = await stack.api(
-    makeRequest('/api/insights', {
-      method: 'POST',
-      cookie: sessionCookie,
-      body: { kind: 'connection', currentTrackId: 'sp-kelly-1' },
-    }),
-  )
-  assert.equal(response.status, 200)
-  const body = await response.json()
-  assert.equal(body.status, 'ready')
-  assert.equal(body.origin, 'demo')
-  assert.equal(body.method, 'rules')
-  assert.ok(body.connection)
-  assert.equal(body.connection.connectedTrack.id, 'sp-adtr-1')
-  assert.equal(body.connection.kind, 'cover_version')
-  assert.match(body.connection.description, /cover/i)
-  assert.match(body.connection.description, /Since U Been Gone/i)
-})
-
-test('POST /api/party/connections discovers cross-participant unexpected connections over party-permitted evidence', async () => {
-  const listens = [
-    {
-      listened_at: 1710504000,
-      track_metadata: {
-        track_name: 'Since U Been Gone',
-        artist_name: 'Kelly Clarkson',
-      },
-    },
-    {
-      listened_at: 1710504060,
-      track_metadata: {
-        track_name: 'Since U Been Gone',
-        artist_name: 'A Day to Remember',
-      },
-    },
-  ]
-  const stack = setup({
-    handler: async (url) => {
-      if (url.startsWith('https://api.listenbrainz.org/')) {
-        return json({ payload: { listens } })
-      }
-      return json({ payload: { listens: [] } })
-    },
-  })
-
-  const host = await signIn(stack, 'share-host')
-  const guest = await signIn(stack, 'share-guest')
-  const silent = await signIn(stack, 'share-silent')
-  const room = await createRoom(stack, host.sessionCookie)
-
-  await stack.api(makeRequest('/api/party', { cookie: guest.sessionCookie, token: room.guest }))
-  await stack.api(makeRequest('/api/party', { cookie: silent.sessionCookie, token: room.guest }))
-
-  await connectListenBrainz(stack, host.sessionCookie, true)
-  await connectListenBrainz(stack, guest.sessionCookie, true)
-  await connectListenBrainz(stack, silent.sessionCookie, true)
-
-  // Host permits only item lb-1 (Kelly Clarkson)
-  await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: host.sessionCookie,
-      token: room.guest,
-      body: { optedIn: true, itemKeys: ['lb-1'] },
-    }),
-  )
-  // Guest permits only item lb-2 (A Day to Remember)
-  await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: guest.sessionCookie,
-      token: room.guest,
-      body: { optedIn: true, itemKeys: ['lb-2'] },
-    }),
-  )
-  // Silent guest refuses room sharing despite ListenBrainz connection
-  await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: silent.sessionCookie,
-      token: room.guest,
-      body: { optedIn: false },
-    }),
-  )
-
-  const res = await stack.api(
-    makeRequest('/api/party/connections', {
-      method: 'POST',
-      cookie: host.sessionCookie,
-      token: room.guest,
-      body: {},
-    }),
-  )
-  assert.equal(res.status, 200)
-  const data = await res.json()
-  assert.equal(data.status, 'ready')
-  assert.ok(data.connectionCard)
-  assert.equal(data.connectionCard.kind, 'cover_version')
-  assert.equal(data.connectionCard.title, 'Since U Been Gone')
-  assert.deepEqual(data.connectionCard.evidenceCitations, ['lb-1', 'lb-2'])
-  assert.match(data.connectionCard.description, /Since U Been Gone/i)
-  assert.match(data.connectionCard.description, /cover/i)
-
-  // With excludeKeys set to the linkKey, returns no_common_ground
-  const excludedRes = await stack.api(
-    makeRequest('/api/party/connections', {
-      method: 'POST',
-      cookie: host.sessionCookie,
-      token: room.guest,
-      body: { excludeKeys: [data.connectionCard.linkKey] },
-    }),
-  )
-  assert.equal(excludedRes.status, 200)
-  const excludedData = await excludedRes.json()
-  assert.equal(excludedData.status, 'no_common_ground')
-  assert.equal(excludedData.connectionCard, null)
-})
-
-// Phase 8 MU7: room session sharing and multi-participant consensus.
 test('POST /api/party/sharing lets joined members opt in and rejects non-members', async () => {
   const stack = setup({ handler: listeningHandler('ok') })
   const host = await signIn(stack, 'share-host')
@@ -4482,6 +4127,83 @@ test('host-only rotation resolves by genre, excluding current, without sending u
   const { track } = await response.json()
   assert.equal(track.id, 'different')
   assert.equal(track.albumArtUrl, 'https://i.scdn.co/image/different')
+})
+
+test('a DJ rotation pick quietly starts cover discovery for its artist and room DJ', async () => {
+  const discovered: Array<{ roomId: string; dj: string; artist: string }> = []
+  const covers: CoverScout = {
+    discover: async (input) => {
+      discovered.push(input)
+    },
+    pick: () => null,
+  }
+  const stack = setup({
+    covers,
+    handler: async () =>
+      json({
+        tracks: {
+          items: [
+            {
+              id: 'adtr-1',
+              name: 'The Downfall of Us All',
+              uri: 'spotify:track:adtr-1',
+              artists: [{ name: 'A Day to Remember' }],
+              duration_ms: 200000,
+            },
+          ],
+        },
+      }),
+  })
+  const host = await signIn(stack, 'host')
+  const keys = await createRoom(stack, host.sessionCookie, { dj: 'Roxy', current: realTrack() })
+  const response = await stack.api(
+    makeRequest('/api/party/rotation', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      token: keys.guest,
+      body: { genre: 'metal', offset: 0 },
+    }),
+  )
+  assert.equal(response.status, 200)
+  const party = await (
+    await stack.api(makeRequest('/api/party', { cookie: host.sessionCookie, token: keys.guest }))
+  ).json()
+  assert.deepEqual(discovered, [{ roomId: party.id, dj: 'Roxy', artist: 'A Day to Remember' }])
+})
+
+test('each custom DJ keeps its own cover suggestion interval from the offered choices', async () => {
+  const stack = setup()
+  const user = await signIn(stack, 'covers')
+  const created = await (
+    await stack.api(
+      makeRequest('/api/djs', {
+        method: 'POST',
+        cookie: user.sessionCookie,
+        body: { name: 'Punk', style: 'Pop punk' },
+      }),
+    )
+  ).json()
+  assert.equal(created.coverIntervalMinutes, null, 'new DJs use the configured default')
+  const save = (coverIntervalMinutes: unknown) =>
+    stack.api(
+      makeRequest('/api/djs/' + created.id, {
+        method: 'PUT',
+        cookie: user.sessionCookie,
+        body: { coverIntervalMinutes },
+      }),
+    )
+  for (const minutes of [0, 15, 60]) {
+    const saved = await save(minutes)
+    assert.equal(saved.status, 200)
+    assert.equal((await saved.json()).coverIntervalMinutes, minutes)
+  }
+  assert.equal((await save(20)).status, 400)
+  const listed = await (
+    await stack.api(makeRequest('/api/djs', { cookie: user.sessionCookie }))
+  ).json()
+  const punk = listed.djs.find((dj: { id: string }) => dj.id === created.id)
+  assert.equal(punk.coverIntervalMinutes, 60)
+  assert.equal(punk.style, 'Pop punk', 'changing the interval leaves the rest alone')
 })
 
 test('the DJ queue depth reaches the host page and DJ picks queue behind requests', async (t) => {

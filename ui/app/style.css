@@ -1076,36 +1076,6 @@ small {
 .recommendation .eyebrow {
   font-size: 10px;
 }
-.track-connection {
-  margin-top: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  align-items: flex-start;
-}
-.connection-card {
-  background: #f7f6f0;
-  padding: 16px;
-  border-radius: 12px;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  align-items: flex-start;
-}
-.connection-card h3 {
-  margin: 0;
-  font-size: 22px;
-}
-.connection-artist,
-.connection-genre,
-.connection-description {
-  margin: 0;
-  font-size: 14px;
-}
-.connection-description {
-  color: #4d494b;
-}
 .room-share {
   margin: 12px 0 18px;
   display: flex;
@@ -1357,4 +1327,15 @@ small {
   .account-actions > button:not(.pill) {
     font-size: 11px;
   }
+}
+
+.dj-cover-setting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.dj-cover-setting select {
+  width: auto;
 }

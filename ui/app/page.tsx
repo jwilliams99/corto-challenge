@@ -18,8 +18,10 @@ import {
   type Recommendation,
   type UserProfile,
   type CustomDj,
+  type CoverIntervalMinutes,
+  COVER_INTERVAL_MINUTES_CHOICES,
+  DEFAULT_COVER_INTERVAL_MINUTES,
   type MusicalDna,
-  type TrackConnection,
   type PlaybackEventKind,
   type RoomConsensus,
   DEFAULT_DJ_QUEUE_DEPTH,
@@ -197,14 +199,6 @@ export default function Home() {
   >('idle')
   const [dnaError, setDnaError] = useState('')
   const [expandedPattern, setExpandedPattern] = useState<number | null>(null)
-  // Phase 8 MU3: unexpected connections for the current room track.
-  const [trackConnection, setTrackConnection] = useState<TrackConnection | null>(null)
-  const [connectionStatus, setConnectionStatus] = useState<
-    'idle' | 'loading' | 'ready' | 'exhausted' | 'error'
-  >('idle')
-  const [connectionError, setConnectionError] = useState('')
-  const seenConnectionKeysRef = useRef<string[]>([])
-  const [connectionBusy, setConnectionBusy] = useState(false)
   const [playbackStatus, setPlaybackStatus] = useState('')
   const [voiceEnabled, setVoiceEnabled] = useState(true)
   const voiceEnabledRef = useRef(voiceEnabled)
@@ -287,10 +281,6 @@ export default function Home() {
     if (current.dj !== room.dj || current.current !== room.current) {
       setRecommendation(undefined)
       setConsensus(null)
-      setTrackConnection(null)
-      setConnectionStatus('idle')
-      setConnectionError('')
-      seenConnectionKeysRef.current = []
     }
     partyRef.current = room
     update(room)
@@ -1000,10 +990,6 @@ export default function Home() {
     setRecommendation(undefined)
     setSdkArt(undefined)
     setFailedArt(undefined)
-    setTrackConnection(null)
-    setConnectionStatus('idle')
-    setConnectionError('')
-    seenConnectionKeysRef.current = []
     setConsensus(null)
     setRoomShareOptIn(false)
     setConsensusDismissed(false)
@@ -1162,62 +1148,6 @@ export default function Home() {
     }
   }
 
-  // Phase 8 MU3: discover a verified connection from the current track into the
-  // room pool. Viewing a connection never mutates the queue; excludeKeys cycle.
-  async function findAnotherConnection(options: { reset?: boolean } = {}) {
-    const room = partyRef.current
-    const track = room?.currentTrack
-    if (!track || guest) return
-    if (options.reset) seenConnectionKeysRef.current = []
-    const excludeKeys = options.reset ? [] : seenConnectionKeysRef.current
-    setConnectionBusy(true)
-    setConnectionError('')
-    setConnectionStatus('loading')
-    try {
-      const data = await call<{
-        status: string
-        connection: TrackConnection | null
-      }>('insights', undefined, {
-        kind: 'connection',
-        currentTrackId: track.id,
-        roomId: room.id,
-        ...(excludeKeys.length ? { excludeKeys } : {}),
-      })
-      if (
-        partyRef.current?.id !== room.id ||
-        partyRef.current.current !== track.id ||
-        partyRef.current.dj !== room.dj
-      )
-        return
-      if (data.status === 'ready' && data.connection) {
-        setTrackConnection(data.connection)
-        if (!seenConnectionKeysRef.current.includes(data.connection.linkKey)) {
-          seenConnectionKeysRef.current = [
-            ...seenConnectionKeysRef.current,
-            data.connection.linkKey,
-          ]
-        }
-        setConnectionStatus('ready')
-        tell('Connection found.')
-        return
-      }
-      setTrackConnection(null)
-      if (data.status === 'exhausted') {
-        setConnectionStatus('exhausted')
-        tell('No more unvisited connections for this track.')
-        return
-      }
-      setConnectionStatus('error')
-      setConnectionError('Could not find another connection.')
-    } catch (err: unknown) {
-      setTrackConnection(null)
-      setConnectionStatus('error')
-      setConnectionError((err as Error).message || 'Could not find another connection.')
-      tell((err as Error).message || 'Could not find another connection.')
-    } finally {
-      setConnectionBusy(false)
-    }
-  }
   async function toggleRoomSharing() {
     if (!roomId) return
     const next = !roomShareOptIn
@@ -1363,6 +1293,21 @@ export default function Home() {
     }
   }
 
+  // How often at most this DJ adds a cover suggestion to its chat comments.
+  async function setCoverInterval(id: string, coverIntervalMinutes: CoverIntervalMinutes) {
+    setDjMessage('')
+    try {
+      const updated = await call<CustomDj>('djs/' + id, undefined, { coverIntervalMinutes }, 'PUT')
+      setCustomDjs((prev) => prev.map((d) => (d.id === id ? updated : d)))
+      setDjMessage(
+        coverIntervalMinutes === 0
+          ? `${updated.name} won’t suggest covers.`
+          : `${updated.name} suggests a cover at most every ${coverIntervalMinutes} minutes.`,
+      )
+    } catch (err: unknown) {
+      setDjMessage((err as Error).message || 'Could not save the cover setting.')
+    }
+  }
   async function updateDj(id: string) {
     if (!editDjName.trim()) {
       setDjMessage('Please provide a DJ name.')
@@ -1688,6 +1633,25 @@ export default function Home() {
                               <h4>{dj.name}</h4>
                               <span className="dj-style-tag">{dj.style}</span>
                               {dj.prompt && <pre className="dj-prompt-preview">{dj.prompt}</pre>}
+                              <label className="dj-cover-setting">
+                                Cover suggestions
+                                <select
+                                  aria-label={`Cover suggestions for ${dj.name}`}
+                                  value={dj.coverIntervalMinutes ?? DEFAULT_COVER_INTERVAL_MINUTES}
+                                  onChange={(e) =>
+                                    void setCoverInterval(
+                                      dj.id,
+                                      Number(e.target.value) as CoverIntervalMinutes,
+                                    )
+                                  }
+                                >
+                                  {COVER_INTERVAL_MINUTES_CHOICES.map((minutes) => (
+                                    <option key={minutes} value={minutes}>
+                                      {minutes === 0 ? 'Off' : `At most every ${minutes} min`}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
                             </div>
                             <div className="dj-item-actions">
                               <button
@@ -2135,51 +2099,6 @@ export default function Home() {
                     <p className="announcement-text">{announcement}</p>
                   </div>
                 )}
-                {!guest && currentTrack && (
-                  <div className="track-connection">
-                    <button
-                      type="button"
-                      className="next"
-                      disabled={connectionBusy}
-                      onClick={() => void findAnotherConnection({ reset: true })}
-                    >
-                      {connectionBusy ? 'Finding connection…' : 'Find another connection'}
-                    </button>
-                    {connectionStatus === 'exhausted' && (
-                      <p role="status" className="subtle">
-                        No more unvisited connections for this track.
-                      </p>
-                    )}
-                    {connectionError && (
-                      <p role="status" className="subtle">
-                        {connectionError}
-                      </p>
-                    )}
-                    {trackConnection && connectionStatus === 'ready' && (
-                      <div className="connection-card" data-testid="connection-card">
-                        <span className="eyebrow">
-                          {trackConnection.kind.replace(/_/g, ' ')} · verified link
-                        </span>
-                        <h3>{trackConnection.connectedTrack.title}</h3>
-                        <p className="connection-artist">{trackConnection.connectedTrack.artist}</p>
-                        {trackConnection.connectedTrack.genre && (
-                          <p className="connection-genre">
-                            Genre: {trackConnection.connectedTrack.genre}
-                          </p>
-                        )}
-                        <p className="connection-description">{trackConnection.description}</p>
-                        <button
-                          type="button"
-                          className="pill"
-                          disabled={connectionBusy}
-                          onClick={() => void findAnotherConnection()}
-                        >
-                          Next connection
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
               </div>
             </section>
             <ChatPane
@@ -2188,6 +2107,7 @@ export default function Home() {
               callApi={call}
               onPartyUpdated={applyRoom}
               onAnnouncement={guest ? undefined : speakAnnouncement}
+              isHost={!guest}
             />
           </div>
           <div className="columns">

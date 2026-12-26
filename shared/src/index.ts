@@ -360,12 +360,25 @@ export const playFailureResponseSchema = z
   .strict()
 export type PlayFailureResponse = z.infer<typeof playFailureResponseSchema>
 
+// DJ cover suggestions: how often at most the DJ adds a cover card to one of
+// its chat comments, per DJ. 0 turns them off; null on a DJ uses the default.
+export const COVER_INTERVAL_MINUTES_CHOICES = [0, 15, 30, 60] as const
+export const DEFAULT_COVER_INTERVAL_MINUTES = 30
+export const coverIntervalMinutesSchema = z.union([
+  z.literal(0),
+  z.literal(15),
+  z.literal(30),
+  z.literal(60),
+])
+export type CoverIntervalMinutes = z.infer<typeof coverIntervalMinutesSchema>
+
 export const customDjSchema = z.object({
   id: z.string().min(1).max(64),
   accountId: z.string().min(1).max(64),
   name: z.string().trim().min(1).max(64),
   prompt: z.string().trim().max(MAX_CUSTOM_DJ_PROMPT_LENGTH).nullable(),
   style: z.string().trim().min(1).max(64),
+  coverIntervalMinutes: coverIntervalMinutesSchema.nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
@@ -385,6 +398,7 @@ export const updateDjInputSchema = z
     name: z.string().trim().min(1).max(64).optional(),
     prompt: z.string().trim().max(MAX_CUSTOM_DJ_PROMPT_LENGTH).optional(),
     style: z.string().trim().min(1).max(64).optional(),
+    coverIntervalMinutes: coverIntervalMinutesSchema.nullable().optional(),
   })
   .strict()
 export type UpdateDjInput = z.infer<typeof updateDjInputSchema>
@@ -518,6 +532,22 @@ export const djChatActionCardSchema = z.discriminatedUnion('type', [
       type: z.literal('running_order'),
       tracks: z.array(roomTrackSchema).min(1).max(20),
       reason: z.string().max(MAX_DJ_REASON_LENGTH).optional(),
+    })
+    .strict(),
+  // A cover the queued artist recorded, verified on Spotify; the original is
+  // shown only when Spotify also has it. Only the host can queue it.
+  z
+    .object({
+      type: z.literal('cover_suggestion'),
+      track: roomTrackSchema,
+      original: z
+        .object({
+          title: z.string().min(1).max(255),
+          artist: z.string().min(1).max(255),
+          year: z.number().int().min(1900).max(2100).optional(),
+        })
+        .strict()
+        .optional(),
     })
     .strict(),
 ])
@@ -740,46 +770,8 @@ export const musicalDnaSchema = z
   .strict()
 export type MusicalDna = z.infer<typeof musicalDnaSchema>
 
-// Unexpected track-to-track connections for Phase 8 MU3. linkKey is a
-// deterministic, order-independent hash so reverse pairs cannot reappear.
-export const trackConnectionSchema = z
-  .object({
-    targetTrackId: z.string().max(64),
-    connectedTrack: roomTrackSchema,
-    kind: z.enum(['artist_credit_match', 'genre_bridge', 'cover_version', 'style_affinity']),
-    description: z.string().max(300),
-    linkKey: z.string().max(128),
-    evidenceCitations: z.array(z.string().max(64)).max(10).optional(),
-  })
-  .strict()
-export type TrackConnection = z.infer<typeof trackConnectionSchema>
-
-// Phase 5 MU3: structured connection card for cross-participant unexpected connections.
-// Returns verifiable evidence citations, participant attribution, and links.
-export const connectionCardSchema = z
-  .object({
-    kind: z.enum(['artist_credit_match', 'genre_bridge', 'cover_version', 'style_affinity']),
-    title: z.string().max(255),
-    description: z.string().max(300),
-    participants: z.array(z.string().max(64)).min(2).max(10),
-    evidenceCitations: z.array(z.string().max(64)).min(1).max(10),
-    tracks: z.array(roomTrackSchema).min(1).max(10).optional(),
-    linkKey: z.string().max(128),
-  })
-  .strict()
-export type ConnectionCard = z.infer<typeof connectionCardSchema>
-
 export const insightRequestSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('dna') }).strict(),
-  z
-    .object({
-      kind: z.literal('connection'),
-      currentTrackId: z.string().max(64),
-      // Room ids are opaque base64url tokens (not RFC UUIDs).
-      roomId: z.string().min(1).max(64).optional(),
-      excludeKeys: z.array(z.string().max(128)).optional(),
-    })
-    .strict(),
 ])
 export type InsightRequest = z.infer<typeof insightRequestSchema>
 

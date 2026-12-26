@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import {
+  coverIntervalMinutesSchema,
   MAX_CUSTOM_DJS_PER_ACCOUNT,
   MAX_DJ_QUEUE_DEPTH,
   MAX_DJ_SPEECH_LENGTH,
@@ -114,6 +115,8 @@ export const configSchema = z
         queueDepth: positiveInt.max(MAX_DJ_QUEUE_DEPTH),
         // At most one spoken chat comment per interval; 0 turns it off.
         commentaryIntervalMs: nonNegativeInt,
+        // Default cover suggestion interval for DJs without their own setting.
+        coverIntervalMinutes: coverIntervalMinutesSchema,
       })
       .strict(),
     // The DJ's spoken voice, through OpenRouter text-to-speech. `djs` gives

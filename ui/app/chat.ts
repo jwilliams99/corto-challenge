@@ -55,7 +55,7 @@ export async function queueSuggestionAction(
   room: QueueTarget,
   actionCard: DjChatActionCard,
 ): Promise<Party> {
-  if (actionCard.type !== 'queue_suggestion') {
+  if (actionCard.type !== 'queue_suggestion' && actionCard.type !== 'cover_suggestion') {
     throw new Error('Action card is not a queue suggestion')
   }
   return addRequest(callApi, room, actionCard.track)

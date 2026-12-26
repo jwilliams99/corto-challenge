@@ -1,0 +1,270 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { RoomTrack } from '@encore/contracts'
+import { resetConfigForTesting, setConfigForTesting } from '../config/index.ts'
+import { createConversationalDjEngine } from './conversational.ts'
+import {
+  coverIntervalFor,
+  createCoverScout,
+  creditIncludes,
+  normaliseTitle,
+  type CoverIdea,
+} from './covers.ts'
+
+const track = (id: string, title: string, artist: string): RoomTrack => ({
+  id,
+  provider: 'spotify',
+  uri: `spotify:track:${id}`,
+  title,
+  artist,
+})
+
+// A small Spotify: exact recordings keyed by "title|artist".
+const catalogue = new Map<string, RoomTrack>([
+  [
+    'since u been gone|a day to remember',
+    track('adtr-sublg', 'Since U Been Gone', 'A Day to Remember'),
+  ],
+  ['since u been gone|kelly clarkson', track('kc-sublg', 'Since U Been Gone', 'Kelly Clarkson')],
+  [
+    'over my head|a day to remember',
+    track('adtr-omh', 'Over My Head - Punk Goes Pop', 'A Day to Remember'),
+  ],
+  ['blank space|punk rock factory', track('prf-blank', 'Blank Space', 'Punk Rock Factory')],
+  ['blank space|taylor swift', track('ts-blank', 'Blank Space (Taylor’s Version)', 'Taylor Swift')],
+])
+const finder = async (title: string, artist: string) =>
+  catalogue.get(`${normaliseTitle(title)}|${artist.toLowerCase()}`) ?? null
+
+const ideasFor =
+  (ideas: Record<string, CoverIdea[]>, asked: string[] = []) =>
+  async ({ artist }: { artist: string }) => {
+    asked.push(artist)
+    return ideas[artist] ?? []
+  }
+
+test('titles and credits compare without remaster, version or featured-artist noise', () => {
+  assert.equal(normaliseTitle('Since U Been Gone - Remastered 2015'), 'since u been gone')
+  assert.equal(normaliseTitle('Blank Space (Taylor’s Version)'), 'blank space')
+  assert.ok(creditIncludes('A Day to Remember, Kelly Clarkson', 'a day to remember'))
+  assert.ok(creditIncludes('The Afterhours', 'Afterhours'))
+  assert.ok(!creditIncludes('A Day to Remember', 'Kelly Clarkson'))
+})
+
+test('a cover the queued artist recorded is verified on Spotify, with its original when Spotify has it', async () => {
+  let now = 0
+  const scout = createCoverScout({
+    gapMs: 0,
+    clock: () => now,
+    ideas: ideasFor({
+      'A Day to Remember': [
+        { title: 'Since U Been Gone', originalArtist: 'Kelly Clarkson', year: 2004 },
+        // The original is not on this Spotify: shown without "originally by".
+        { title: 'Over My Head', originalArtist: 'Unknown Original' },
+        // Not on Spotify by the queued artist: never suggested.
+        { title: 'Made Up Song', originalArtist: 'Somebody' },
+      ],
+    }),
+    find: finder,
+  })
+  await scout.discover({ roomId: 'r1', dj: 'Punk', artist: 'A Day to Remember' })
+  assert.deepEqual(scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 30 }), {
+    type: 'cover_suggestion',
+    track: catalogue.get('since u been gone|a day to remember'),
+    original: { title: 'Since U Been Gone', artist: 'Kelly Clarkson', year: 2004 },
+  })
+  // Not due again until the DJ's interval has passed.
+  now += 29 * 60 * 1000
+  assert.equal(scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 30 }), null)
+  now += 60 * 1000
+  assert.deepEqual(scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 30 }), {
+    type: 'cover_suggestion',
+    track: catalogue.get('over my head|a day to remember'),
+  })
+  // Nothing left, and nothing is ever suggested twice in a room.
+  now += 60 * 60 * 1000
+  assert.equal(scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 30 }), null)
+})
+
+test('each artist is asked about once per room and DJ; other rooms and DJs ask afresh', async () => {
+  const asked: string[] = []
+  const scout = createCoverScout({ ideas: ideasFor({}, asked), find: finder, gapMs: 0 })
+  await scout.discover({ roomId: 'r1', dj: 'Punk', artist: 'A Day to Remember' })
+  await scout.discover({ roomId: 'r1', dj: 'Punk', artist: 'a day to remember' })
+  await scout.discover({ roomId: 'r1', dj: 'Luna', artist: 'A Day to Remember' })
+  await scout.discover({ roomId: 'r2', dj: 'Punk', artist: 'A Day to Remember' })
+  assert.equal(asked.length, 3)
+})
+
+test("off, excluded, the wrong DJ or an artist's own song never produce a card", async () => {
+  const scout = createCoverScout({
+    gapMs: 0,
+    ideas: ideasFor({
+      'Punk Rock Factory': [{ title: 'Blank Space', originalArtist: 'Taylor Swift', year: 2014 }],
+      'Kelly Clarkson': [{ title: 'Since U Been Gone', originalArtist: 'Kelly Clarkson' }],
+    }),
+    find: finder,
+  })
+  await scout.discover({ roomId: 'r1', dj: 'Punk', artist: 'Kelly Clarkson' })
+  await scout.discover({ roomId: 'r1', dj: 'Punk', artist: 'Punk Rock Factory' })
+  assert.equal(scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 0 }), null)
+  assert.equal(scout.pick({ roomId: 'r1', dj: 'Luna', intervalMinutes: 15 }), null)
+  assert.equal(
+    scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 15, exclude: new Set(['prf-blank']) }),
+    null,
+  )
+  const card = scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 15 })
+  assert.equal(card?.type === 'cover_suggestion' && card.track.id, 'prf-blank')
+  assert.deepEqual(card?.type === 'cover_suggestion' && card.original, {
+    title: 'Blank Space',
+    artist: 'Taylor Swift',
+    year: 2014,
+  })
+})
+
+test('failing ideas or searches leave the room without covers rather than failing', async () => {
+  const scout = createCoverScout({
+    gapMs: 0,
+    ideas: async () => {
+      throw new Error('model down')
+    },
+    find: finder,
+  })
+  await scout.discover({ roomId: 'r1', dj: 'Punk', artist: 'A Day to Remember' })
+  assert.equal(scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 15 }), null)
+  const broken = createCoverScout({
+    gapMs: 0,
+    ideas: ideasFor({
+      'A Day to Remember': [{ title: 'Since U Been Gone', originalArtist: 'Kelly Clarkson' }],
+    }),
+    find: async () => {
+      throw new Error('spotify down')
+    },
+  })
+  await broken.discover({ roomId: 'r1', dj: 'Punk', artist: 'A Day to Remember' })
+  assert.equal(broken.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 15 }), null)
+})
+
+test("the interval is the custom DJ's own setting, otherwise the configured default", async () => {
+  setConfigForTesting({ dj: { coverIntervalMinutes: 60 } })
+  const repo = {
+    listByAccount: async () => [
+      {
+        id: 'a',
+        accountId: 'o',
+        name: 'Punk',
+        prompt: null,
+        style: 'Punk',
+        coverIntervalMinutes: 15 as const,
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 'b',
+        accountId: 'o',
+        name: 'Chill',
+        prompt: null,
+        style: 'Chill',
+        coverIntervalMinutes: 0 as const,
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 'c',
+        accountId: 'o',
+        name: 'Unset',
+        prompt: null,
+        style: 'Pop',
+        coverIntervalMinutes: null,
+        createdAt: '',
+        updatedAt: '',
+      },
+    ],
+  }
+  assert.equal(await coverIntervalFor(repo, 'o', 'Punk'), 15)
+  assert.equal(await coverIntervalFor(repo, 'o', 'Chill'), 0)
+  assert.equal(await coverIntervalFor(repo, 'o', 'Unset'), 60)
+  assert.equal(await coverIntervalFor(repo, 'o', 'Luna'), 60, 'built-in DJs use the default')
+})
+
+test("the DJ engine asks for covers by the artist in the DJ's style and keeps only well-formed ideas", async (t) => {
+  t.after(resetConfigForTesting)
+  const bodies: Array<{ messages: Array<{ role: string; content: string }> }> = []
+  let reply: unknown = {
+    covers: [
+      { title: 'Since U Been Gone', originalArtist: 'Kelly Clarkson', year: 2004 },
+      { title: 'Over My Head', originalArtist: 'Somebody', year: 'unknown' },
+      { title: '', originalArtist: 'Nobody' },
+    ],
+  }
+  const engine = createConversationalDjEngine({
+    openRouter: { apiKey: 'test', model: 'mock' },
+    fetcher: async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] })
+    },
+  })
+  const input = {
+    roomId: 'r1',
+    roomOwnerId: 'owner',
+    djName: 'Punk',
+    djStyle: 'Pop punk',
+    djPrompt: 'Loud and fast.',
+    artist: 'A Day to Remember',
+  }
+  // A malformed list is dropped whole rather than half-trusted.
+  assert.deepEqual(await engine.coverIdeas(input), [])
+  reply = {
+    covers: [
+      { title: 'Since U Been Gone', originalArtist: 'Kelly Clarkson', year: 2004 },
+      { title: 'Over My Head', originalArtist: 'Somebody', year: 'unknown' },
+    ],
+  }
+  assert.deepEqual(await engine.coverIdeas(input), [
+    { title: 'Since U Been Gone', originalArtist: 'Kelly Clarkson', year: 2004 },
+    { title: 'Over My Head', originalArtist: 'Somebody' },
+  ])
+  const [system, user] = bodies[1].messages
+  assert.match(system.content, /"covers"/)
+  assert.doesNotMatch(system.content, /"adaptation"/)
+  assert.match(user.content, /A Day to Remember/)
+  assert.match(user.content, /Pop punk/)
+  assert.match(user.content, /Loud and fast\./)
+
+  const offline = createConversationalDjEngine({ openRouter: { apiKey: '', model: 'mock' } })
+  assert.deepEqual(await offline.coverIdeas(input), [])
+  setConfigForTesting({ tiers: { free: { djInferencePerUserPerMinute: 1 } } })
+  let budgetedCalls = 0
+  const budgeted = createConversationalDjEngine({
+    openRouter: { apiKey: 'test', model: 'mock' },
+    fetcher: async () => {
+      budgetedCalls++
+      return new Response(null, { status: 500 })
+    },
+  })
+  assert.deepEqual(await budgeted.coverIdeas(input), [])
+  assert.deepEqual(await budgeted.coverIdeas(input), [])
+  assert.equal(budgetedCalls, 1, 'no model call once the DJ budget is spent')
+})
+
+test('discovery spaces AI calls a minute apart per room so chat replies keep their budget', async () => {
+  let now = 0
+  const waits: number[] = []
+  const asked: string[] = []
+  const scout = createCoverScout({
+    clock: () => now,
+    wait: async (ms) => {
+      waits.push(ms)
+      now += ms
+    },
+    ideas: ideasFor({}, asked),
+    find: finder,
+  })
+  const queued = ['Band A', 'Band B', 'Band C'].map((artist) =>
+    scout.discover({ roomId: 'r1', dj: 'Punk', artist }),
+  )
+  await scout.discover({ roomId: 'r2', dj: 'Punk', artist: 'Band A' })
+  await Promise.all(queued)
+  assert.deepEqual(asked, ['Band A', 'Band A', 'Band B', 'Band C'])
+  assert.deepEqual(waits, [60000, 60000], 'the second and third artists in r1 wait their turn')
+})

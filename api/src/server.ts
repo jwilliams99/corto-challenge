@@ -30,6 +30,7 @@ import { KnexListeningEventRepository } from './repositories/listening-event-rep
 import { presetDjs, type DjChatMessage, type Evidence, type RoomTrack } from '@encore/contracts'
 import { commentaryTemplate, createConversationalDjEngine } from './dj/conversational.ts'
 import { createSongPackager } from './dj/song-packages.ts'
+import { coverCardHook, createCoverScout } from './dj/covers.ts'
 import { chatText, spokenText, voiceFor } from './dj/voice-profile.ts'
 import { synthesizeSpeech } from './voice/speech.ts'
 import { extractPlaylistPreferenceSignals } from './dj/playlist-evidence.ts'
@@ -90,6 +91,24 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       await ensureInitialCustomDj(djRepo, account.id)
     },
   })
+  // Cover suggestions: when the DJ queues a song, ask which covers its artist
+  // recorded, in the DJ's style, and keep those Spotify confirms. They ride
+  // on later DJ comments as chat cards, at most once per the DJ's interval.
+  const coverScout = createCoverScout({
+    ideas: async ({ roomId, dj, artist }) => {
+      const room = await roomRepo.findById(roomId)
+      if (!room) return []
+      const persona = await djPersona(room.ownerId, dj)
+      return conversationalDj.coverIdeas({
+        roomId,
+        roomOwnerId: room.ownerId,
+        djName: dj,
+        ...persona,
+        artist,
+      })
+    },
+    find: (title, artist) => resolveTrack(title, artist),
+  })
   // Song packages: upcoming songs prepared with the DJ's comment and voice so
   // the host never waits on generation. The comment comes from the DJ engine
   // (template fallback), the voice from OpenRouter text-to-speech, and the
@@ -124,16 +143,19 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       )
       return { bytes: result.audio, contentType: result.contentType }
     },
-    announce: async ({ roomId, dj, announcementId, text, audio }) => {
+    announce: async ({ roomId, dj, announcementId, text, audio, actionCard }) => {
       await chatRef?.sendDjMessage(roomId, {
         dj,
         text: chatText(text),
         ...(audio ? { announcementId } : {}),
+        ...(actionCard ? { actionCard } : {}),
       })
     },
+    coverCard: coverCardHook({ scout: coverScout, roomRepo, queueRepo, djRepo }),
   })
   const api = createApi(auth, {
     packager,
+    covers: coverScout,
     listeningItemRepo,
     trackPlayRepo,
     roomRepo,
