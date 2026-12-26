@@ -19,7 +19,7 @@ import { fallbackRotation } from './index.ts'
 import { config } from '../config/index.ts'
 import { entitlementsFor } from '../entitlements.ts'
 import type { OpenRouterConfig } from './openrouter.ts'
-import type { CoverIdea } from './covers.ts'
+import { verifyCover, type CoverIdea } from './covers.ts'
 import type {
   PlaybackEventRecord,
   PlaybackEventRepository,
@@ -79,6 +79,12 @@ const rawModelOutputSchema = z.object({
         ),
         reason: z.string().max(500).optional(),
       }),
+      // Someone asked which covers an artist has recorded: the platform looks
+      // them up and confirms each on Spotify instead of trusting the model.
+      z.object({
+        type: z.literal('cover_lookup'),
+        artist: z.string().trim().min(1).max(255),
+      }),
     ])
     .optional(),
 })
@@ -102,7 +108,10 @@ export function composeLayeredPrompt(options: {
     GENRE_CONTINUITY_PROMPT,
     '5. Output Contract: You must respond in strict JSON format:',
     options.outputContract ??
-      '{"reply": "<in-character chat response under 1000 characters>", "adaptation"?: {"type": "queue_suggestion", "title": "<track title>", "artist": "<artist>", "reason"?: "<brief reason>"} | {"type": "running_order", "tracks": [{"title": "<track title>", "artist": "<artist>"}], "reason"?: "<brief reason>"}}',
+      [
+        '{"reply": "<in-character chat response under 1000 characters>", "adaptation"?: {"type": "queue_suggestion", "title": "<track title>", "artist": "<artist>", "reason"?: "<brief reason>"} | {"type": "running_order", "tracks": [{"title": "<track title>", "artist": "<artist>"}], "reason"?: "<brief reason>"} | {"type": "cover_lookup", "artist": "<artist>"}}',
+        'When someone asks which covers an artist has recorded, return the cover_lookup adaptation for that artist and do not name covers yourself: the platform checks and lists them.',
+      ].join('\n'),
   ].join('\n')
 
   const userContext = [
@@ -431,10 +440,14 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
             reason: reason ?? `Suggested by DJ ${input.djName}`,
           }
         } else {
+          // The reply may claim the unconfirmed song is playing, so it is not
+          // posted; say which song could not be found instead.
           return {
-            text: 'I couldn’t confirm that recording. Can you give me the exact title, artist and version?',
+            text: `I couldn’t find ${title} by ${artist} on Spotify. Can you give me the exact title, artist and version?`,
           }
         }
+      } else if (modelOutput.adaptation?.type === 'cover_lookup') {
+        return await answerCoverQuestion(input, modelOutput.adaptation.artist)
       } else if (modelOutput.adaptation?.type === 'running_order') {
         const candidateMap = new Map((input.candidates ?? []).map((c) => [c.id, c]))
         const resolvedList: RoomTrack[] = []
@@ -549,9 +562,18 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
    * DJ. Unverified: callers confirm each on Spotify. Empty when the AI is
    * unavailable or the DJ budget is spent.
    */
-  const coverIdeas = async (input: CoverIdeasInput): Promise<CoverIdea[]> => {
-    if (!openRouter.apiKey || !openRouter.model) return []
-    if (!(await checkRateLimits(input.roomOwnerId, input.roomId, input.roomOwnerId))) return []
+  const coverIdeas = async (input: CoverIdeasInput): Promise<CoverIdea[]> =>
+    (await askCoverIdeas(input, true)) ?? []
+
+  // Null when the AI is unavailable; `budget` false when the caller already
+  // spent the DJ budget for this message.
+  const askCoverIdeas = async (
+    input: CoverIdeasInput,
+    budget: boolean,
+  ): Promise<CoverIdea[] | null> => {
+    if (!openRouter.apiKey || !openRouter.model) return null
+    if (budget && !(await checkRateLimits(input.roomOwnerId, input.roomId, input.roomOwnerId)))
+      return null
     const { systemPrompt, userContext } = composeLayeredPrompt({
       operatorPrompt,
       djStyle: input.djStyle,
@@ -587,21 +609,72 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
         }),
         signal: AbortSignal.timeout(openRouter.timeoutMs ?? config().dj.openRouterTimeoutMs),
       })
-      if (!response.ok) return []
+      if (!response.ok) return null
       const data = (await response.json()) as {
         choices?: Array<{ message?: { content?: string } }>
       }
       const content = data.choices?.[0]?.message?.content
-      if (!content) return []
+      if (!content) return null
       const parsed = coverIdeasOutputSchema.safeParse(parseJsonContent(content))
-      if (!parsed.success) return []
+      if (!parsed.success) return null
       return parsed.data.covers.slice(0, MAX_COVER_IDEAS).map((idea) => ({
         title: idea.title,
         originalArtist: idea.originalArtist,
         ...(idea.year ? { year: idea.year } : {}),
       }))
     } catch {
-      return []
+      return null
+    }
+  }
+
+  /** A checked answer to "what covers has this artist recorded?". */
+  const answerCoverQuestion = async (
+    input: ConversationalDjInput,
+    artist: string,
+  ): Promise<ConversationalDjReply> => {
+    const ideas = await askCoverIdeas(
+      {
+        roomId: input.message.roomId,
+        roomOwnerId: input.roomOwnerId ?? input.message.senderId,
+        djName: input.djName,
+        djStyle: input.djStyle,
+        djPrompt: input.djPrompt,
+        artist,
+      },
+      false,
+    )
+    if (ideas === null || !resolveTrack) {
+      return { text: `I can’t check ${artist}’s covers right now. Ask me again in a minute!` }
+    }
+    const finds: Array<NonNullable<Awaited<ReturnType<typeof verifyCover>>>> = []
+    for (const idea of ideas) {
+      const found = await verifyCover(resolveTrack, artist, idea).catch(() => null)
+      if (found && !finds.some((entry) => entry.track.id === found.track.id)) finds.push(found)
+    }
+    if (finds.length === 0) {
+      return {
+        text: `I couldn’t confirm any covers by ${artist} on Spotify, so I won’t guess. If you know one, ask me to play it by title and artist.`,
+      }
+    }
+    const listed = finds
+      .map((find) => {
+        const original = find.original
+          ? ` (originally by ${find.original.artist}${find.original.year ? `, ${find.original.year}` : ''})`
+          : ''
+        return `“${find.track.title}”${original}`
+      })
+      .join(', ')
+    const [first] = finds
+    return {
+      text: `Covers by ${artist} I can find on Spotify: ${listed}. Here’s “${first.track.title}” if you want it in the queue.`.slice(
+        0,
+        MAX_DJ_SPEECH_LENGTH,
+      ),
+      actionCard: {
+        type: 'cover_suggestion',
+        track: first.track,
+        ...(first.original ? { original: first.original } : {}),
+      },
     }
   }
 

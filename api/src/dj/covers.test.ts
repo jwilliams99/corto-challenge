@@ -268,3 +268,88 @@ test('discovery spaces AI calls a minute apart per room so chat replies keep the
   assert.deepEqual(asked, ['Band A', 'Band A', 'Band B', 'Band C'])
   assert.deepEqual(waits, [60000, 60000], 'the second and third artists in r1 wait their turn')
 })
+
+const chat = (text: string) => ({
+  message: {
+    id: 'm1',
+    roomId: 'r1',
+    sender: 'human' as const,
+    senderId: 'guest',
+    senderName: 'Guest',
+    text,
+    mentions: [],
+    createdAt: new Date(0).toISOString(),
+  },
+  djName: 'DJ Blast Beats',
+  djStyle: 'Metal',
+  humansPresent: 1,
+  roomOwnerId: 'owner',
+})
+
+// A model that answers chat with `chatReply` and cover lists with `covers`.
+const modelFetcher = (chatReply: unknown, covers: unknown) =>
+  (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> }
+    const content = body.messages[0].content.includes('"covers"') ? covers : chatReply
+    return Response.json({ choices: [{ message: { content: JSON.stringify(content) } }] })
+  }) as typeof fetch
+
+test('asking the DJ about an artist’s covers lists the ones Spotify confirms, with a cover card', async () => {
+  const engine = createConversationalDjEngine({
+    openRouter: { apiKey: 'test', model: 'mock' },
+    fetcher: modelFetcher(
+      { reply: 'Let me dig!', adaptation: { type: 'cover_lookup', artist: 'A Day to Remember' } },
+      {
+        covers: [
+          { title: 'Since U Been Gone', originalArtist: 'Kelly Clarkson', year: 2004 },
+          { title: 'Made Up Song', originalArtist: 'Somebody' },
+        ],
+      },
+    ),
+    resolveTrack: finder,
+  })
+  const reply = await engine.handleMessage(chat('has a day to remember recorded any covers?'))
+  assert.equal(
+    reply?.text,
+    'Covers by A Day to Remember I can find on Spotify: “Since U Been Gone” (originally by Kelly Clarkson, 2004). Here’s “Since U Been Gone” if you want it in the queue.',
+  )
+  assert.deepEqual(reply?.actionCard, {
+    type: 'cover_suggestion',
+    track: catalogue.get('since u been gone|a day to remember'),
+    original: { title: 'Since U Been Gone', artist: 'Kelly Clarkson', year: 2004 },
+  })
+})
+
+test('a cover question with nothing confirmed says so plainly instead of guessing', async () => {
+  const engine = createConversationalDjEngine({
+    openRouter: { apiKey: 'test', model: 'mock' },
+    fetcher: modelFetcher(
+      { reply: 'Hmm!', adaptation: { type: 'cover_lookup', artist: 'Slipknot' } },
+      { covers: [{ title: 'Imaginary Cover', originalArtist: 'Someone Else' }] },
+    ),
+    resolveTrack: finder,
+  })
+  const reply = await engine.handleMessage(chat('have slipknot recored ay covers?'))
+  assert.match(reply?.text ?? '', /couldn’t confirm any covers by Slipknot on Spotify/)
+  assert.equal(reply?.actionCard, undefined)
+})
+
+test('a suggested song Spotify can’t confirm is named in the clarification, never claimed', async () => {
+  const engine = createConversationalDjEngine({
+    openRouter: { apiKey: 'test', model: 'mock' },
+    fetcher: modelFetcher(
+      {
+        reply: 'Slipknot mostly play their own material, but try this one.',
+        adaptation: { type: 'queue_suggestion', title: 'Nowhere Song', artist: 'Slipknot' },
+      },
+      { covers: [] },
+    ),
+    resolveTrack: async () => null,
+  })
+  const reply = await engine.handleMessage(chat('anything like slipknot?'))
+  assert.equal(
+    reply?.text,
+    'I couldn’t find Nowhere Song by Slipknot on Spotify. Can you give me the exact title, artist and version?',
+  )
+  assert.equal(reply?.actionCard, undefined)
+})

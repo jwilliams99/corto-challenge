@@ -79,6 +79,35 @@ export function creditIncludes(credit: string, artist: string): boolean {
 const sameSong = (found: RoomTrack, title: string, artist: string) =>
   normaliseTitle(found.title) === normaliseTitle(title) && creditIncludes(found.artist, artist)
 
+/**
+ * Confirms on Spotify that `artist` recorded `idea`, a song first released by
+ * someone else, with the original when Spotify also has it.
+ */
+export async function verifyCover(
+  find: CoverScoutDeps['find'],
+  artist: string,
+  idea: CoverIdea,
+): Promise<Omit<CoverFind, 'dj'> | null> {
+  // A cover is a song by someone else: the artist's own songs never count.
+  if (!idea.title.trim() || creditIncludes(idea.originalArtist, artist)) return null
+  const track = await find(idea.title, artist)
+  if (!track || !sameSong(track, idea.title, artist)) return null
+  const original = await find(idea.title, idea.originalArtist).catch(() => null)
+  const verified = original && sameSong(original, idea.title, idea.originalArtist)
+  return {
+    track,
+    ...(verified
+      ? {
+          original: {
+            title: idea.title.trim(),
+            artist: idea.originalArtist.trim(),
+            ...(idea.year ? { year: idea.year } : {}),
+          },
+        }
+      : {}),
+  }
+}
+
 export function createCoverScout(deps: CoverScoutDeps) {
   const clock = deps.clock ?? Date.now
   const gapMs = deps.gapMs ?? DISCOVERY_GAP_MS
@@ -102,27 +131,8 @@ export function createCoverScout(deps: CoverScoutDeps) {
     return state
   }
 
-  const verify = async (dj: string, artist: string, idea: CoverIdea): Promise<CoverFind | null> => {
-    // A cover is a song by someone else: the queued artist's own songs never count.
-    if (!idea.title.trim() || creditIncludes(idea.originalArtist, artist)) return null
-    const track = await deps.find(idea.title, artist)
-    if (!track || !sameSong(track, idea.title, artist)) return null
-    const original = await deps.find(idea.title, idea.originalArtist).catch(() => null)
-    const verified = original && sameSong(original, idea.title, idea.originalArtist)
-    return {
-      dj,
-      track,
-      ...(verified
-        ? {
-            original: {
-              title: idea.title.trim(),
-              artist: idea.originalArtist.trim(),
-              ...(idea.year ? { year: idea.year } : {}),
-            },
-          }
-        : {}),
-    }
-  }
+  const verify = (dj: string, artist: string, idea: CoverIdea) =>
+    verifyCover(deps.find, artist, idea).then((found) => (found ? { dj, ...found } : null))
 
   /**
    * The DJ queued a song by `artist`: look for covers that artist recorded,
