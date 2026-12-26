@@ -1489,7 +1489,7 @@ try {
   })
   assert.equal(
     await muteArtistButton.evaluate((el) => getComputedStyle(el, '::after').content),
-    '"Mute Mira Lane: the DJ will never pick their songs"',
+    '"Mute artist"',
   )
   await muteArtistButton.click()
   await hostPage.getByText("Muted Mira Lane. The DJ won't pick their songs again.").waitFor()

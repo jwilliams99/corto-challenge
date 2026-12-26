@@ -2319,13 +2319,17 @@ export default function Home() {
                     {track.title}
                     <small>{track.artist}</small>
                   </span>
-                  {!guest && (
-                    <span className="mute-buttons">
+                  {track.genre && <small className="style">{track.genre}</small>}
+                  {guest ? (
+                    <b>Requested</b>
+                  ) : (
+                    // One horizontal row of icon buttons, each with a tooltip.
+                    <div className="track-actions">
                       <button
                         type="button"
                         className="icon-btn"
                         aria-label={`Mute ${track.title}`}
-                        data-tip="Mute this song: the DJ will never pick it"
+                        data-tip="Mute song"
                         onClick={(e) => {
                           e.stopPropagation()
                           void muteSong(track)
@@ -2342,7 +2346,7 @@ export default function Home() {
                         type="button"
                         className="icon-btn"
                         aria-label={`Mute ${primaryArtist(track.artist)}`}
-                        data-tip={`Mute ${primaryArtist(track.artist)}: the DJ will never pick their songs`}
+                        data-tip="Mute artist"
                         onClick={(e) => {
                           e.stopPropagation()
                           void muteArtist(track)
@@ -2354,35 +2358,35 @@ export default function Home() {
                           <path d="M3 3l18 18" />
                         </svg>
                       </button>
-                    </span>
-                  )}
-                  {!guest && (
-                    <button
-                      type="button"
-                      className="pill queue-remove-btn"
-                      title="Remove from queue"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void removeQueuedTrack(track.id)
-                      }}
-                    >
-                      Remove
-                    </button>
-                  )}
-                  {track.genre && <small className="style">{track.genre}</small>}
-                  {guest ? (
-                    <b>Requested</b>
-                  ) : (
-                    <button
-                      type="button"
-                      className="play-now"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void change(track, true)
-                      }}
-                    >
-                      Play now
-                    </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label="Remove"
+                        data-tip="Remove"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void removeQueuedTrack(track.id)
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6" />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn play-icon"
+                        aria-label="Play now"
+                        data-tip="Play now"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void change(track, true)
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M8 5v14l11-7z" />
+                        </svg>
+                      </button>
+                    </div>
                   )}
                 </div>
               ))}

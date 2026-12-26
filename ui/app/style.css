@@ -587,11 +587,6 @@ nav button.soon:first-of-type {
   letter-spacing: -2px;
   cursor: grab;
 }
-.queue-remove-btn {
-  min-height: 34px;
-  padding: 6px 12px;
-  font-size: 13px;
-}
 @keyframes arrive {
   from {
     background: var(--violet);
@@ -1428,9 +1423,13 @@ nav button.soon:first-of-type {
 }
 
 /* Queue mute buttons: icon buttons with a tooltip on hover and keyboard focus */
-.mute-buttons {
-  display: inline-flex;
+/* Right-justified, on one line with the song. */
+.track-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
   gap: 6px;
+  flex: none;
   margin-left: auto;
 }
 .icon-btn {
@@ -1490,8 +1489,13 @@ nav button.soon:first-of-type {
   opacity: 1;
   transform: translate(0, -50%);
 }
-.mute-buttons + .queue-remove-btn {
-  margin-left: 0;
+/* Play now: a filled amber triangle. */
+.icon-btn.play-icon {
+  color: var(--amber);
+}
+.icon-btn.play-icon svg {
+  fill: currentColor;
+  stroke: none;
 }
 .muted-list li {
   display: flex;
