@@ -3264,7 +3264,7 @@ test('a DJ rotation pick quietly starts cover discovery for its artist and room 
     discover: async (input) => {
       discovered.push(input)
     },
-    pick: () => null,
+    pick: async () => null,
   }
   const stack = setup({
     covers,
@@ -3640,7 +3640,7 @@ test("the DJ's picks and suggestions skip the host's muted songs and artists", a
     next: async () => ({ track: aiTrack, reason: 'Heavy.' }),
     reset: () => true,
   }
-  let genreItems = [
+  const genreItems = [
     {
       id: 'g-p',
       name: 'Masochist',
@@ -3686,7 +3686,14 @@ test("the DJ's picks and suggestions skip the host's muted songs and artists", a
       body: { trackId: 'ai-ok', title: 'Blackhole', artist: 'Architects' },
     }),
   )
-  genreItems = genreItems.filter((item) => item.id !== 'g-ok')
+  // Mutes apply on top of the cached genre page: muting its last song leaves nothing.
+  await stack.api(
+    makeRequest('/api/library/muted', {
+      method: 'POST',
+      cookie: host.sessionCookie,
+      body: { trackId: 'g-ok', title: 'Gungrave', artist: 'ERRA' },
+    }),
+  )
   const none = await call('/api/party/rotation', { genre: 'metalcore', offset: 0 })
   assert.equal(none.track, null, 'nothing left that is not muted')
 })
@@ -3760,7 +3767,7 @@ test('the AI picker is given only the DJ, never chat, taste, history or the curr
 })
 
 test("Request suggestion picks in the DJ's genre and never from the room's history", async () => {
-  let items = [genreHit('mc-2', 'Hollow Bodies', 'blessthefall')]
+  const items = [genreHit('mc-2', 'Hollow Bodies', 'blessthefall')]
   const searches: string[] = []
   const stack = setup({
     handler: async (url) => {
@@ -3775,8 +3782,12 @@ test("Request suggestion picks in the DJ's genre and never from the room's histo
   assert.equal(suggestion.track.id, 'mc-2')
   assert.equal(suggestion.dj, 'DJ Blast Beats')
   assert.deepEqual(searches, ['genre:"metalcore"'])
-  // Nothing in the genre: the DJ says so rather than reaching outside it.
-  items = []
+})
+
+test('when the genre has nothing to offer, Request suggestion says so rather than reaching outside it', async () => {
+  const stack = setup({ handler: async () => json({ tracks: { items: [] } }) })
+  const room = await blastBeatsRoom(stack, 'genre-empty-host')
+  await room.post('/api/party/requests', { track: muteTrack('pp-1', 'Dumpweed', 'blink-182') })
   const none = await (await room.post('/api/party/recommendation', {})).json()
   assert.equal(none.track, undefined)
   assert.match(none.reason, /metalcore/i)
@@ -3837,4 +3848,101 @@ test('when Spotify rate-limits the app, the DJ waits as told instead of retrying
   assert.equal(lookup.status, 503)
   assert.match((await lookup.json()).error, /Spotify is busy/)
   assert.equal(spotifyCalls, 1)
+})
+
+test('top-ups pick from a cached page of 20 genre songs until it is used up', async () => {
+  const searches: string[] = []
+  const page = (start: number) =>
+    Array.from({ length: 20 }, (_, i) =>
+      genreHit(`sp-g-${start + i}`, `Genre Song ${start + i}`, `Band ${start + i}`),
+    )
+  const stack = setup({
+    handler: async (url) => {
+      const parsed = new URL(url)
+      if (parsed.pathname === '/v1/search') {
+        searches.push(`${parsed.searchParams.get('limit')}@${parsed.searchParams.get('offset')}`)
+        return json({ tracks: { items: page(Number(parsed.searchParams.get('offset'))) } })
+      }
+      throw new Error('unexpected fetch ' + url)
+    },
+  })
+  const { post } = await blastBeatsRoom(stack, 'genre-page-host')
+  const picked: string[] = []
+  for (let i = 0; i < 3; i++) {
+    const response = await post('/api/party/rotation', { genre: 'metalcore', offset: i })
+    const { track } = await response.json()
+    picked.push(track.id)
+    // Queue it, as the page does, so the next top-up skips it.
+    assert.equal((await post('/api/party/requests', { track, djPick: true })).status, 200)
+  }
+  assert.deepEqual(picked, ['sp-g-0', 'sp-g-1', 'sp-g-2'])
+  assert.deepEqual(searches, ['20@0'], 'one search served all three top-ups')
+})
+
+test('a used-up genre page leads to the next page, and played songs are never picked again', async () => {
+  const searches: string[] = []
+  const stack = setup({
+    handler: async (url) => {
+      const parsed = new URL(url)
+      if (parsed.pathname === '/v1/search') {
+        const offset = Number(parsed.searchParams.get('offset'))
+        searches.push(String(offset))
+        // The first page holds only the song already playing in the room.
+        const items =
+          offset === 0
+            ? [genreHit('sp-red-1', 'Red Lights', 'The Afterhours')]
+            : [genreHit('sp-next', 'Next Page Song', 'Band')]
+        return json({ tracks: { items } })
+      }
+      throw new Error('unexpected fetch ' + url)
+    },
+  })
+  const { post } = await blastBeatsRoom(stack, 'genre-next-page-host')
+  const { track } = await (
+    await post('/api/party/rotation', { genre: 'metalcore', offset: 0 })
+  ).json()
+  assert.equal(track.id, 'sp-next')
+  assert.deepEqual(searches, ['0', '20'])
+})
+
+test('song lookups are cached: repeats and "not found" are free, failures are retried', async () => {
+  let searches = 0
+  let fail = true
+  const stack = setup({
+    handler: async (url) => {
+      if (url.startsWith('https://api.spotify.com/v1/search')) {
+        searches += 1
+        const q = new URL(url).searchParams.get('q') ?? ''
+        if (q.includes('Flaky') && fail) return new Response('oops', { status: 500 })
+        if (q.includes('Sound of Truth'))
+          return json({
+            tracks: { items: [genreHit('sp-truth', 'Sound of Truth', 'As I Lay Dying')] },
+          })
+        return json({ tracks: { items: [] } })
+      }
+      throw new Error('unexpected fetch ' + url)
+    },
+  })
+  const { sessionCookie: cookie } = await signIn(stack, 'lookup-cache-host')
+  const lookup = async (title: string, artist: string) =>
+    (
+      await (
+        await stack.api(
+          makeRequest('/api/spotify/resolve', { method: 'POST', cookie, body: { title, artist } }),
+        )
+      ).json()
+    ).track
+  assert.equal((await lookup('Sound of Truth', 'As I Lay Dying')).id, 'sp-truth')
+  const afterFirst = searches
+  assert.equal((await lookup('Sound of Truth', 'As I Lay Dying')).id, 'sp-truth')
+  assert.equal(searches, afterFirst, 'a repeat lookup is served from the cache')
+  assert.equal(await lookup('No Such Song', 'Nobody'), null)
+  const afterMissing = searches
+  assert.equal(await lookup('No Such Song', 'Nobody'), null)
+  assert.equal(searches, afterMissing, '"not found" is cached too')
+  assert.equal(await lookup('Flaky', 'Band'), null)
+  const afterFailure = searches
+  fail = false
+  await lookup('Flaky', 'Band')
+  assert.ok(searches > afterFailure, 'a failed request is never cached')
 })

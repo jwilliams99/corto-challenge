@@ -24,6 +24,15 @@ export const OPENROUTER_TIMEOUT_MS = 15000
 // room inside the 10-second request limit. The AI keeps working: its late
 // batch of ideas serves the room's next picks.
 export const DJ_PICK_TIMEOUT_MS = 7000
+// Room page timings (the browser bundle cannot read the server's config).
+// How long a status bar message shows.
+export const STATUS_MESSAGE_MS = 5000
+// The wait before the page retries a failed DJ top-up.
+export const DJ_TOP_UP_RETRY_MS = 5000
+// The "looking for more music" row shows only for searches slower than this.
+export const DJ_SEARCH_INDICATOR_DELAY_MS = 300
+// How often the Spotify rate-limit countdown in the status bar updates.
+export const SPOTIFY_LIMIT_TICK_MS = 5000
 // Web Playback SDK token exchange is rate-limited per account per minute (MU0b).
 export const PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE = 12
 export const GENRE_CONTINUITY_PROMPT =

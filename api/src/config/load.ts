@@ -60,6 +60,7 @@ export const ENV_ALIASES: Readonly<Record<string, string>> = {
   'dj.operatorPrompt': 'ENCORE_OPERATOR_PROMPT',
   'dj.playlistEvidenceEnabled': 'ENCORE_PLAYLIST_EVIDENCE_ENABLED',
   'spotify.redirectUri': 'SPOTIFY_REDIRECT_URI',
+  'cache.redisUrl': 'REDIS_URL',
   'metabrainz.redirectUri': 'METABRAINZ_REDIRECT_URI',
 }
 

@@ -2,6 +2,7 @@ import { MAX_TOTAL_ACTIVE_ROOMS, type DjChatActionCard, type RoomTrack } from '@
 import { config } from '../config/index.ts'
 import type { DjRepository } from '../repositories/dj-repository.ts'
 import type { Blocklist } from './blocklist.ts'
+import { InMemoryCoverRepository, type CoverRepository } from '../repositories/cover-repository.ts'
 
 /**
  * DJ cover suggestions. When the DJ queues a song, the scout quietly asks
@@ -11,13 +12,16 @@ import type { Blocklist } from './blocklist.ts'
  * a found cover rides as a card on a later DJ comment, at most once per the
  * DJ's interval, and never twice in a room.
  *
- * State lives in memory, bounded per room; a restart simply rediscovers.
+ * Covers are stored in the database and shared by every room: an artist is
+ * asked about once per config dj.coverRecheckMs, not once per room or
+ * restart. Which artists each room's DJ queued is kept in memory, bounded;
+ * after a restart a room's covers return as its DJ queues those artists again,
+ * at no further AI or Spotify cost.
  */
 
 export type CoverIdea = { title: string; originalArtist: string; year?: number }
 
 export type CoverFind = {
-  dj: string
   track: RoomTrack
   original?: { title: string; artist: string; year?: number }
 }
@@ -28,25 +32,21 @@ export type CoverScoutDeps = {
   ideas: (input: { roomId: string; dj: string; artist: string }) => Promise<CoverIdea[]>
   // The Spotify recording of `title` by `artist`, or null.
   find: (title: string, artist: string) => Promise<RoomTrack | null>
+  // Where confirmed covers are kept (the database in the server).
+  store?: CoverRepository
   // Minimum gap between AI calls per room, so discovery never starves the
-  // DJ's chat replies of their shared per-minute budget.
+  // DJ's chat replies of their shared per-minute budget (config default).
   gapMs?: number
   wait?: (ms: number) => Promise<void>
 }
 
-const DISCOVERY_GAP_MS = 60 * 1000
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.())
 
 const MAX_ROOMS = MAX_TOTAL_ACTIVE_ROOMS * 2
-const MAX_ARTISTS_PER_ROOM = 50
-const MAX_FOUND_PER_ROOM = 20
-const MAX_IDEAS_PER_ARTIST = 5
 
 type RoomState = {
-  asked: Set<string>
-  found: CoverFind[]
-  suggested: Set<string>
-  lastSuggestedAt: number
+  // Artists (normalised) each DJ queued in this room.
+  artists: Map<string, Set<string>>
   lastAskedAt: number
   // Discovery runs one artist at a time per room.
   chain: Promise<void>
@@ -111,56 +111,67 @@ export async function verifyCover(
 
 export function createCoverScout(deps: CoverScoutDeps) {
   const clock = deps.clock ?? Date.now
-  const gapMs = deps.gapMs ?? DISCOVERY_GAP_MS
   const wait = deps.wait ?? sleep
+  const store = deps.store ?? new InMemoryCoverRepository()
   const rooms = new Map<string, RoomState>()
+  // Artists being asked about now, so rooms discovering together ask once.
+  const inFlight = new Map<string, Promise<void>>()
 
   const roomState = (roomId: string) => {
     let state = rooms.get(roomId)
     if (!state) {
       if (rooms.size >= MAX_ROOMS) rooms.delete(rooms.keys().next().value as string)
-      state = {
-        asked: new Set(),
-        found: [],
-        suggested: new Set(),
-        lastSuggestedAt: -Infinity,
-        lastAskedAt: -Infinity,
-        chain: Promise.resolve(),
-      }
+      state = { artists: new Map(), lastAskedAt: -Infinity, chain: Promise.resolve() }
       rooms.set(roomId, state)
     }
     return state
   }
 
-  const verify = (dj: string, artist: string, idea: CoverIdea) =>
-    verifyCover(deps.find, artist, idea).then((found) => (found ? { dj, ...found } : null))
+  // Asks about `artist` and stores what Spotify confirms, unless it was asked
+  // about recently. Returns once the covers (if any) are stored.
+  const learn = (state: RoomState, input: { roomId: string; dj: string; artist: string }) => {
+    const key = normaliseArtist(input.artist)
+    const running = inFlight.get(key)
+    if (running) return running
+    const { coverRecheckMs, coverDiscoveryGapMs, coverMaxIdeasPerArtist } = config().dj
+    const task = (async () => {
+      const checkedAt = await store.artistCheckedAt(key)
+      if (checkedAt !== null && clock() - checkedAt < coverRecheckMs) return
+      const waitMs = state.lastAskedAt + (deps.gapMs ?? coverDiscoveryGapMs) - clock()
+      if (waitMs > 0) await wait(waitMs)
+      state.lastAskedAt = clock()
+      const ideas = (await deps.ideas(input)).slice(0, coverMaxIdeasPerArtist)
+      const found: CoverFind[] = []
+      for (const idea of ideas) {
+        const find = await verifyCover(deps.find, input.artist, idea).catch(() => null)
+        if (find && !found.some((entry) => entry.track.id === find.track.id)) found.push(find)
+      }
+      await store.saveArtist(key, input.artist.trim(), clock(), found)
+    })()
+      .catch(() => {
+        // Best effort: unrecorded, so a later queue of the artist tries again.
+      })
+      .finally(() => inFlight.delete(key))
+    inFlight.set(key, task)
+    return task
+  }
 
   /**
-   * The DJ queued a song by `artist`: look for covers that artist recorded,
-   * once per artist per room. Returns when discovery for this artist ends.
+   * The DJ queued a song by `artist`: remember it for this room and, unless
+   * the artist was asked about recently, look for covers it recorded.
+   * Returns when discovery for this artist ends.
    */
   const discover = (input: { roomId: string; dj: string; artist: string }): Promise<void> => {
+    const key = normaliseArtist(input.artist)
     const state = roomState(input.roomId)
-    const key = `${input.dj}\u0000${normaliseArtist(input.artist)}`
-    if (!normaliseArtist(input.artist) || state.asked.has(key)) return state.chain
-    if (state.asked.size >= MAX_ARTISTS_PER_ROOM) return state.chain
-    state.asked.add(key)
-    state.chain = state.chain.then(async () => {
-      try {
-        const waitMs = state.lastAskedAt + gapMs - clock()
-        if (waitMs > 0) await wait(waitMs)
-        state.lastAskedAt = clock()
-        const ideas = (await deps.ideas(input)).slice(0, MAX_IDEAS_PER_ARTIST)
-        for (const idea of ideas) {
-          if (state.found.length >= MAX_FOUND_PER_ROOM) return
-          const find = await verify(input.dj, input.artist, idea).catch(() => null)
-          if (!find || state.found.some((entry) => entry.track.id === find.track.id)) continue
-          state.found.push(find)
-        }
-      } catch {
-        // Discovery is best effort; the room simply gets no cover for this artist.
-      }
-    })
+    if (!key) return state.chain
+    const artists = state.artists.get(input.dj) ?? new Set<string>()
+    if (artists.has(key)) return state.chain
+    const tracked = [...state.artists.values()].reduce((sum, set) => sum + set.size, 0)
+    if (tracked >= config().dj.coverMaxArtistsPerRoom) return state.chain
+    artists.add(key)
+    state.artists.set(input.dj, artists)
+    state.chain = state.chain.then(() => learn(state, input))
     return state.chain
   }
 
@@ -168,31 +179,27 @@ export function createCoverScout(deps: CoverScoutDeps) {
    * A cover card for the DJ's next comment, or null when none is due (the
    * DJ's interval, 0 for off) or ready. Each cover is suggested once per room.
    */
-  const pick = (input: {
+  const pick = async (input: {
     roomId: string
     dj: string
     intervalMinutes: number
     exclude?: ReadonlySet<string>
-  }): DjChatActionCard | null => {
+  }): Promise<DjChatActionCard | null> => {
     if (input.intervalMinutes <= 0) return null
-    const state = rooms.get(input.roomId)
-    if (!state) return null
+    const artists = rooms.get(input.roomId)?.artists.get(input.dj)
+    if (!artists?.size) return null
     const now = clock()
-    if (now - state.lastSuggestedAt < input.intervalMinutes * 60 * 1000) return null
-    const find = state.found.find(
-      (entry) =>
-        entry.dj === input.dj &&
-        !state.suggested.has(entry.track.id) &&
-        !input.exclude?.has(entry.track.id),
+    const lastShownAt = await store.lastShownAt(input.roomId)
+    if (lastShownAt !== null && now - lastShownAt < input.intervalMinutes * 60 * 1000) return null
+    const cover = (await store.unshownCovers(input.roomId, [...artists])).find(
+      (entry) => !input.exclude?.has(entry.track.id),
     )
-    if (!find) return null
-    state.suggested.add(find.track.id)
-    state.found = state.found.filter((entry) => entry !== find)
-    state.lastSuggestedAt = now
+    if (!cover) return null
+    await store.markShown(input.roomId, cover.id, now)
     return {
       type: 'cover_suggestion',
-      track: find.track,
-      ...(find.original ? { original: find.original } : {}),
+      track: cover.track,
+      ...(cover.original ? { original: cover.original } : {}),
     }
   }
 
@@ -240,7 +247,7 @@ export function coverCardHook(deps: {
     if (intervalMinutes <= 0) return null
     const exclude = new Set(await deps.queueRepo.getRequests(roomId, dj))
     if (room.currentTrack) exclude.add(room.currentTrack)
-    const card = deps.scout.pick({ roomId, dj, intervalMinutes, exclude })
+    const card = await deps.scout.pick({ roomId, dj, intervalMinutes, exclude })
     if (
       card &&
       'track' in card &&

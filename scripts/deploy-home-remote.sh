@@ -28,5 +28,10 @@ fi
 compose=(docker compose --env-file "$configuration/.env" -f "$release/compose.yaml" -f "$configuration/compose.yaml")
 "${compose[@]}" config --quiet
 sudo "${compose[@]}" up -d --build --wait
+# The Spotify lookup cache: Encore runs uncached without it, so check it explicitly.
+if [[ $(sudo "${compose[@]}" exec -T redis redis-cli ping) != PONG ]]; then
+  echo 'The redis service is not answering.' >&2
+  exit 1
+fi
 curl --fail --silent --show-error --max-time 15 http://127.0.0.1:3000/api/health
 printf '\nDeployed Encore commit %s\n' "$commit"

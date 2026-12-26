@@ -68,6 +68,10 @@ export function defaultConfig(): EncoreConfig {
       queueDepth: DEFAULT_DJ_QUEUE_DEPTH,
       commentaryIntervalMs: DEFAULT_DJ_COMMENTARY_INTERVAL_MS,
       coverIntervalMinutes: DEFAULT_COVER_INTERVAL_MINUTES,
+      coverRecheckMs: 30 * 24 * 60 * 60 * 1000,
+      coverDiscoveryGapMs: 60 * 1000,
+      coverMaxIdeasPerArtist: 5,
+      coverMaxArtistsPerRoom: 50,
     },
     voice: {
       enabled: true,
@@ -87,6 +91,21 @@ export function defaultConfig(): EncoreConfig {
       spotifyApiBase: 'https://api.spotify.com',
       spotifyAccountsBase: 'https://accounts.spotify.com',
       listenBrainzApiBase: 'https://api.listenbrainz.org',
+      genrePageSize: 20,
+      spotifyDefaultRetryAfterMs: 30_000,
+    },
+    cache: {
+      redisUrl: '',
+      // A Spotify track ID never changes; "not found" is retried sooner.
+      trackTtlMs: 7 * 24 * 60 * 60 * 1000,
+      notFoundTtlMs: 24 * 60 * 60 * 1000,
+      genreTtlMs: 6 * 60 * 60 * 1000,
+      // The in-memory cache (no Redis) keeps at most this many lookups.
+      memoryMaxEntries: 5000,
+      redisConnectTimeoutMs: 2000,
+      // Reconnect attempts back off by a step each time, to at most the max.
+      redisReconnectStepMs: 500,
+      redisReconnectMaxMs: 5000,
     },
     spotify: { redirectUri: '' },
     metabrainz: { redirectUri: 'http://127.0.0.1:3000/api/auth/musicbrainz/callback' },

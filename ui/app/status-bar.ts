@@ -1,7 +1,7 @@
 // The status bar under the header is the one place room messages appear.
 // Each message shows for at most STATUS_MESSAGE_MS, then clears. The bar
 // keeps its height when empty, so messages never shift the page.
-export const STATUS_MESSAGE_MS = 5000
+export { STATUS_MESSAGE_MS } from '@encore/contracts'
 
 export type StatusBar = {
   text: string

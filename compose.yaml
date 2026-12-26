@@ -15,10 +15,35 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+  # Spotify lookup cache: a pure cache (nothing saved to disk), capped at
+  # 64 MB with least-recently-used eviction, reachable only by encore.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      [
+        'redis-server',
+        '--save',
+        '',
+        '--appendonly',
+        'no',
+        '--maxmemory',
+        '64mb',
+        '--maxmemory-policy',
+        'allkeys-lru',
+      ]
+    read_only: true
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 3s
+      retries: 5
   encore:
     build: .
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     ports:
       - '127.0.0.1:3000:3000'
@@ -42,6 +67,7 @@ services:
       ENCORE_OPERATOR_PROMPT: ${ENCORE_OPERATOR_PROMPT:-}
       ENCORE_PLAYLIST_EVIDENCE_ENABLED: ${ENCORE_PLAYLIST_EVIDENCE_ENABLED:-}
       LOG_FORMAT: ${LOG_FORMAT:-}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
     # Server configuration overrides: copy config/encore.example.yaml to
     # config/encore.yaml. Mounted read-only, so it never enters the image.
     volumes:

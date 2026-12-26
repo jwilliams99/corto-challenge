@@ -1,9 +1,9 @@
+import { config } from '../config/index.ts'
+
 // Spotify limits how many Web API calls an app makes. When it answers 429,
 // every background Spotify call pauses for the time its Retry-After header
 // asks (30 seconds if it doesn't say), across all rooms, because the limit is
 // the app's. Retrying sooner only extends the block.
-
-const DEFAULT_RETRY_AFTER_MS = 30_000
 
 let pausedUntil = 0
 
@@ -33,7 +33,9 @@ export async function spotifyFetch(
   if (response.status !== 429) return response
   const seconds = Number(response.headers.get('retry-after'))
   const retryAfterMs =
-    Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : DEFAULT_RETRY_AFTER_MS
+    Number.isFinite(seconds) && seconds > 0
+      ? seconds * 1000
+      : config().providers.spotifyDefaultRetryAfterMs
   pausedUntil = now() + retryAfterMs
   console.warn(`Spotify rate limit: pausing Spotify calls for ${Math.ceil(retryAfterMs / 1000)}s`)
   throw new SpotifyRateLimitError(retryAfterMs)

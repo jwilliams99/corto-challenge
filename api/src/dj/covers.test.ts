@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { RoomTrack } from '@encore/contracts'
-import { resetConfigForTesting, setConfigForTesting } from '../config/index.ts'
+import { config, resetConfigForTesting, setConfigForTesting } from '../config/index.ts'
 import { createConversationalDjEngine, notFoundTemplate } from './conversational.ts'
 import {
   coverIntervalFor,
@@ -12,6 +12,7 @@ import {
   coverCardHook,
 } from './covers.ts'
 import { makeBlocklist } from './blocklist.ts'
+import { InMemoryCoverRepository } from '../repositories/cover-repository.ts'
 
 const track = (id: string, title: string, artist: string): RoomTrack => ({
   id,
@@ -70,32 +71,82 @@ test('a cover the queued artist recorded is verified on Spotify, with its origin
     find: finder,
   })
   await scout.discover({ roomId: 'r1', dj: 'Punk', artist: 'A Day to Remember' })
-  assert.deepEqual(scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 30 }), {
+  assert.deepEqual(await scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 30 }), {
     type: 'cover_suggestion',
     track: catalogue.get('since u been gone|a day to remember'),
     original: { title: 'Since U Been Gone', artist: 'Kelly Clarkson', year: 2004 },
   })
   // Not due again until the DJ's interval has passed.
   now += 29 * 60 * 1000
-  assert.equal(scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 30 }), null)
+  assert.equal(await scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 30 }), null)
   now += 60 * 1000
-  assert.deepEqual(scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 30 }), {
+  assert.deepEqual(await scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 30 }), {
     type: 'cover_suggestion',
     track: catalogue.get('over my head|a day to remember'),
   })
   // Nothing left, and nothing is ever suggested twice in a room.
   now += 60 * 60 * 1000
-  assert.equal(scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 30 }), null)
+  assert.equal(await scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 30 }), null)
 })
 
-test('each artist is asked about once per room and DJ; other rooms and DJs ask afresh', async () => {
+test('an artist is asked about once for every room and DJ until the recheck interval passes', async () => {
+  let now = 0
   const asked: string[] = []
-  const scout = createCoverScout({ ideas: ideasFor({}, asked), find: finder, gapMs: 0 })
+  const scout = createCoverScout({
+    ideas: ideasFor({}, asked),
+    find: finder,
+    gapMs: 0,
+    clock: () => now,
+  })
   await scout.discover({ roomId: 'r1', dj: 'Punk', artist: 'A Day to Remember' })
   await scout.discover({ roomId: 'r1', dj: 'Punk', artist: 'a day to remember' })
   await scout.discover({ roomId: 'r1', dj: 'Luna', artist: 'A Day to Remember' })
   await scout.discover({ roomId: 'r2', dj: 'Punk', artist: 'A Day to Remember' })
-  assert.equal(asked.length, 3)
+  assert.equal(asked.length, 1, 'other rooms and DJs reuse what was learnt')
+  now += config().dj.coverRecheckMs
+  await scout.discover({ roomId: 'r3', dj: 'Punk', artist: 'A Day to Remember' })
+  assert.equal(asked.length, 2, 'asked again once the recheck interval has passed')
+})
+
+test('rooms discovering the same artist together share one AI request', async () => {
+  const asked: string[] = []
+  const scout = createCoverScout({ ideas: ideasFor({}, asked), find: finder, gapMs: 0 })
+  await Promise.all([
+    scout.discover({ roomId: 'r1', dj: 'Punk', artist: 'Polaris' }),
+    scout.discover({ roomId: 'r2', dj: 'Punk', artist: 'Polaris' }),
+  ])
+  assert.deepEqual(asked, ['Polaris'])
+})
+
+test('stored covers survive a restart and cost no further AI or Spotify calls', async () => {
+  const store = new InMemoryCoverRepository()
+  const asked: string[] = []
+  let searches = 0
+  const counting = async (title: string, artist: string) => {
+    searches += 1
+    return finder(title, artist)
+  }
+  const ideas = ideasFor(
+    {
+      'A Day to Remember': [
+        { title: 'Since U Been Gone', originalArtist: 'Kelly Clarkson', year: 2004 },
+      ],
+    },
+    asked,
+  )
+  const before = createCoverScout({ ideas, find: counting, store, gapMs: 0 })
+  await before.discover({ roomId: 'r1', dj: 'Punk', artist: 'A Day to Remember' })
+  const afterFirst = { asked: asked.length, searches }
+  // A new scout over the same store: as after a server restart.
+  const after = createCoverScout({ ideas, find: counting, store, gapMs: 0 })
+  await after.discover({ roomId: 'r2', dj: 'Punk', artist: 'A Day to Remember' })
+  assert.deepEqual({ asked: asked.length, searches }, afterFirst)
+  const card = await after.pick({ roomId: 'r2', dj: 'Punk', intervalMinutes: 15 })
+  assert.equal(card?.type === 'cover_suggestion' && card.track.id, 'adtr-sublg')
+  // Shown once in r2, never again there, even after another restart.
+  const again = createCoverScout({ ideas, find: counting, store, gapMs: 0 })
+  await again.discover({ roomId: 'r2', dj: 'Punk', artist: 'A Day to Remember' })
+  assert.equal(await again.pick({ roomId: 'r2', dj: 'Punk', intervalMinutes: 15 }), null)
 })
 
 test("off, excluded, the wrong DJ or an artist's own song never produce a card", async () => {
@@ -109,13 +160,18 @@ test("off, excluded, the wrong DJ or an artist's own song never produce a card",
   })
   await scout.discover({ roomId: 'r1', dj: 'Punk', artist: 'Kelly Clarkson' })
   await scout.discover({ roomId: 'r1', dj: 'Punk', artist: 'Punk Rock Factory' })
-  assert.equal(scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 0 }), null)
-  assert.equal(scout.pick({ roomId: 'r1', dj: 'Luna', intervalMinutes: 15 }), null)
+  assert.equal(await scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 0 }), null)
+  assert.equal(await scout.pick({ roomId: 'r1', dj: 'Luna', intervalMinutes: 15 }), null)
   assert.equal(
-    scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 15, exclude: new Set(['prf-blank']) }),
+    await scout.pick({
+      roomId: 'r1',
+      dj: 'Punk',
+      intervalMinutes: 15,
+      exclude: new Set(['prf-blank']),
+    }),
     null,
   )
-  const card = scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 15 })
+  const card = await scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 15 })
   assert.equal(card?.type === 'cover_suggestion' && card.track.id, 'prf-blank')
   assert.deepEqual(card?.type === 'cover_suggestion' && card.original, {
     title: 'Blank Space',
@@ -133,7 +189,7 @@ test('failing ideas or searches leave the room without covers rather than failin
     find: finder,
   })
   await scout.discover({ roomId: 'r1', dj: 'Punk', artist: 'A Day to Remember' })
-  assert.equal(scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 15 }), null)
+  assert.equal(await scout.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 15 }), null)
   const broken = createCoverScout({
     gapMs: 0,
     ideas: ideasFor({
@@ -144,7 +200,7 @@ test('failing ideas or searches leave the room without covers rather than failin
     },
   })
   await broken.discover({ roomId: 'r1', dj: 'Punk', artist: 'A Day to Remember' })
-  assert.equal(broken.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 15 }), null)
+  assert.equal(await broken.pick({ roomId: 'r1', dj: 'Punk', intervalMinutes: 15 }), null)
 })
 
 test("the interval is the custom DJ's own setting, otherwise the configured default", async () => {
@@ -265,9 +321,9 @@ test('discovery spaces AI calls a minute apart per room so chat replies keep the
   const queued = ['Band A', 'Band B', 'Band C'].map((artist) =>
     scout.discover({ roomId: 'r1', dj: 'Punk', artist }),
   )
-  await scout.discover({ roomId: 'r2', dj: 'Punk', artist: 'Band A' })
+  await scout.discover({ roomId: 'r2', dj: 'Punk', artist: 'Band D' })
   await Promise.all(queued)
-  assert.deepEqual(asked, ['Band A', 'Band A', 'Band B', 'Band C'])
+  assert.deepEqual(asked, ['Band A', 'Band D', 'Band B', 'Band C'])
   assert.deepEqual(waits, [60000, 60000], 'the second and third artists in r1 wait their turn')
 })
 

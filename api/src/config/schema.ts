@@ -118,6 +118,12 @@ export const configSchema = z
         commentaryIntervalMs: nonNegativeInt,
         // Default cover suggestion interval for DJs without their own setting.
         coverIntervalMinutes: coverIntervalMinutesSchema,
+        // Cover discovery: an artist's covers are asked about again only after
+        // coverRecheckMs; AI calls per room are at least coverDiscoveryGapMs apart.
+        coverRecheckMs: positiveInt,
+        coverDiscoveryGapMs: nonNegativeInt,
+        coverMaxIdeasPerArtist: positiveInt,
+        coverMaxArtistsPerRoom: positiveInt,
       })
       .strict(),
     // The DJ's spoken voice, through OpenRouter text-to-speech. `djs` gives
@@ -137,6 +143,23 @@ export const configSchema = z
         spotifyApiBase: httpUrl,
         spotifyAccountsBase: httpUrl,
         listenBrainzApiBase: httpUrl,
+        // Songs fetched per Spotify genre search (Spotify allows at most 50).
+        genrePageSize: positiveInt.max(50),
+        // The pause after a Spotify 429 that gives no Retry-After.
+        spotifyDefaultRetryAfterMs: positiveInt,
+      })
+      .strict(),
+    // Spotify lookup cache: Redis when redisUrl is set, otherwise in memory.
+    cache: z
+      .object({
+        redisUrl: z.string(),
+        trackTtlMs: positiveInt,
+        notFoundTtlMs: positiveInt,
+        genreTtlMs: positiveInt,
+        memoryMaxEntries: positiveInt,
+        redisConnectTimeoutMs: positiveInt,
+        redisReconnectStepMs: positiveInt,
+        redisReconnectMaxMs: positiveInt,
       })
       .strict(),
     spotify: z.object({ redirectUri: z.string() }).strict(),

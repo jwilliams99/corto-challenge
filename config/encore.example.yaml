@@ -39,6 +39,10 @@
 #   queueDepth: 5                     # songs the DJ keeps queued behind requests, 1 to 20
 #   commentaryIntervalMs: 600000      # at most one spoken chat comment per 10 minutes; 0 turns it off
 #   coverIntervalMinutes: 30          # default cover-suggestion interval per DJ: 0 (off), 15, 30 or 60
+#   coverRecheckMs: 2592000000        # ask about an artist's covers again after 30 days
+#   coverDiscoveryGapMs: 60000        # minimum gap between cover AI calls per room
+#   coverMaxIdeasPerArtist: 5         # cover ideas checked on Spotify per artist
+#   coverMaxArtistsPerRoom: 50        # artists a room tracks for covers
 
 # The DJ's voice, through OpenRouter text-to-speech (uses OPENROUTER_API_KEY).
 # voice:
@@ -58,6 +62,19 @@
 #   spotifyApiBase: https://api.spotify.com
 #   spotifyAccountsBase: https://accounts.spotify.com
 #   listenBrainzApiBase: https://api.listenbrainz.org
+#   genrePageSize: 20                 # songs per Spotify genre search (max 50)
+#   spotifyDefaultRetryAfterMs: 30000 # pause after a Spotify 429 without Retry-After
+
+# Spotify lookup cache: Redis when redisUrl is set, otherwise in memory.
+# cache:
+#   redisUrl: ''                      # or REDIS_URL (compose sets redis://redis:6379)
+#   trackTtlMs: 604800000             # a found song, 7 days
+#   notFoundTtlMs: 86400000           # "not found", 1 day
+#   genreTtlMs: 21600000              # a genre page, 6 hours
+#   memoryMaxEntries: 5000            # in-memory cache size (no Redis)
+#   redisConnectTimeoutMs: 2000
+#   redisReconnectStepMs: 500
+#   redisReconnectMaxMs: 5000
 
 # spotify:
 #   redirectUri: ''                   # or SPOTIFY_REDIRECT_URI

@@ -1,3 +1,4 @@
+import { MemoryLookupCache, type LookupCache } from './cache/lookup-cache.ts'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   MAX_DJ_REASON_LENGTH,
@@ -43,6 +44,7 @@ import {
   type PlayFailureResponse,
   type Recommendation,
   type RoomTrack,
+  ROTATION_WINDOW,
 } from '@encore/contracts'
 import { config } from './config/index.ts'
 import { type Blocklist, artistKey, loadBlocklist } from './dj/blocklist.ts'
@@ -153,6 +155,8 @@ export type ApiOptions = {
   djTrackEventRepo?: DjTrackEventRepository
   mutedTrackRepo?: MutedTrackRepository
   mutedArtistRepo?: MutedArtistRepository
+  // Remembers Spotify lookups (Redis in Docker; in memory otherwise).
+  lookupCache?: LookupCache
   playbackEventRepo?: PlaybackEventRepository
   playlistRepo?: PlaylistRepository
   chatMessageRepo?: ChatMessageRepository
@@ -353,6 +357,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const djTrackEventRepo = options.djTrackEventRepo ?? new InMemoryDjTrackEventRepository()
   const mutedTrackRepo = options.mutedTrackRepo ?? new InMemoryMutedTrackRepository()
   const mutedArtistRepo = options.mutedArtistRepo ?? new InMemoryMutedArtistRepository()
+  const lookupCache = options.lookupCache ?? new MemoryLookupCache()
   // The host's mute list: songs and artists the DJ must never pick.
   const blocklistFor = (accountId: string, at: number) =>
     loadBlocklist({ mutedTrackRepo, mutedArtistRepo }, accountId, at)
@@ -381,7 +386,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   const proactivePick = async (
     room: RoomRecord,
     req: Request,
-    offset: number,
     at: number,
   ): Promise<ProactiveResult> => {
     // While Spotify is rate-limiting the app, every pick would need Spotify,
@@ -414,10 +418,21 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (!genre) return { genre, pick: null }
     const token = await auth.accessToken(req)
     if (!token) throw new Error('Spotify access unavailable')
-    const excluded = new Set([...queued, ...(room.currentTrack ? [room.currentTrack] : [])])
-    let result
+    // Pick the next song the room hasn't played, queued or muted from the
+    // genre's cached pages of 20, fetching the next page only once a page is
+    // used up. Pages are shared by every room in that genre.
+    const played = (await roomTrackRepo.findByRoom(room.id)).map((record) => record.id)
+    const excluded = new Set([
+      ...played,
+      ...queued,
+      ...(room.currentTrack ? [room.currentTrack] : []),
+    ])
+    let result = null
     try {
-      result = await searchRotation(token, genre, offset, excluded, fetcher, allowed)
+      const { genrePageSize } = config().providers
+      for (let page = 0; page < ROTATION_WINDOW && !result; page += genrePageSize) {
+        result = await searchRotation(token, genre, page, excluded, fetcher, allowed, lookupCache)
+      }
     } catch (err) {
       if (err instanceof SpotifyRateLimitError) throw err
       throw new Error('Genre search unavailable')
@@ -915,6 +930,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
           parsed.data.title,
           parsed.data.artist,
           fetcher,
+          { cache: lookupCache },
         )
         return Response.json({ track })
       } catch (err) {
@@ -1404,7 +1420,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       try {
         result = isDemoAccount(account)
           ? await demoPick(room, now)
-          : await proactivePick(room, req, input.data.offset, now)
+          : await proactivePick(room, req, now)
       } catch (err) {
         if (err instanceof SpotifyRateLimitError) return spotifyBusy(err)
         return error(502, (err as Error).message || 'Genre search unavailable')
@@ -1609,7 +1625,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       try {
         result = isDemoAccount(account)
           ? await demoPick(room, now)
-          : await proactivePick(room, req, 0, now)
+          : await proactivePick(room, req, now)
       } catch (err) {
         if (err instanceof SpotifyRateLimitError) return spotifyBusy(err)
         return error(502, 'The DJ could not reach Spotify. Try again shortly.')

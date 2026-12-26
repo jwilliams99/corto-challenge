@@ -1,3 +1,4 @@
+import type { LookupCache } from '../cache/lookup-cache.ts'
 import { SpotifyRateLimitError, spotifyFetch } from './rate-limit.ts'
 import { z } from 'zod'
 import {
@@ -154,13 +155,44 @@ function recordingScore(track: SearchTrack, title: string, artist: string) {
   return recordingKey(base) === title ? 1 : 0
 }
 
+// The Spotify recording of `title` by `artist`, or null when there is none
+// (or no single clear match). With a cache, a definite answer (found or not
+// found) is remembered; failed requests and rate limits never are.
 export async function resolveSpotifyTrack(
   accessToken: string,
   title: string,
   artist: string,
   fetcher: typeof fetch = fetch,
-  options: { lenient?: boolean } = {},
+  options: { lenient?: boolean; cache?: LookupCache } = {},
 ): Promise<ResolvedSpotifyTrack | null> {
+  const key = `encore:v1:track:${options.lenient ? 'lenient' : 'strict'}:${recordingKey(title)}|${recordingKey(artist)}`
+  if (options.cache) {
+    const cached = await options.cache.get<ResolvedSpotifyTrack | null>(key)
+    if (cached.hit) return cached.value
+  }
+  const { track, definitive } = await lookupSpotifyTrack(
+    accessToken,
+    title,
+    artist,
+    fetcher,
+    options,
+  )
+  if (options.cache && definitive) {
+    const { trackTtlMs, notFoundTtlMs } = config().cache
+    await options.cache.set(key, track, track ? trackTtlMs : notFoundTtlMs)
+  }
+  return track
+}
+
+async function lookupSpotifyTrack(
+  accessToken: string,
+  title: string,
+  artist: string,
+  fetcher: typeof fetch,
+  options: { lenient?: boolean },
+): Promise<{ track: ResolvedSpotifyTrack | null; definitive: boolean }> {
+  const notFound = { track: null, definitive: true }
+  const failed = { track: null, definitive: false }
   const search = async (q: string) => {
     const query = encodeURIComponent(q)
     const response = await spotifyFetch(
@@ -190,7 +222,7 @@ export async function resolveSpotifyTrack(
     let item: SearchTrack | undefined
     for (const q of [`track:${title} artist:${artist}`, `${title} ${artist}`]) {
       const data = await search(q)
-      if (!data) return null
+      if (!data) return failed
       let best = 0
       let ambiguous = false
       for (const track of data.tracks.items) {
@@ -208,25 +240,28 @@ export async function resolveSpotifyTrack(
           }
         }
       }
-      if (ambiguous) return null
+      if (ambiguous) return notFound
       if (item) break
     }
-    if (!item) return null
+    if (!item) return notFound
 
     return {
-      id: item.id,
-      uri: item.uri,
-      title: item.name.trim().slice(0, MAX_LISTENING_TEXT_LENGTH),
-      artist: item.artists[0].name.trim().slice(0, MAX_LISTENING_TEXT_LENGTH),
-      previewUrl: item.preview_url ?? null,
-      durationMs: item.duration_ms,
-      albumArtUrl: albumArt(item),
+      definitive: true,
+      track: {
+        id: item.id,
+        uri: item.uri,
+        title: item.name.trim().slice(0, MAX_LISTENING_TEXT_LENGTH),
+        artist: item.artists[0].name.trim().slice(0, MAX_LISTENING_TEXT_LENGTH),
+        previewUrl: item.preview_url ?? null,
+        durationMs: item.duration_ms,
+        albumArtUrl: albumArt(item),
+      },
     }
   } catch (err) {
     // A rate limit is not "no such song": callers say Spotify is busy.
     if (err instanceof SpotifyRateLimitError) throw err
     console.error('Spotify track resolve error:', err)
-    return null
+    return failed
   }
 }
 
@@ -395,24 +430,35 @@ export async function searchRotation(
   fetcher: typeof fetch,
   // False for songs the DJ must never pick (the host's mute list).
   allowed: (track: { id: string; artist: string }) => boolean = () => true,
+  cache?: LookupCache,
 ) {
-  const params = new URLSearchParams({
-    q: 'genre:"' + genre + '"',
-    type: 'track',
-    limit: '5',
-    offset: String(offset),
-  })
-  const response = await spotifyFetch(
-    `${spotifyApi()}/v1/search?` + params,
-    {
-      headers: { authorization: 'Bearer ' + accessToken },
-      signal: AbortSignal.timeout(providerTimeoutMs()),
-    },
-    fetcher,
-  )
-  if (!response.ok) throw new Error('Genre search unavailable')
-  const result = spotifySearchSchema.parse(await response.json())
-  const hit = result.tracks.items.find(
+  // One search returns a page of 20 songs in the genre, cached for a few
+  // hours, so later top-ups pick from it without asking Spotify again. What
+  // the room has played, queued or muted is filtered afterwards, never cached.
+  const key = `encore:v1:genre:${genre.toLowerCase()}:${offset}`
+  const cached = cache ? await cache.get<SearchTrack[]>(key) : { hit: false as const }
+  let items: SearchTrack[]
+  if (cached.hit) items = cached.value
+  else {
+    const params = new URLSearchParams({
+      q: 'genre:"' + genre + '"',
+      type: 'track',
+      limit: String(config().providers.genrePageSize),
+      offset: String(offset),
+    })
+    const response = await spotifyFetch(
+      `${spotifyApi()}/v1/search?` + params,
+      {
+        headers: { authorization: 'Bearer ' + accessToken },
+        signal: AbortSignal.timeout(providerTimeoutMs()),
+      },
+      fetcher,
+    )
+    if (!response.ok) throw new Error('Genre search unavailable')
+    items = spotifySearchSchema.parse(await response.json()).tracks.items
+    await cache?.set(key, items, config().cache.genreTtlMs)
+  }
+  const hit = items.find(
     (item) =>
       item.uri === 'spotify:track:' + item.id &&
       !excluded.has(item.id) &&

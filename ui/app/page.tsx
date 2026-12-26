@@ -26,6 +26,7 @@ import {
   type MutedTrack,
   type PlaybackEventKind,
   DJ_VOICE_DUCK_RATIO,
+  SPOTIFY_LIMIT_TICK_MS,
 } from '@encore/contracts'
 import {
   connectSpotifyPlayer,
@@ -99,9 +100,6 @@ const titles = {
 const invalidInvitation = 'This invitation is invalid or has expired.'
 const closedRoom = 'Party closed. The link has expired.'
 const syncError = 'Could not refresh the room. Retrying…'
-
-// How often the rate-limit countdown in the status bar updates.
-const SPOTIFY_LIMIT_TICK_MS = 5000
 
 function leaveInvitation() {
   sessionStorage.removeItem('encore-invite')

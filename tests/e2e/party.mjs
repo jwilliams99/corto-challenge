@@ -408,7 +408,11 @@ const auth = createAuth({
   fetcher: authFetcher,
 })
 // Timed DJ commentary is off until the scenario that exercises it.
-setConfigForTesting({ dj: { commentaryIntervalMs: 0 } })
+// The mock Spotify answers the same search differently from step to step,
+// which the lookup cache would rightly hide: expire entries at once here
+// (caching itself is covered by the API tests).
+const noCache = { trackTtlMs: 1, notFoundTtlMs: 1, genreTtlMs: 1 }
+setConfigForTesting({ dj: { commentaryIntervalMs: 0 }, cache: noCache })
 // A short silent WAV stands in for the DJ's rendered voice clip.
 function voiceClipWav(ms = 400, rate = 8000) {
   const samples = Math.round((rate * ms) / 1000)
@@ -1798,7 +1802,7 @@ try {
   const playsBeforeShortSongs = playRequests
   rotationPool = true
   // The DJ's next comment is due: it is prepared while "You Suffer" plays.
-  setConfigForTesting({ dj: { commentaryIntervalMs: 1 } })
+  setConfigForTesting({ dj: { commentaryIntervalMs: 1 }, cache: noCache })
   const clipRequest = hostPage.waitForRequest(
     (request) => /\/api\/party\/dj\/announcements\/[\w-]+\/audio/.test(request.url()),
     { timeout: 20000 },
@@ -1948,7 +1952,7 @@ try {
   await coverCard.getByRole('button', { name: 'Queue cover' }).click()
   await coverCard.getByRole('button', { name: 'Queued' }).waitFor()
   await hostPage.locator('.queue .track').getByText('Cover Song').first().waitFor()
-  setConfigForTesting({ dj: { commentaryIntervalMs: 0 } })
+  setConfigForTesting({ dj: { commentaryIntervalMs: 0 }, cache: noCache })
 
   // MU0b: a pre-scope-expansion session gets honest labelling and a re-consent prompt,
   // and room exit disposes the SDK device cleanly.

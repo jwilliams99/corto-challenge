@@ -37,6 +37,8 @@ import { createDjPicker } from './dj/picks.ts'
 import { chatText, spokenText, voiceFor } from './dj/voice-profile.ts'
 import { synthesizeSpeech } from './voice/speech.ts'
 import { extractPlaylistPreferenceSignals } from './dj/playlist-evidence.ts'
+import { KnexCoverRepository } from './repositories/cover-repository.ts'
+import { createLookupCache } from './cache/lookup-cache.ts'
 import { resolveSpotifyTrack } from './providers/index.ts'
 
 export type ServerOptions = {
@@ -79,6 +81,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   const likedSongRepo = new KnexLikedSongRepository(db)
   const djTrackEventRepo = new KnexDjTrackEventRepository(db)
   const mutedTrackRepo = new KnexMutedTrackRepository(db)
+  // One Spotify lookup cache for the whole server (Redis when REDIS_URL is set).
+  const lookupCache = createLookupCache()
   const mutedArtistRepo = new KnexMutedArtistRepository(db)
   // The room owner's mute list: songs and artists the DJ must never pick.
   const blocklistFor = (ownerId: string) =>
@@ -137,6 +141,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       })
     },
     find: (title, artist) => resolveTrack(title, artist),
+    store: new KnexCoverRepository(db),
   })
   // Song packages: upcoming songs prepared with the DJ's comment and voice so
   // the host never waits on generation. The comment comes from the DJ engine
@@ -197,6 +202,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     djTrackEventRepo,
     mutedTrackRepo,
     mutedArtistRepo,
+    lookupCache,
     playbackEventRepo,
     playlistRepo,
     chatMessageRepo,
@@ -247,7 +253,10 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     try {
       const token = await getServerSpotifyToken()
       if (!token) return null
-      const resolved = await resolveSpotifyTrack(token, title, artist, fetch, { lenient: true })
+      const resolved = await resolveSpotifyTrack(token, title, artist, fetch, {
+        lenient: true,
+        cache: lookupCache,
+      })
       if (!resolved) return null
       return {
         id: resolved.id,
@@ -372,6 +381,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
         resolveClose()
       }
     })
+    await lookupCache.close()
     if (options.onClose) {
       await options.onClose()
     } else {
