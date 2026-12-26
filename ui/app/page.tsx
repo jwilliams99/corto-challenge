@@ -171,6 +171,7 @@ export default function Home() {
   const [recommendBusy, setRecommendBusy] = useState(false)
   const [connection, setConnection] = useState<ConnectionStatus>()
   const [heroTint, setHeroTint] = useState(DEFAULT_HERO_TINT)
+  const [suggestionBusy, setSuggestionBusy] = useState(false)
   const [mobilePane, setMobilePane] = useState<'chat' | 'queue'>('chat')
   const [accountOpen, setAccountOpen] = useState(false)
   const [spotifyRecent, setSpotifyRecent] = useState<ListeningResponse | null>(null)
@@ -1112,28 +1113,37 @@ export default function Home() {
     }
   }
 
-  // Asks the DJ for a suggestion and adds it to the bottom of Coming up,
-  // leaving the current song playing.
   async function requestSuggestion() {
     if (!party || guest) return
     setRecommendBusy(true)
     setRecommendation(undefined)
     try {
       const rec = await call<Recommendation>('party/recommendation', party.id, {})
-      const room = partyRef.current
-      if (!room || room.id !== party.id || room.dj !== rec.dj) return
-      if (!rec.track) {
-        tell(rec.reason || 'The DJ has no suggestion right now.')
-        return
-      }
-      const updated = await addRequest(call, room, rec.track, { djPick: true })
-      if (!applyRoom(updated)) return
+      if (partyRef.current?.id !== party.id || partyRef.current.dj !== rec.dj) return
       setRecommendation(rec)
-      tell(`${rec.dj} added ${rec.track.title} to Coming up.`)
+      tell('DJ recommendation ready.')
     } catch (err: unknown) {
-      tell((err as Error).message || 'The DJ could not suggest a song.')
+      tell((err as Error).message || 'The DJ could not propose a next track.')
     } finally {
       setRecommendBusy(false)
+    }
+  }
+
+  // Queue adds the DJ's suggestion to the end of Coming up, as a DJ pick,
+  // without interrupting the current song.
+  async function queueSuggestion(rec: Recommendation) {
+    const room = partyRef.current
+    if (!room || guest || !rec.track || room.dj !== rec.dj) return
+    setSuggestionBusy(true)
+    try {
+      const updated = await addRequest(call, room, rec.track, { djPick: true })
+      if (!applyRoom(updated)) return
+      setRecommendation(undefined)
+      tell(`${rec.dj} added ${rec.track.title} to Coming up.`)
+    } catch (err: unknown) {
+      tell((err as Error).message || 'Could not queue the suggestion.')
+    } finally {
+      setSuggestionBusy(false)
     }
   }
 
@@ -2153,7 +2163,8 @@ export default function Home() {
                     setDraggedIndex(null)
                   }}
                   onDragEnd={() => setDraggedIndex(null)}
-                  onClick={() => !guest && change(track)}
+                  // Clicking a queued song (its cover included) plays it straight away.
+                  onClick={() => !guest && change(track, true)}
                 >
                   {!guest && (
                     <i
@@ -2188,7 +2199,20 @@ export default function Home() {
                     </button>
                   )}
                   {track.genre && <small className="style">{track.genre}</small>}
-                  <b>{guest ? 'Requested' : 'Play now'}</b>
+                  {guest ? (
+                    <b>Requested</b>
+                  ) : (
+                    <button
+                      type="button"
+                      className="play-now"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void change(track, true)
+                      }}
+                    >
+                      Play now
+                    </button>
+                  )}
                 </div>
               ))}
             </section>
@@ -2220,11 +2244,6 @@ export default function Home() {
                       <span className="eyebrow">
                         {recommendationSourceLabel(recommendation.source)}
                       </span>
-                      {recommendedTrack && (
-                        <strong>
-                          {recommendedTrack.title} · {recommendedTrack.artist}
-                        </strong>
-                      )}
                       <p>{recommendation.reason}</p>
                       {recommendationEvidenceLabel(
                         recommendation.source,
@@ -2248,12 +2267,15 @@ export default function Home() {
                           </a>
                         </p>
                       )}
-                      <div className="recommendation-footer">
-                        <span>Added to Coming up</span>
-                        <button type="button" onClick={() => setRecommendation(undefined)}>
-                          Dismiss
+                      {recommendedTrack && (
+                        <button
+                          className="play"
+                          disabled={suggestionBusy}
+                          onClick={() => queueSuggestion(recommendation)}
+                        >
+                          {suggestionBusy ? 'Queuing…' : `Queue ${recommendedTrack.title}`}
                         </button>
-                      </div>
+                      )}
                     </div>
                   )
             }

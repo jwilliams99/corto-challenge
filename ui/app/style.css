@@ -551,6 +551,16 @@ nav button.soon:first-of-type {
   font-weight: 700;
   color: var(--muted);
 }
+.play-now {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--amber);
+  padding: 6px 10px;
+  border-radius: 999px;
+}
+.play-now:hover {
+  background: var(--panel-2);
+}
 .track .style {
   font-size: 12px;
   color: var(--faint);
@@ -599,22 +609,10 @@ nav button.soon:first-of-type {
 .recommendation .spotify-resolved-badge a {
   color: var(--muted);
 }
-.recommendation strong {
-  font-size: 15px;
-}
-.recommendation-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--mint);
-}
-.recommendation-footer button {
-  color: var(--muted);
-  font-size: 13px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+.recommendation .play {
+  align-self: flex-start;
+  min-height: 38px;
+  padding: 8px 16px;
 }
 .end-party {
   display: flex;

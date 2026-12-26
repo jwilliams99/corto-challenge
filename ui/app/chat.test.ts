@@ -188,6 +188,43 @@ test('acceptRunningOrderAction queues all tracks through user-confirmed flow', a
   assert.equal(result.requests.length, 2)
 })
 
+test('a host queues DJ chat suggestions and covers as DJ picks, so they join the end', async () => {
+  const bodies: unknown[] = []
+  const mockCall = async (_path: string, _roomId: string, body: unknown) => {
+    bodies.push(body)
+    return { ...room, requests: ['sp-sun-1'], revision: 2 }
+  }
+  const suggestion: DjChatActionCard = { type: 'queue_suggestion', track: sampleTrack }
+  const cover: DjChatActionCard = { type: 'cover_suggestion', track: sampleTrack2 }
+  await queueSuggestionAction(mockCall as never, room, suggestion, { djPick: true })
+  await queueSuggestionAction(mockCall as never, room, cover, { djPick: true })
+  assert.deepEqual(bodies, [
+    { track: sampleTrack, revision: 1, djPick: true },
+    { track: sampleTrack2, revision: 1, djPick: true },
+  ])
+})
+
+test('a host accepts a DJ running order as DJ picks, in order, at the end', async () => {
+  const bodies: { track: RoomTrack; djPick?: boolean }[] = []
+  const mockCall = async (
+    _path: string,
+    _roomId: string,
+    body: { track: RoomTrack; djPick?: boolean },
+  ) => {
+    bodies.push(body)
+    return { ...room, revision: bodies.length + 1 }
+  }
+  const card: DjChatActionCard = { type: 'running_order', tracks: [sampleTrack, sampleTrack2] }
+  await acceptRunningOrderAction(mockCall as never, room, card, { djPick: true })
+  assert.deepEqual(
+    bodies.map((b) => [b.track.id, b.djPick]),
+    [
+      ['sp-sun-1', true],
+      ['sp-night-1', true],
+    ],
+  )
+})
+
 test('ChatClient lifecycle: connection, messages, typing indicator and presence', async () => {
   class MockWebSocket {
     static OPEN = 1

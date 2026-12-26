@@ -1021,27 +1021,32 @@ try {
     true,
     'ListenBrainz evidence should be sent to the model',
   )
-  // Request suggestion adds the DJ's pick to the bottom of Coming up and
+  // The card's Queue button adds the DJ's pick to the end of Coming up and
   // never interrupts the current song.
-  await hostPage.locator('.recommendation').getByText('Added to Coming up').waitFor()
+  await hostPage.getByRole('button', { name: 'Queue Two Past Midnight' }).click()
   await hostPage.getByText('Steel DJ added Two Past Midnight to Coming up.').waitFor()
   await hostPage.locator('.queue .track').last().getByText('Two Past Midnight').waitFor()
+  assert.equal(await hostPage.locator('.recommendation').count(), 0)
   await expectCover(hostPage, redCover)
-  assert.equal(playRequests, 1, 'requesting a suggestion must not start or change playback')
+  assert.equal(playRequests, 1, 'queuing a suggestion must not start or change playback')
   await hostPage.waitForTimeout(1000) // let a wrongly fired skip POST land
   assert.equal(
     countHostSkips(await readPlaybackEvents(hostPage), 'sp-red-1'),
     0,
-    'requesting a suggestion must not skip the current song',
+    'queuing a suggestion must not skip the current song',
   )
-  await hostPage.locator('.recommendation').getByRole('button', { name: 'Dismiss' }).click()
-  assert.equal(await hostPage.locator('.recommendation').count(), 0)
 
-  // The host plays the suggestion from the queue.
-  await hostPage.locator('.queue .track').filter({ hasText: 'Two Past Midnight' }).click()
+  // Play now starts the song even when nothing is playing (after a reload).
+  assert.ok(
+    await hostPage.getByRole('button', { name: '▶ Play' }).isVisible(),
+    'nothing is playing before Play now',
+  )
+  await hostPage
+    .locator('.queue .track', { hasText: 'Two Past Midnight' })
+    .getByRole('button', { name: 'Play now' })
+    .click()
   await hostPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
-  await hostPage.getByRole('button', { name: '▶ Play' }).click()
-  await hostPage.getByRole('button', { name: '■ Stop' }).waitFor()
+  await hostPage.getByRole('button', { name: '■ Stop' }).waitFor({ timeout: 10000 })
   assert.equal(
     await hostPage.getByText('Playing via Spotify Web Playback').count(),
     0,
@@ -1187,9 +1192,10 @@ try {
   // Room taste sharing and "Read the room" were retired.
   assert.equal(await guestPage.getByLabel('Share my taste with room DJ').count(), 0)
   assert.equal(await hostPage.getByRole('button', { name: 'Read the room' }).count(), 0)
-  // The host plays the guest's request straight from the queue.
-  await hostPage.locator('.queue .track', { hasText: 'Red Lights' }).click()
+  // The host plays the guest's request by clicking its album cover in the queue.
+  await hostPage.locator('.queue .track', { hasText: 'Red Lights' }).locator('.track-art').click()
   await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
+  await hostPage.getByRole('button', { name: '■ Stop' }).waitFor()
 
   // Guest queues Open Highway into the room through the real-track contract.
   await queueSong(guestPage, initialRoom.id, 'Open Highway', 'The Cartographers')

@@ -174,9 +174,9 @@ export function ChatPane({
     try {
       let updated: Party
       if (card.type === 'queue_suggestion' || card.type === 'cover_suggestion') {
-        updated = await queueSuggestionAction(callApi, room, card)
+        updated = await queueSuggestionAction(callApi, room, card, { djPick: isHost })
       } else {
-        updated = await acceptRunningOrderAction(callApi, room, card)
+        updated = await acceptRunningOrderAction(callApi, room, card, { djPick: isHost })
       }
       setCardStatusMap((prev) => ({ ...prev, [cardKey]: 'queued' }))
       if (onPartyUpdated && updated) {
