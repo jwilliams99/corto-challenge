@@ -19,6 +19,7 @@ import {
   updateDjInputSchema,
 } from '@encore/contracts'
 import { createDb, createDbConfig, getDb, closeDb } from './connection.ts'
+import { KnexRoomRepository } from '../repositories/room-repository.ts'
 
 test('migration 0001 creates accounts, sessions and listening_connections tables reversibly', async () => {
   const db = getDb()
@@ -1278,6 +1279,54 @@ test('bounded columns are at least as wide as the validation limits that feed th
       }
     }
     assert.deepEqual(problems, [])
+  } finally {
+    await testDb.destroy()
+    await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+    await closeDb()
+  }
+})
+
+test('migration 0019 removes the retired evaluator demo account and its data, and nothing else', async () => {
+  const db = getDb()
+  const schemaName = 'mig_test_0019_' + Date.now()
+  await db.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`)
+  const testDb = createDb({ ...createDbConfig(), searchPath: [schemaName] })
+  try {
+    for (let i = 0; i < 18; i++) await testDb.migrate.up()
+    const rooms = new KnexRoomRepository(testDb)
+    for (const [id, spotifyId, name] of [
+      ['acc_demo', 'demo-evaluator', 'Evaluator Demo'],
+      ['acc_real', 'sp_real_0019', 'Real Listener'],
+    ]) {
+      await testDb('accounts').insert({ id, spotify_id: spotifyId, name })
+      await testDb('custom_djs').insert({
+        id: `dj_${id}`,
+        account_id: id,
+        name: 'DJ Test',
+        prompt: 'Plays things.',
+        style: 'Techno',
+      })
+      await rooms.create({
+        ownerId: id,
+        hostKey: `host_${id}`,
+        guestKey: `guest_${id}`,
+        dj: 'DJ Test',
+        currentTrack: null,
+      })
+    }
+    await testDb.migrate.up()
+    const count = async (table: string, where: Record<string, string>) =>
+      Number((await testDb(table).where(where).count('* as n').first())?.n)
+    assert.equal(await count('accounts', { spotify_id: 'demo-evaluator' }), 0)
+    assert.equal(await count('custom_djs', { account_id: 'acc_demo' }), 0)
+    assert.equal(await count('rooms', { owner_id: 'acc_demo' }), 0)
+    assert.equal(await count('accounts', { id: 'acc_real' }), 1, 'real accounts are untouched')
+    assert.equal(await count('custom_djs', { account_id: 'acc_real' }), 1)
+    assert.equal(await count('rooms', { owner_id: 'acc_real' }), 1)
+    // Rolling back restores nothing (the demo is retired) and does not fail.
+    await testDb.migrate.down()
+    assert.equal(await count('accounts', { spotify_id: 'demo-evaluator' }), 0)
+    assert.equal(await count('accounts', { id: 'acc_real' }), 1)
   } finally {
     await testDb.destroy()
     await db.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
