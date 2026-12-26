@@ -795,6 +795,19 @@ export const rotationGenres = [
   'punk',
   'house',
   'techno',
+  // Specific styles: the most specific match wins, so "Pop punk" searches
+  // pop punk, never plain pop.
+  'pop punk',
+  'emo',
+  'metalcore',
+  'grunge',
+  'ska',
+  'alternative rock',
+  'indie rock',
+  'hard rock',
+  'death metal',
+  'thrash metal',
+  'drum and bass',
 ] as const
 export const rotationInputSchema = z
   .object({

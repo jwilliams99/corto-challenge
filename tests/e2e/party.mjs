@@ -954,11 +954,11 @@ try {
   await hostPage.getByText('Steel DJ’s mix').waitFor()
 
   await hostPage.getByRole('button', { name: 'Ask DJ for next' }).click()
-  await hostPage.getByText('Model insight · grounded evidence').waitFor()
+  await hostPage.locator('.recommendation .eyebrow').getByText('DJ pick').waitFor()
   await hostPage
     .getByText('Shares artist credit "The Afterhours" with recent listen "Red Lights".')
     .waitFor()
-  await hostPage.getByText('Evidence: lb-1').waitFor()
+  await hostPage.locator('.recommendation').getByText('Based on your shared listening').waitFor()
   // MU0c added a hero attribution badge with the same text; scope this
   // assertion to the recommendation card it belongs to.
   await hostPage.locator('.recommendation').getByText('Resolved on Spotify').waitFor()

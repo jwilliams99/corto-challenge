@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
+  MAX_DJ_REASON_LENGTH,
   MAX_CUSTOM_DJ_PROMPT_LENGTH,
   MAX_PLAYBACK_EVENTS_PER_PAGE,
   changeSchemaWithRevision,
@@ -127,6 +128,8 @@ import {
 import type { Auth } from './auth.ts'
 import type { SongPackager } from './dj/song-packages.ts'
 import type { CoverScout } from './dj/covers.ts'
+import type { DjPicker } from './dj/picks.ts'
+import type { PickTaste } from './dj/conversational.ts'
 import { isTrustedOrigin } from './auth.ts'
 import { prunePendingStates } from './oauth.ts'
 
@@ -166,6 +169,8 @@ export type ApiOptions = {
   packager?: SongPackager
   // Looks for covers the artists the DJ queues have recorded.
   covers?: CoverScout
+  // The AI DJ's picks for the queue (genre search is the fallback).
+  picker?: DjPicker
 }
 
 const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
@@ -434,6 +439,47 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       shareForAi: connection?.shareForAi ?? false,
     })
   }
+  // The host's taste for the AI DJ: genres they play in Encore, plus recent
+  // listens only where they permit it (ListenBrainz with AI sharing on,
+  // playlists where the feature is enabled). Guests' data is never used.
+  const hostTaste = async (accountId: string): Promise<PickTaste> => {
+    const taste: PickTaste = { genres: [], listens: [] }
+    try {
+      const plays = await trackPlayRepo.findByAccount(accountId, 30)
+      taste.genres = [
+        ...new Set(plays.map((play) => play.genre).filter((g) => g && g !== 'unknown')),
+      ]
+    } catch {
+      // Play history is optional
+    }
+    const connection = listening.get(accountId)
+    if (connection?.shareForAi) {
+      try {
+        const items =
+          connection.username === 'evaluator-demo'
+            ? demoListenbrainzRecent
+            : await listenbrainzRecent(connection.username, fetcher)
+        taste.listens.push(...items.map((item) => ({ title: item.title, artist: item.artist })))
+      } catch {
+        // ListenBrainz is optional
+      }
+    }
+    if ((await entitlementsFor(accountId)).features.playlistEvidence && playlistRepo) {
+      try {
+        const signals = extractPlaylistPreferenceSignals(
+          await playlistRepo.findByAccount(accountId),
+        )
+        taste.listens.push(
+          ...signals.evidence.map((item) => ({ title: item.title, artist: item.artist })),
+        )
+        taste.genres = [...new Set([...taste.genres, ...signals.genreAffinities])]
+      } catch {
+        // Playlists are optional
+      }
+    }
+    taste.listens = taste.listens.slice(0, 30)
+    return taste
+  }
   // Party responses carry resolved track metadata alongside the queue IDs.
   const partyState = async (currentRoom: RoomRecord) => {
     const requests = await queueRepo.getRequests(currentRoom.id, currentRoom.dj)
@@ -482,7 +528,19 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
   }
   // Recommendation responses are recorded as pending acceptances for the room
   // before they are returned, so POST /api/party/current can attribute them.
-  const respondRecommendation = (roomId: string, recommendation: Recommendation, nowMs: number) => {
+  const respondRecommendation = (roomId: string, given: Recommendation, nowMs: number) => {
+    // Fallback reasons are diagnostics: log them, and give listeners a line
+    // the DJ would actually say.
+    let recommendation = given
+    if (given.source === 'fallback') {
+      console.info(`Encore: DJ fallback pick: ${given.reason}`)
+      recommendation = {
+        ...given,
+        reason: given.track
+          ? `Keeping the vibe going with ${given.track.title} by ${given.track.artist}.`
+          : 'Keeping the vibe going.',
+      }
+    }
     pendingRecommendations.set(roomId, {
       trackId: recommendation.track?.id ?? recommendation.trackId,
       expires: nowMs + config().rooms.pendingRecommendationTtlMs,
@@ -1249,6 +1307,29 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (room.currentTrack) excluded.add(room.currentTrack)
       // The DJ keeps several songs queued; never pick one already waiting.
       for (const queued of await queueRepo.getRequests(room.id, room.dj)) excluded.add(queued)
+      // The AI DJ chooses first: songs in the room's style and the DJ's persona,
+      // confirmed on Spotify and fit-checked. Genre search is the fallback.
+      if (options.picker) {
+        const pickRoom = room
+        const roomRecords = await roomTrackRepo.findByRoom(pickRoom.id)
+        for (const record of roomRecords) excluded.add(record.id)
+        const current = roomRecords.find((record) => record.id === pickRoom.currentTrack)
+        const pick = await options.picker
+          .next({
+            roomId: room.id,
+            dj: room.dj,
+            excluded,
+            recent: roomRecords.map((record) => `${record.title} — ${record.artist}`),
+            ...(current ? { current: { title: current.title, artist: current.artist } } : {}),
+            taste: () => hostTaste(pickRoom.ownerId),
+          })
+          .catch(() => null)
+        if (pick) {
+          const track = roomTrackSchema.parse(pick.track)
+          void options.covers?.discover({ roomId: room.id, dj: room.dj, artist: track.artist })
+          return Response.json({ track, ...(pick.reason ? { reason: pick.reason } : {}) })
+        }
+      }
       try {
         const result = await searchRotation(
           token,
@@ -1448,6 +1529,56 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     }
     if (req.method === 'POST' && path === '/api/party/recommendation') {
       if (!isHost) return error(403, 'Host access required')
+      // The AI DJ chooses: a song in the room's style and the DJ's persona,
+      // confirmed on Spotify and fit-checked, with the DJ's own reason.
+      if (options.picker && !isDemoAccount(account)) {
+        const pickRoom = room
+        const roomRecords = await roomTrackRepo.findByRoom(pickRoom.id)
+        const muted = await mutedTrackRepo.findActiveMuted(account.id, now)
+        const excluded = new Set([
+          ...muted.map((t) => t.trackId),
+          ...roomRecords.map((record) => record.id),
+          ...(await queueRepo.getRequests(pickRoom.id, pickRoom.dj)),
+        ])
+        const current = roomRecords.find((record) => record.id === pickRoom.currentTrack)
+        const pick = await options.picker
+          .next({
+            roomId: pickRoom.id,
+            dj: pickRoom.dj,
+            excluded,
+            recent: roomRecords.map((record) => `${record.title} — ${record.artist}`),
+            ...(current ? { current: { title: current.title, artist: current.artist } } : {}),
+            taste: () => hostTaste(pickRoom.ownerId),
+          })
+          .catch(() => null)
+        if (pick) {
+          const track = roomTrackSchema.parse(pick.track)
+          void options.covers?.discover({
+            roomId: pickRoom.id,
+            dj: pickRoom.dj,
+            artist: track.artist,
+          })
+          return respondRecommendation(
+            pickRoom.id,
+            {
+              trackId: track.id,
+              title: track.title,
+              artist: track.artist,
+              spotifyUri: track.uri,
+              previewUrl: track.previewUrl ?? null,
+              track,
+              dj: pickRoom.dj,
+              reason: (
+                pick.reason || `Here's one for the room: ${track.title} by ${track.artist}.`
+              ).slice(0, MAX_DJ_REASON_LENGTH),
+              evidenceIds: [],
+              source: 'model',
+              revision: pickRoom.revision,
+            },
+            now,
+          )
+        }
+      }
       const currentRequests = await queueRepo.getRequests(room.id, room.dj)
       const snapshot = {
         dj: room.dj,

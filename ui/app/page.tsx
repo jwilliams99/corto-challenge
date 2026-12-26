@@ -2086,12 +2086,17 @@ export default function Home() {
                         {recommendationSourceLabel(recommendation.source)}
                       </span>
                       <p>{recommendation.reason}</p>
-                      <small>
-                        {recommendationEvidenceLabel(
-                          recommendation.source,
-                          recommendation.evidenceIds,
-                        )}
-                      </small>
+                      {recommendationEvidenceLabel(
+                        recommendation.source,
+                        recommendation.evidenceIds,
+                      ) && (
+                        <small>
+                          {recommendationEvidenceLabel(
+                            recommendation.source,
+                            recommendation.evidenceIds,
+                          )}
+                        </small>
+                      )}
                       {recommendation.spotifyUri && (
                         <p className="spotify-resolved-badge">
                           <a

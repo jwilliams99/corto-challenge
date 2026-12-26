@@ -31,6 +31,7 @@ import { presetDjs, type DjChatMessage, type Evidence, type RoomTrack } from '@e
 import { commentaryTemplate, createConversationalDjEngine } from './dj/conversational.ts'
 import { createSongPackager } from './dj/song-packages.ts'
 import { coverCardHook, createCoverScout } from './dj/covers.ts'
+import { createDjPicker } from './dj/picks.ts'
 import { chatText, spokenText, voiceFor } from './dj/voice-profile.ts'
 import { synthesizeSpeech } from './voice/speech.ts'
 import { extractPlaylistPreferenceSignals } from './dj/playlist-evidence.ts'
@@ -90,6 +91,30 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     onAccountReady: async (account) => {
       await ensureInitialCustomDj(djRepo, account.id)
     },
+  })
+  // The AI DJ chooses the music: batches in the room's style and the DJ's
+  // persona, confirmed on Spotify and fit-checked before they are queued.
+  const djPicker = createDjPicker({
+    ideas: async ({ roomId, dj, recent, current, taste }) => {
+      const room = await roomRepo.findById(roomId)
+      if (!room) return null
+      const persona = await djPersona(room.ownerId, dj)
+      return conversationalDj.pickIdeas({
+        roomId,
+        roomOwnerId: room.ownerId,
+        djName: dj,
+        ...persona,
+        recent: [...recent],
+        ...(current ? { current } : {}),
+        taste: await taste(),
+      })
+    },
+    fits: async ({ roomId, dj, ideas }) => {
+      const room = await roomRepo.findById(roomId)
+      if (!room) return null
+      return conversationalDj.pickFits({ ...(await djPersona(room.ownerId, dj)), ideas })
+    },
+    find: (title, artist) => resolveTrack(title, artist),
   })
   // Cover suggestions: when the DJ queues a song, ask which covers its artist
   // recorded, in the DJ's style, and keep those Spotify confirms. They ride
@@ -156,6 +181,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   const api = createApi(auth, {
     packager,
     covers: coverScout,
+    picker: djPicker,
     listeningItemRepo,
     trackPlayRepo,
     roomRepo,
