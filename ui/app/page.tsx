@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useState, useRef } from 'react'
+import { useCallback, useEffect, useState, useRef } from 'react'
 import {
   albumArtUrlSchema,
   features,
@@ -66,6 +66,14 @@ import {
   spotifyTrackUrl,
   dedupeRecentTracks,
 } from './logic'
+import {
+  EMPTY_STATUS,
+  STATUS_MESSAGE_MS,
+  type StatusBar,
+  clearPlaybackStatus,
+  showPlaybackStatus,
+  tellStatus,
+} from './status-bar'
 
 type Tab = 'room' | 'listening' | 'profile' | Feature
 type SessionInfo = { authenticated: boolean; user: { id: string; name: string } | null }
@@ -163,7 +171,28 @@ export default function Home() {
   const partyRef = useRef<Party | undefined>(undefined)
   partyRef.current = party
   const [playing, setPlaying] = useState(false)
-  const [message, tell] = useState('')
+  // The status bar: every message shows for at most five seconds.
+  const [status, setStatus] = useState<StatusBar>(EMPTY_STATUS)
+  const message = status.text
+  const tell = useCallback(
+    (next: string | ((text: string) => string)) => setStatus((s) => tellStatus(s, next)),
+    [],
+  )
+  // Playback messages ("Starting playback…") use the status bar too, so they
+  // never change the height of the now-playing card.
+  const setPlaybackStatus = useCallback(
+    (text: string) =>
+      setStatus((s) => (text ? showPlaybackStatus(s, text) : clearPlaybackStatus(s))),
+    [],
+  )
+  useEffect(() => {
+    if (!status.text) return
+    const timer = setTimeout(
+      () => setStatus((s) => (s.seq === status.seq ? { text: '', seq: s.seq } : s)),
+      STATUS_MESSAGE_MS,
+    )
+    return () => clearTimeout(timer)
+  }, [status.seq, status.text])
   const [invitation, setInvitation] = useState<{ url: string; expiresAt: number }>()
   const [busy, wait] = useState(false)
   const [recommendation, setRecommendation] = useState<Recommendation>()
@@ -190,7 +219,6 @@ export default function Home() {
   >('idle')
   const [dnaError, setDnaError] = useState('')
   const [expandedPattern, setExpandedPattern] = useState<number | null>(null)
-  const [playbackStatus, setPlaybackStatus] = useState('')
   const [voiceEnabled, setVoiceEnabled] = useState(true)
   const voiceEnabledRef = useRef(voiceEnabled)
   voiceEnabledRef.current = voiceEnabled
@@ -2086,11 +2114,6 @@ export default function Home() {
                   </label>
                 </div>
                 <div className="controls-notes">
-                  {playbackStatus && (
-                    <span className="playback-status" role="status">
-                      <small>{playbackStatus}</small>
-                    </span>
-                  )}
                   {needsReconsent && (
                     <a className="reconsent" href={SPOTIFY_RECONSENT_PATH}>
                       Update Spotify permissions <span aria-hidden="true">↗</span>

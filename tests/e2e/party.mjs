@@ -1467,6 +1467,16 @@ try {
   const reordered = await (await move).json()
   assert.equal(reordered.currentTrack, null)
   await hostPage.getByText('Moved Red Lights.').waitFor()
+  // Messages appear in the status bar for at most five seconds, and the bar
+  // keeps its height when empty, so nothing on the page moves.
+  const statusBar = hostPage.locator('.message')
+  const barHeight = (await statusBar.boundingBox()).height
+  await hostPage.waitForFunction(
+    () => document.querySelector('.message')?.textContent === '',
+    null,
+    { timeout: 6500 },
+  )
+  assert.equal((await statusBar.boundingBox()).height, barHeight)
   await expectCover(hostPage, redCover)
   assert.equal(await hostPage.locator('.hero h1').innerText(), 'Red Lights')
   assert.equal(
