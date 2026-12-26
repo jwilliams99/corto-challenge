@@ -12,7 +12,7 @@ Establish an independent, static marketing site for `hitsbyencore.com` in this m
 
 - Add a top-level `site/` npm workspace with a deterministic static build to `site/dist`.
 - Use the approved logo and favicon from `brand/` in the generated output.
-- Add a small, accessible placeholder page so the build can be checked before the selected design is implemented.
+- Implement the approved, people-led homepage composition with editorial typography, a warm hero photograph, a queue vignette and three product features.
 - Add a shared footer with About, Terms of Service, Privacy, Accessibility and Contact pages.
 - Document the site build command and Cloudflare Pages output directory.
 
@@ -21,7 +21,8 @@ Establish an independent, static marketing site for `hitsbyencore.com` in this m
 - Do not change the Encore app, API, Docker deployment, live DNS, Terraform or Cloudflare settings in this phase.
 - Do not add application secrets or credentials to the static site or its build output.
 - Do not link the marketing page to `app.hitsbyencore.com`, per the owner's direction.
-- The selected visual concept and advanced interactions are a later phase; this scaffold is not a production launch.
+- The approved concept's “Open the app” buttons become in-page navigation because the owner prohibited links to the application.
+- Advanced interactions are a later phase; this site is not a production launch.
 - Legal pages use conspicuously fictional sample operator and contact details at the owner's request; replace and review them before publication.
 - Cloudflare Web Analytics is the only planned analytics tool. Do not embed a beacon without a project configuration or claim tracking is active before it is enabled.
 - Coordinate merge order with branches that also change the root npm workspace files.
@@ -29,7 +30,7 @@ Establish an independent, static marketing site for `hitsbyencore.com` in this m
 ## Phase 11 · Static scaffold
 
 - **Status:** 🟡 In Progress
-- **Acceptance criteria:** `npm run build:site` generates `site/dist/index.html`, supporting pages and brand assets from committed source; the root workspace resolves `@encore/site`; every footer link resolves within the static output; the output contains no runtime dependency on the Encore API.
+- **Acceptance criteria:** `npm run build:site` generates the approved visual direction, supporting pages and brand assets from committed source; the root workspace resolves `@encore/site`; every footer link resolves within the static output; the output contains no runtime dependency on the Encore API and no link to `app.hitsbyencore.com`.
 - **Required validation:** clean `npm ci`, successful site build and output inspection, `npm run check` and browser checks before push.
 - **Merge boundary:** one pull request, independent review by a different model, and owner approval at the current head. No deployment in this phase.
 
@@ -39,6 +40,7 @@ Establish an independent, static marketing site for `hitsbyencore.com` in this m
 - 2026-12-26: Owner directed that the marketing page must not link to `app.hitsbyencore.com`.
 - 2026-12-26: Owner expanded this phase to include a footer and standard supporting pages. Operator identity, contact and tracking details were requested before finalising legal copy.
 - 2026-12-26: Owner requested sample identity and contact details, and specified Cloudflare Web Analytics as the only planned analytics tool.
+- 2026-12-26: Owner supplied the approved people-led homepage concept and directed implementation to follow it; the no-app-link requirement continues to apply.
 - 2026-12-26: `npm ci --offline`, `npm run build:site` and byte-for-byte comparison of the built logo and favicon with `brand/` passed.
 - 2026-12-26: `npm run check` passed with 536 tests, a successful Encore production build and the static site build. The first sandboxed run could not reach local PostgreSQL; the full suite then passed with loopback access.
 - Independent review and merge remain pending. Cloudflare Pages was not configured or deployed.
