@@ -43,7 +43,7 @@ jobs:
       - name: Build the static site
         run: npm run build:site
 
-      - name: Check publication readiness
+      - name: Check marketing-site links
         run: npm run check:publish --workspace @encore/site
 
       - name: Check Cloudflare configuration
