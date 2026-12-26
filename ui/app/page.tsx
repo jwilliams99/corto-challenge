@@ -284,8 +284,8 @@ export default function Home() {
   const [updatingDj, setUpdatingDj] = useState(false)
   const trackPlaybackStop = useRef<(() => void) | null>(null)
   // MU0c: transport state for the active playback session (the host's SDK
-  // device or a verified preview element). Simulated demo sessions carry no
-  // controls and the UI never pretends otherwise.
+  // device or a verified preview element). Playback without a device carries
+  // no controls and the UI never pretends otherwise.
   const playbackRef = useRef<PlaybackResult | null>(null)
   const lastPlayedTrackId = useRef<string | null>(null)
   const [paused, setPaused] = useState(false)
@@ -454,8 +454,7 @@ export default function Home() {
   }, [roomId, guest])
 
   // MU0b: host-side Web Playback SDK device lifecycle. Audio plays on the host's
-  // browser; guests never instantiate a device. Demo sessions are refused by the
-  // token probe and never touch the SDK. The device is disposed on room exit,
+  // browser; guests never instantiate a device. The device is disposed on room exit,
   // sign-out and tab teardown.
   useEffect(() => {
     if (session !== 'signed-in' || !roomId || guest) return
@@ -536,7 +535,7 @@ export default function Home() {
   }, [session, tab])
 
   // Phase 8 MU2: private Musical DNA is fetched only when ListenBrainz is
-  // connected with AI sharing on (including evaluator demo mode).
+  // connected with AI sharing on.
   useEffect(() => {
     if (session !== 'signed-in' || tab !== 'listening') return
     if (!connection) {
@@ -809,7 +808,7 @@ export default function Home() {
   }
 
   // Wires the transport state for an active playback session. Only sessions
-  // exposing pause/resume/setVolume are controllable — demo playback is not.
+  // exposing pause/resume/setVolume are controllable.
   function applyPlaybackResult(result: PlaybackResult, track: RoomTrack) {
     const trackId = track.id
     playbackRef.current = result
@@ -1565,11 +1564,6 @@ export default function Home() {
                 <a className="signin" href="/api/auth/spotify/start">
                   Continue with Spotify
                 </a>
-                <form action="/api/auth/demo" method="POST">
-                  <button type="submit" className="signin-demo">
-                    Evaluator demo mode <span aria-hidden="true">→</span>
-                  </button>
-                </form>
               </div>
             )}
             <small>

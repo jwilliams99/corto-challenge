@@ -173,98 +173,6 @@ export type ApiOptions = {
   picker?: DjPicker
 }
 
-const isDemoAccount = (acc: { id: string; name: string; spotifyId?: string | null }) =>
-  acc.spotifyId === 'demo-evaluator'
-
-const demoSpotifyRecent = [
-  { id: 'demo-sp-1', title: 'Solar Echoes', artist: 'Nigel Stanford' },
-  { id: 'demo-sp-2', title: 'Midnight City', artist: 'M83' },
-  { id: 'demo-sp-3', title: 'Breathe', artist: 'Télépopmusik' },
-  { id: 'demo-sp-4', title: 'Resonance', artist: 'HOME' },
-]
-
-const demoListenbrainzRecent = [
-  { id: 'lb-1', title: 'Red Lights', artist: 'The Afterhours' },
-  { id: 'lb-2', title: 'Low Orbit', artist: 'Astral Club' },
-  { id: 'lb-3', title: 'Sun Room', artist: 'Mira Lane' },
-]
-// Demo Musical DNA uses verified local fixtures with explicit genres so the
-// evaluator path never calls providers for private insight computation.
-const demoMusicalDnaPlays = [
-  {
-    trackId: 'lb-1',
-    title: 'Red Lights',
-    artist: 'The Afterhours',
-    genre: 'indie dance',
-  },
-  {
-    trackId: 'demo-night-1',
-    title: 'Two Past Midnight',
-    artist: 'The Afterhours',
-    genre: 'house',
-  },
-  {
-    trackId: 'lb-2',
-    title: 'Low Orbit',
-    artist: 'Astral Club',
-    genre: 'synth',
-  },
-  {
-    trackId: 'lb-3',
-    title: 'Sun Room',
-    artist: 'Mira Lane',
-    genre: 'disco',
-  },
-]
-// MU0d: demo playlist snapshots are local fixtures, so evaluator demo mode
-// never calls Spotify for playlist sync, browse or seeding.
-const demoSpotifyPlaylists = [
-  {
-    providerPlaylistId: 'demo-pl-night',
-    name: 'Late Night Drive',
-    tracks: [
-      {
-        providerTrackId: 'demo-sp-1',
-        uri: 'spotify:track:demo-sp-1',
-        title: 'Solar Echoes',
-        artist: 'Nigel Stanford',
-        previewUrl: null,
-        durationMs: 214000,
-      },
-      {
-        providerTrackId: 'demo-sp-4',
-        uri: 'spotify:track:demo-sp-4',
-        title: 'Resonance',
-        artist: 'HOME',
-        previewUrl: null,
-        durationMs: 202000,
-      },
-    ],
-  },
-  {
-    providerPlaylistId: 'demo-pl-morning',
-    name: 'Morning Commute',
-    tracks: [
-      {
-        providerTrackId: 'demo-sp-2',
-        uri: 'spotify:track:demo-sp-2',
-        title: 'Midnight City',
-        artist: 'M83',
-        previewUrl: null,
-        durationMs: 244000,
-      },
-      {
-        providerTrackId: 'demo-sp-3',
-        uri: 'spotify:track:demo-sp-3',
-        title: 'Breathe',
-        artist: 'Télépopmusik',
-        previewUrl: null,
-        durationMs: 213000,
-      },
-    ],
-  },
-]
-
 // A slow AI pick gives way to the fallback in time (null after
 // dj.pickTimeoutMs). It is not cancelled, so its late batch of ideas serves
 // the room's next picks.
@@ -442,37 +350,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       pick: result ? { track: roomTrackSchema.parse(result), source: 'fallback' } : null,
     }
   }
-  // Demo mode never calls Spotify or the AI: the DJ picks from the sample playlist.
-  const demoPick = async (room: RoomRecord, at: number): Promise<ProactiveResult> => {
-    const blocklist = await blocklistFor(room.ownerId, at)
-    const taken = new Set([
-      ...(room.currentTrack ? [room.currentTrack] : []),
-      ...(await queueRepo.getRequests(room.id, room.dj)),
-    ])
-    const sample = demoSpotifyPlaylists
-      .flatMap((playlist) => playlist.tracks)
-      .find(
-        (track) =>
-          !taken.has(track.providerTrackId) &&
-          !blocklist.blocks({ id: track.providerTrackId, artist: track.artist }),
-      )
-    return {
-      genre: null,
-      pick: sample
-        ? {
-            source: 'model',
-            track: roomTrackSchema.parse({
-              id: sample.providerTrackId,
-              provider: 'spotify',
-              uri: sample.uri,
-              title: sample.title,
-              artist: sample.artist,
-              durationMs: sample.durationMs,
-            }),
-          }
-        : null,
-    }
-  }
   // After a mute, the DJ's queued picks it covers leave the host's rooms.
   // People's requests stay: the mute list only stops the DJ.
   const removeMutedDjPicks = async (accountId: string, at: number) => {
@@ -492,7 +369,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     options.chatMessageRepo ?? new InMemoryChatMessageRepository(roomRepo, invitationRepo)
   const listeningEventRepo = options.listeningEventRepo ?? new InMemoryListeningEventRepository()
   const listening = new Map<string, ListeningConnection>()
-  const initializedDemoAccounts = new Set<string>()
   // Accounts already considered for first-time custom DJ seeding. Prevents
   // re-seeding after the user intentionally deletes every custom DJ.
   const initialDjSeededAccounts = new Set<string>()
@@ -676,11 +552,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (authResponse) return authResponse
     const account = await auth.current(req)
     if (!account) return error(401, 'Sign in with Spotify to use Encore')
-    if (isDemoAccount(account) && !initializedDemoAccounts.has(account.id)) {
-      initializedDemoAccounts.add(account.id)
-      listening.set(account.id, { username: 'evaluator-demo', shareForAi: true })
-      await seedInitialDjIfNeeded(account.id)
-    }
     // First authenticated request for a new account seeds one editable custom DJ.
     await seedInitialDjIfNeeded(account.id)
     if (req.method === 'GET') {
@@ -756,15 +627,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         return Response.json({ deleted })
       }
       if (path === '/api/listening/spotify' && req.method === 'GET') {
-        if (isDemoAccount(account)) {
-          return Response.json(
-            listeningResponseSchema.parse({
-              provider: 'spotify',
-              usage: providerPolicy.spotify.usage,
-              items: demoSpotifyRecent,
-            }),
-          )
-        }
         const accessToken = await auth.accessToken(req)
         if (!accessToken) return error(502, 'Spotify listening data unavailable')
         try {
@@ -789,15 +651,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (path === '/api/listening/listenbrainz' && req.method === 'GET') {
         const connection = listening.get(account.id)
         if (!connection) return error(409, 'Connect ListenBrainz first')
-        if (connection.username === 'evaluator-demo') {
-          return Response.json(
-            listeningResponseSchema.parse({
-              provider: 'listenbrainz',
-              usage: connection.shareForAi ? providerPolicy.listenbrainz.usage : 'display_only',
-              items: demoListenbrainzRecent,
-            }),
-          )
-        }
         try {
           const items = await listenbrainzRecent(connection.username, fetcher)
           try {
@@ -910,18 +763,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (!isJson(req)) return error(415, 'Send JSON')
       const parsed = resolveTrackInputSchema.safeParse(await readJson(req))
       if (!parsed.success) return error(400, 'Invalid track input')
-      if (isDemoAccount(account)) {
-        return Response.json({
-          track: {
-            id: 'demo-track',
-            uri: 'spotify:track:demo-track',
-            title: parsed.data.title,
-            artist: parsed.data.artist,
-            previewUrl: 'https://p.scdn.co/mp3-preview/demo',
-            durationMs: 180000,
-          },
-        })
-      }
       const accessToken = await auth.accessToken(req)
       if (!accessToken) return error(502, 'Spotify access unavailable')
       try {
@@ -941,9 +782,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     // MU0b: session-authenticated exchange that feeds the Web Playback SDK. The strict
     // shared contract keeps the response data-minimal: only the short-lived access token.
     if (path === '/api/spotify/player-token' && req.method === 'GET') {
-      if (isDemoAccount(account)) {
-        return error(409, 'Evaluator Demo Mode has no live Spotify playback')
-      }
       const minute = Math.floor(clock() / 60000)
       // #162: prune buckets from elapsed minutes on use, bounding the map to
       // accounts requesting within the current minute.
@@ -970,9 +808,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       if (!isJson(req)) return error(415, 'Send JSON')
       const parsed = playSpotifyInputSchema.safeParse(await readJson(req))
       if (!parsed.success) return error(400, 'Spotify URI required')
-      if (isDemoAccount(account)) {
-        return Response.json({ played: true, demo: true })
-      }
       const accessToken = await auth.accessToken(req)
       if (!accessToken) return error(502, 'Spotify access unavailable')
       try {
@@ -1005,18 +840,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (path.startsWith('/api/library')) {
       const now = clock()
       if (path === '/api/library/spotify/sync' && req.method === 'POST') {
-        if (isDemoAccount(account)) {
-          const synced = await likedSongRepo.upsertBatch(
-            account.id,
-            demoSpotifyRecent.map((t) => ({
-              providerTrackId: t.id,
-              title: t.title,
-              artist: t.artist,
-              addedAt: new Date(now).toISOString(),
-            })),
-          )
-          return Response.json({ synced })
-        }
         const accessToken = await auth.accessToken(req)
         if (!accessToken) return error(502, 'Spotify access unavailable')
         try {
@@ -1106,10 +929,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       // playlists are display-and-seed snapshots; their content never reaches
       // the model in this merge unit (MU2b owns ingestion behind a kill-switch).
       if (path === '/api/library/spotify/playlists/sync' && req.method === 'POST') {
-        if (isDemoAccount(account)) {
-          const synced = await playlistRepo.replaceForAccount(account.id, demoSpotifyPlaylists)
-          return Response.json(playlistSyncResponseSchema.parse({ synced }))
-        }
         const accessToken = await auth.accessToken(req)
         if (!accessToken) return error(502, 'Spotify access unavailable')
         try {
@@ -1172,8 +991,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       const parsed = insightRequestSchema.safeParse(await readJson(req))
       if (!parsed.success) return error(400, 'Invalid insight request')
 
-      const demoAccount = isDemoAccount(account)
-      const origin = demoAccount ? 'demo' : 'connected'
+      const origin = 'connected'
 
       const listeningConnection = listening.get(account.id)
       if (!listeningConnection || !listeningConnection.shareForAi) {
@@ -1193,42 +1011,34 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         genre?: string
       }[] = []
 
-      if (demoAccount || listeningConnection.username === 'evaluator-demo') {
-        evidence = demoListenbrainzRecent.map((item) => ({
-          ...item,
-          source: 'listenbrainz' as const,
+      try {
+        evidence = (await listenbrainzRecent(listeningConnection.username, fetcher)).map(
+          (item) => ({
+            ...item,
+            source: 'listenbrainz' as const,
+          }),
+        )
+      } catch {
+        return Response.json({
+          status: 'unavailable',
+          origin,
+          method: 'none',
+          dna: null,
+        })
+      }
+      try {
+        const plays = await trackPlayRepo.findByAccount(account.id, 50)
+        // track_plays stores track id + genre only; contribute genre-bearing
+        // rows without inventing artist credits (empty artist is ignored by
+        // unique-artist and pattern extraction).
+        trackPlays = plays.map((play) => ({
+          trackId: play.trackId,
+          title: play.trackId,
+          artist: '',
+          genre: play.genre,
         }))
-        trackPlays = demoMusicalDnaPlays
-      } else {
-        try {
-          evidence = (await listenbrainzRecent(listeningConnection.username, fetcher)).map(
-            (item) => ({
-              ...item,
-              source: 'listenbrainz' as const,
-            }),
-          )
-        } catch {
-          return Response.json({
-            status: 'unavailable',
-            origin,
-            method: 'none',
-            dna: null,
-          })
-        }
-        try {
-          const plays = await trackPlayRepo.findByAccount(account.id, 50)
-          // track_plays stores track id + genre only; contribute genre-bearing
-          // rows without inventing artist credits (empty artist is ignored by
-          // unique-artist and pattern extraction).
-          trackPlays = plays.map((play) => ({
-            trackId: play.trackId,
-            title: play.trackId,
-            artist: '',
-            genre: play.genre,
-          }))
-        } catch {
-          trackPlays = []
-        }
+      } catch {
+        trackPlays = []
       }
 
       const dna: MusicalDna = musicalDnaSchema.parse(computeMusicalDna(evidence, trackPlays))
@@ -1418,16 +1228,14 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       // The browser's genre is ignored: the server knows the room DJ's genre.
       let result: ProactiveResult
       try {
-        result = isDemoAccount(account)
-          ? await demoPick(room, now)
-          : await proactivePick(room, req, now)
+        result = await proactivePick(room, req, now)
       } catch (err) {
         if (err instanceof SpotifyRateLimitError) return spotifyBusy(err)
         return error(502, (err as Error).message || 'Genre search unavailable')
       }
       const pick = result.pick
       // The DJ is queueing this song: quietly look for covers its artist recorded.
-      if (pick && !isDemoAccount(account))
+      if (pick)
         void options.covers?.discover({ roomId: room.id, dj: room.dj, artist: pick.track.artist })
       return Response.json({
         track: pick?.track ?? null,
@@ -1623,9 +1431,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       // top-up. No chat history, listening taste or room history.
       let result: ProactiveResult
       try {
-        result = isDemoAccount(account)
-          ? await demoPick(room, now)
-          : await proactivePick(room, req, now)
+        result = await proactivePick(room, req, now)
       } catch (err) {
         if (err instanceof SpotifyRateLimitError) return spotifyBusy(err)
         return error(502, 'The DJ could not reach Spotify. Try again shortly.')

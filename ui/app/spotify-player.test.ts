@@ -242,10 +242,7 @@ test('connectSpotifyPlayer refuses to instantiate the SDK without a session play
   const urls: string[] = []
   const fetcher = (async (url: RequestInfo | URL) => {
     urls.push(String(url))
-    return Response.json(
-      { error: 'Evaluator Demo Mode has no live Spotify playback' },
-      { status: 409 },
-    )
+    return Response.json({ error: 'Sign in with Spotify to use Encore' }, { status: 401 })
   }) as typeof fetch
   installMockSdk()
   try {
@@ -256,7 +253,7 @@ test('connectSpotifyPlayer refuses to instantiate the SDK without a session play
       [SPOTIFY_PLAYER_TOKEN_PATH],
       'the probe must hit the token endpoint once',
     )
-    assert.equal(MockSpotifyPlayer.instances.length, 0, 'demo sessions never touch the SDK')
+    assert.equal(MockSpotifyPlayer.instances.length, 0, 'refused sessions never touch the SDK')
   } finally {
     uninstallMockSdk()
   }
@@ -493,13 +490,12 @@ test('initiateTrackPlayback wires SDK transport controls from the connected devi
   }
 })
 
-test('SDK-mode playback without a connected device carries no transport controls (demo honesty)', async () => {
+test('SDK-mode playback without a connected device carries no transport controls', async () => {
   installMockSdk()
   try {
-    // Demo sessions never connect a device, so simulated playback must not
-    // pretend to be controllable.
-    const playOk = (async () => Response.json({ played: true, demo: true })) as typeof fetch
-    const result = await initiateTrackPlayback({ uri: 'spotify:track:demo-1', fetcher: playOk })
+    // Without a connected device, playback must not pretend to be controllable.
+    const playOk = (async () => Response.json({ played: true })) as typeof fetch
+    const result = await initiateTrackPlayback({ uri: 'spotify:track:sp-1', fetcher: playOk })
     assert.equal(result.mode, 'spotify-sdk')
     assert.equal(result.pause, undefined)
     assert.equal(result.resume, undefined)

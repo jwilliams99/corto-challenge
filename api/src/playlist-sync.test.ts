@@ -373,57 +373,6 @@ test('playlist sync maps insufficient scope to a re-consent 403 and upstream fai
   assert.match((await failedSync.json()).error, /playlists/i)
 })
 
-test('demo mode playlist sync and browse are simulated with zero external calls', async () => {
-  let externalCalls = 0
-  const stack = setup({
-    handler: async (url) => {
-      externalCalls++
-      throw new Error('unexpected api fetch ' + url)
-    },
-  })
-  const demoResponse = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
-  assert.equal(demoResponse.status, 302)
-  const sessionCookie = readCookie(demoResponse, 'encore_session')!
-  assert.ok(sessionCookie)
-
-  const sync = await syncPlaylists(stack, sessionCookie)
-  assert.equal(sync.status, 200)
-  assert.deepEqual(await sync.json(), { synced: 2 })
-
-  const data = playlistsResponseSchema.parse(
-    await (await browsePlaylists(stack, sessionCookie)).json(),
-  )
-  assert.equal(data.usage, 'display_only')
-  assert.deepEqual(
-    data.playlists.map((playlist) => playlist.name),
-    ['Late Night Drive', 'Morning Commute'],
-  )
-  // Demo playlist tracks seed rooms through the same real-track contract.
-  const seeded = data.playlists[0].tracks[0]
-  assert.equal(seeded.title, 'Solar Echoes')
-  assert.equal(
-    roomTrackSchema.safeParse({
-      id: seeded.id,
-      provider: 'spotify',
-      uri: seeded.uri,
-      title: seeded.title,
-      artist: seeded.artist,
-      previewUrl: seeded.previewUrl ?? null,
-    }).success,
-    true,
-  )
-
-  const deleteAll = await stack.api(
-    makeRequest('/api/library/playlists', { method: 'DELETE', cookie: sessionCookie }),
-  )
-  assert.deepEqual(await deleteAll.json(), { deleted: 2 })
-  const after = playlistsResponseSchema.parse(
-    await (await browsePlaylists(stack, sessionCookie)).json(),
-  )
-  assert.deepEqual(after.playlists, [])
-  assert.equal(externalCalls, 0, 'demo mode must never call external providers')
-})
-
 test('playlist tracks seed rooms and queues through the real-track contract with attribution', async () => {
   const stack = setup({ handler: playlistHandler })
   const owner = await signIn(stack, 'seed-user')

@@ -65,7 +65,6 @@ let lastPlayUrl = ''
 let playRequests = 0
 const redCover = 'https://i.scdn.co/image/red'
 const nightCover = 'https://i.scdn.co/image/night'
-let demoTokenRefusals = 0
 const apiFetcher = async (input, init) => {
   const url = String(input)
   if (url.startsWith('https://api.spotify.com/v1/me/player/recently-played')) {
@@ -592,9 +591,6 @@ apiHandler = async (request) => {
     return new Response(null, { status: 302, headers: { location: target.toString() } })
   }
   const response = await encoreApi(request)
-  if (url.pathname === '/api/spotify/player-token' && response.status === 409) {
-    demoTokenRefusals += 1
-  }
   return response
 }
 
@@ -2015,66 +2011,21 @@ try {
   await restoredLogin.waitFor()
   assert.equal(await restoredLogin.count(), 1)
 
-  const demoContext = await browser.newContext({ viewport: { width: 1200, height: 900 } })
-  const demoPage = await demoContext.newPage()
-  await demoPage.goto(base + '/')
-  await demoPage.getByRole('button', { name: /Evaluator demo mode/ }).click()
-  await demoPage.getByRole('button', { name: 'Listening room', exact: true }).waitFor()
-  await demoPage.getByRole('button', { name: 'Account menu for Evaluator Demo' }).waitFor()
-  await demoPage.locator('nav').getByRole('button', { name: 'My music', exact: true }).click()
-  await demoPage.getByText('Solar Echoes').waitFor()
-  await demoPage.getByText('Connected as').getByText('evaluator-demo').waitFor()
-  await demoPage.getByText('AI sharing on').waitFor()
-  await demoPage.locator('.listen-list').getByText('Red Lights').waitFor()
-  await demoPage.getByRole('button', { name: 'Disable AI sharing' }).waitFor()
-  // Phase 8 MU2: evaluator demo surfaces posture, genre pills and verified patterns.
-  await demoPage.getByRole('heading', { name: 'Musical DNA' }).waitFor()
-  await demoPage.getByText(/Discovery posture:/).waitFor()
-  await demoPage
-    .locator('.dna-genre-pill')
-    .getByText(/indie dance/)
-    .waitFor()
-  await demoPage.locator('.dna-genre-pill').getByText(/house/).waitFor()
-  await demoPage
-    .getByText('Artist "The Afterhours" appears across 2 tracks in this sample.')
-    .waitFor()
-  await demoPage.getByRole('button', { name: 'Why?' }).first().click()
-  await demoPage
-    .locator('.dna-contributing-tracks')
-    .getByText(/Red Lights/)
-    .waitFor()
-
-  // MU0b: demo mode refuses player tokens honestly, never loads the SDK and labels
-  // its simulated playback correctly (zero external calls).
-  await demoPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
-  // Play with nothing on deck: the demo DJ picks from the sample playlist.
-  await demoPage.getByRole('button', { name: '▶ Play' }).click()
-  await demoPage.locator('.hero h1').getByText('Solar Echoes').waitFor()
-  await demoPage.getByText('Playing in Evaluator Demo Mode (Simulated Spotify Playback)').waitFor()
-  // MU0c: simulated demo playback is labelled honestly and is not controllable.
+  // There is no demo sign-in: Spotify is the only way in.
   assert.equal(
-    await demoPage.getByRole('button', { name: 'Ⅱ Pause' }).isDisabled(),
-    true,
-    'simulated demo playback must not pretend to be controllable',
-  )
-  await demoPage.getByRole('button', { name: '■ Stop' }).click()
-  await demoPage.getByRole('button', { name: '▶ Play' }).waitFor()
-  assert.ok(demoTokenRefusals >= 1, 'demo sessions must be refused player tokens honestly')
-  assert.equal(
-    await demoPage.evaluate(() => window.Spotify),
-    undefined,
-    'demo mode must never load the Web Playback SDK',
+    await deniedPage.getByRole('button', { name: /demo/i }).count(),
+    0,
+    'the sign-in page offers no demo mode',
   )
 
   console.log(
-    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, host and guest transport controls with actor-attributed telemetry, verified guest preview clips, honest preview degradation, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, evaluator demo mode, DJ cover suggestions, interactive room chat pane with mentions, typing indicator, action cards and socket-drop recovery',
+    'Browser checks passed: host/guest flow with real-track room entry, listening consent, model recommendation, announcements, profile & custom DJs, SDK device playback wiring, host and guest transport controls with actor-attributed telemetry, verified guest preview clips, honest preview degradation, insufficient-scope re-consent prompt, lifecycle cleanup, denied sign-in, no demo sign-in, DJ cover suggestions, interactive room chat pane with mentions, typing indicator, action cards and socket-drop recovery',
   )
   await Promise.all([
     hostContext.close(),
     guestContext.close(),
     deniedContext.close(),
     scopedContext.close(),
-    demoContext.close(),
   ])
 } finally {
   await browser.close()

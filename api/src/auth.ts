@@ -66,7 +66,7 @@ export function createAuth(options: {
   clock?: () => number
   accountRepo?: AccountRepository
   sessionRepo?: SessionRepository
-  /** Invoked after Spotify or demo account upsert so callers can seed defaults. */
+  /** Invoked after a Spotify account upsert so callers can seed defaults. */
   onAccountReady?: (account: Account) => Promise<void> | void
 }) {
   const {
@@ -172,27 +172,11 @@ export function createAuth(options: {
     if (path === '/api/auth/session' && request.method === 'GET') {
       const session = await readSession(request)
       // Data minimisation: the client-facing payload carries only id and name;
-      // spotifyId stays server-side for demo detection (issue #10)
+      // spotifyId stays server-side (issue #10)
       return json({
         authenticated: !!session,
         user: session ? { id: session.account.id, name: session.account.name } : null,
       })
-    }
-    if (path === '/api/auth/demo' && request.method === 'POST') {
-      const now = clock()
-      await sessionRepo.sweepExpired(now)
-      const account = await accountRepo.upsertBySpotifyId('demo-evaluator', 'Evaluator Demo')
-      await notifyAccountReady(account)
-      const key = randomBase64Url()
-      await sessionRepo.create(key, {
-        accountId: account.id,
-        expires: now + config().auth.sessionTtlMs,
-        access: 'demo-access-token',
-        refresh: 'demo-refresh-token',
-        tokenExpires: now + config().auth.sessionTtlMs,
-      })
-      const cookieHeader = sessionCookie(key, Math.floor(config().auth.sessionTtlMs / 1000))
-      return redirectResponse('/', [cookieHeader])
     }
     if (
       (path === '/api/auth/spotify/start' || path === '/api/auth/spotify/reconsent') &&

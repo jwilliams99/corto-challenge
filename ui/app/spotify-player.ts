@@ -132,8 +132,8 @@ function dispose(player: SdkPlayer) {
 }
 
 // Connects an in-browser Spotify Web Playback SDK device for the signed-in account.
-// The session-bound token endpoint is probed first: demo sessions and signed-out
-// browsers are refused there and never touch the SDK. Resolves null honestly when
+// The session-bound token endpoint is probed first: signed-out browsers are
+// refused there and never touch the SDK. Resolves null honestly when
 // no device can be established.
 export async function connectSpotifyPlayer(
   options: ConnectPlayerOptions = {},
@@ -277,17 +277,14 @@ export async function initiateTrackPlayback(options: PlaybackOptions): Promise<P
         ),
       })
       if (response.ok) {
-        const data = (await response.json().catch(() => ({}))) as { demo?: boolean }
         // MU0c: transport controls are wired from the connected SDK device.
-        // Simulated demo playback has no device and must not pretend to be
-        // controllable.
+        // Playback without a device must not pretend to be controllable.
         const device = activeHandle
         return {
           mode: 'spotify-sdk',
           playing: true,
-          // Full Spotify playback needs no status line; only limited or
-          // simulated playback is labelled.
-          label: data.demo ? 'Playing in Evaluator Demo Mode (Simulated Spotify Playback)' : '',
+          // Full Spotify playback needs no status line.
+          label: '',
           ...(device
             ? {
                 pause: () => device.pause(),

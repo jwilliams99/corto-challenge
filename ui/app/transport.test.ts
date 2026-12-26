@@ -121,7 +121,7 @@ test('togglePauseResume resumes paused audio and emits the resume event', async 
 
 test('togglePauseResume returns null without emitting when playback is not controllable', async () => {
   const emitted: string[] = []
-  // Simulated demo playback carries no device controls.
+  // Playback without a device carries no controls.
   assert.equal(await togglePauseResume(null, false, (kind) => emitted.push(kind)), null)
   assert.equal(await togglePauseResume({}, false, (kind) => emitted.push(kind)), null)
   assert.equal(

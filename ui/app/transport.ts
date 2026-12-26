@@ -42,8 +42,8 @@ export async function addRequest(
 }
 
 // The controls an active playback session exposes: the Web Playback SDK device
-// (host) or the verified preview element (guest and fallback tiers). Simulated
-// demo playback exposes none and must not pretend to be controllable.
+// (host) or the verified preview element (guest and fallback tiers). Playback
+// without a device exposes none and must not pretend to be controllable.
 export type TransportHandle = {
   pause?: () => Promise<void> | void
   resume?: () => Promise<void> | void
@@ -73,7 +73,7 @@ export async function emitPlaybackEvent(
 
 // Toggles between pause and resume. Returns the next paused state, or null when
 // the session is not controllable — controllability requires both controls, so
-// a partial handle (simulated demo playback) is never treated as controllable.
+// a partial handle is never treated as controllable.
 // A failed control call keeps the prior state and records nothing: a
 // manipulation that did not happen is never reported.
 export async function togglePauseResume(

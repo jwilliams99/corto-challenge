@@ -1049,12 +1049,6 @@ p.chat-text {
   font-weight: 800;
   font-size: 17px;
 }
-.signin-demo {
-  color: var(--muted);
-  text-decoration: underline;
-  text-underline-offset: 4px;
-  padding: 6px 2px;
-}
 .signin-wait {
   color: var(--muted);
 }

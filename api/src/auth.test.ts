@@ -464,30 +464,13 @@ test('start and callback sweep expired sessions from memory', async () => {
   assert.deepEqual(await sessionCheck.json(), { authenticated: false, user: null })
 })
 
-test('demo mode creates authenticated session on POST and rejects GET', async () => {
+test('there is no demo sign-in: /api/auth/demo creates no session', async () => {
   const auth = createAuth({
     clientId: 'client-1',
     redirectUri: base + '/api/auth/spotify/callback',
-    clock: () => 1000,
   })
-
-  const postDemo = await handle(auth, new Request(base + '/api/auth/demo', { method: 'POST' }))
-  assert.equal(postDemo.status, 302)
-  assert.equal(postDemo.headers.get('location'), '/')
-  const postCookie = cookies(postDemo, 'encore_session')
-  assert.ok(postCookie)
-
-  const postSession = await handle(
-    auth,
-    new Request(base + '/api/auth/session', { headers: { cookie: postCookie } }),
-  )
-  const postInfo = await postSession.json()
-  assert.equal(postInfo.authenticated, true)
-  assert.equal(postInfo.user.name, 'Evaluator Demo')
-
-  // GET /api/auth/demo must be rejected (not handled by demo auth endpoint)
-  const getDemo = await auth.handle(new Request(base + '/api/auth/demo', { method: 'GET' }))
-  assert.equal(getDemo, null, 'GET /api/auth/demo should not create a demo session')
+  const response = await auth.handle(new Request(base + '/api/auth/demo', { method: 'POST' }))
+  assert.equal(response, null, 'the auth handler does not answer /api/auth/demo')
 })
 
 test('start does not lock out sign-in after 200 requests (no DoS cap)', async () => {

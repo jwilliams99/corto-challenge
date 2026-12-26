@@ -64,8 +64,7 @@ function setup(
     if (url === 'https://api.spotify.com/v1/me') {
       const token = (new Headers(init?.headers).get('authorization') ?? '').replace(/^Bearer /, '')
       const code = token.replace(/^at-/, '')
-      const displayName = code === 'demo-name' ? 'Evaluator Demo' : `User ${code.toUpperCase()}`
-      return json({ id: `sp-${code}`, display_name: displayName })
+      return json({ id: `sp-${code}`, display_name: `User ${code.toUpperCase()}` })
     }
     throw new Error('unexpected auth fetch ' + url)
   }) as typeof fetch
@@ -353,91 +352,6 @@ async function connectListenBrainz(stack: Stack, cookie: string, shareForAi = tr
   assert.ok(callback.headers.getSetCookie().some((value) => value.startsWith('encore_mb_state=;')))
   return callback
 }
-
-test('evaluator demo mode provides curated listening history and connected AI sharing', async () => {
-  const stack = setup()
-  const demoResponse = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
-  assert.equal(demoResponse.status, 302)
-  assert.equal(demoResponse.headers.get('location'), '/')
-  const sessionCookie = readCookie(demoResponse, 'encore_session')!
-  assert.ok(sessionCookie)
-
-  const session = await (
-    await stack.api(makeRequest('/api/auth/session', { cookie: sessionCookie }))
-  ).json()
-  assert.equal(session.authenticated, true)
-  assert.equal(session.user.name, 'Evaluator Demo')
-
-  const connStatus = await (
-    await stack.api(makeRequest('/api/listening/connection', { cookie: sessionCookie }))
-  ).json()
-  assert.equal(connStatus.connected, true)
-  assert.equal(connStatus.provider, 'listenbrainz')
-  assert.equal(connStatus.shareForAi, true)
-
-  const spotifyRes = await stack.api(
-    makeRequest('/api/listening/spotify', { cookie: sessionCookie }),
-  )
-  assert.equal(spotifyRes.status, 200)
-  const spotifyData = await spotifyRes.json()
-  assert.equal(spotifyData.provider, 'spotify')
-  assert.equal(spotifyData.usage, 'display_only')
-  assert.ok(Array.isArray(spotifyData.items))
-  assert.ok(spotifyData.items.length > 0)
-
-  const lbRes = await stack.api(
-    makeRequest('/api/listening/listenbrainz', { cookie: sessionCookie }),
-  )
-  assert.equal(lbRes.status, 200)
-  const lbData = await lbRes.json()
-  assert.equal(lbData.provider, 'listenbrainz')
-  assert.equal(lbData.usage, 'ai_eligible')
-  assert.ok(Array.isArray(lbData.items))
-  assert.ok(lbData.items.length > 0)
-
-  // Disconnecting ListenBrainz removes connection and does not re-seed on subsequent requests
-  const delRes = await stack.api(
-    makeRequest('/api/listening/listenbrainz', { method: 'DELETE', cookie: sessionCookie }),
-  )
-  assert.equal(delRes.status, 200)
-  const afterDelStatus = await (
-    await stack.api(makeRequest('/api/listening/connection', { cookie: sessionCookie }))
-  ).json()
-  assert.equal(afterDelStatus.connected, false)
-  assert.equal(afterDelStatus.provider, null)
-})
-
-test('Spotify account named Evaluator Demo does not receive demo data without demo spotify_id', async () => {
-  const stack = setup()
-  const { sessionCookie, account } = await signIn(stack, 'demo-name')
-  assert.equal(account.name, 'Evaluator Demo')
-
-  const connStatus = await (
-    await stack.api(makeRequest('/api/listening/connection', { cookie: sessionCookie }))
-  ).json()
-  assert.equal(connStatus.connected, false)
-  assert.equal(connStatus.provider, null)
-
-  stack.setHandler(async (url) => {
-    if (url.startsWith('https://api.spotify.com/v1/me/player/recently-played')) {
-      return json({
-        items: [
-          {
-            played_at: '2026-03-15T10:00:00.000Z',
-            track: { id: 'real-1', name: 'Real Track', artists: [{ name: 'Real Artist' }] },
-          },
-        ],
-      })
-    }
-    throw new Error('unexpected URL ' + url)
-  })
-  const spotifyRes = await stack.api(
-    makeRequest('/api/listening/spotify', { cookie: sessionCookie }),
-  )
-  assert.equal(spotifyRes.status, 200)
-  const spotifyData = await spotifyRes.json()
-  assert.equal(spotifyData.items[0].title, 'Real Track')
-})
 
 test('listening history persists imported items and in-app play history with deletion controls', async () => {
   const stack = setup()
@@ -1922,22 +1836,6 @@ test('GET /api/spotify/player-token never leaks other accounts or refresh tokens
   assert.equal(body.includes(alice.account.id), false, 'account identifiers are not token data')
 })
 
-test('GET /api/spotify/player-token refuses demo sessions without outbound calls', async () => {
-  let outboundCalled = false
-  const stack = setup({
-    handler: async (url) => {
-      outboundCalled = true
-      throw new Error('unexpected outbound call: ' + url)
-    },
-  })
-  const demoRes = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
-  const demoCookie = readCookie(demoRes, 'encore_session')!
-  const res = await stack.api(makeRequest('/api/spotify/player-token', { cookie: demoCookie }))
-  assert.equal(res.status, 409)
-  assert.match((await res.json()).error, /Demo Mode/)
-  assert.equal(outboundCalled, false)
-})
-
 test('GET /api/spotify/player-token rate-limits per account per minute', async () => {
   const { PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE } = await import('@encore/contracts')
   const stack = setup()
@@ -2122,80 +2020,6 @@ test('POST /api/spotify/play targets the SDK device when deviceId is provided', 
   )
   assert.equal(res.status, 200)
   assert.equal(new URL(playUrl).searchParams.get('device_id'), 'sdk-device-1')
-})
-
-test('evaluator demo mode resolves and plays without calling real Spotify API', async () => {
-  let outboundCalled = false
-  const stack = setup({
-    handler: async (url) => {
-      outboundCalled = true
-      throw new Error('unexpected outbound call: ' + url)
-    },
-  })
-  const demoRes = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
-  const demoCookie = readCookie(demoRes, 'encore_session')!
-
-  const resolveRes = await stack.api(
-    makeRequest('/api/spotify/resolve', {
-      method: 'POST',
-      cookie: demoCookie,
-      body: { title: 'Solar Echoes', artist: 'Nigel Stanford' },
-    }),
-  )
-  assert.equal(resolveRes.status, 200)
-  const resolveData = await resolveRes.json()
-  assert.ok(resolveData.track)
-  assert.equal(resolveData.track.title, 'Solar Echoes')
-
-  const playRes = await stack.api(
-    makeRequest('/api/spotify/play', {
-      method: 'POST',
-      cookie: demoCookie,
-      body: { uri: 'spotify:track:demo-1' },
-    }),
-  )
-  assert.equal(playRes.status, 200)
-  const playData = await playRes.json()
-  assert.equal(playData.played, true)
-  assert.equal(outboundCalled, false)
-})
-
-test('the demo DJ chooses an opener from the sample playlist without calling Spotify', async () => {
-  let outboundCalled = false
-  const stack = setup({
-    handler: async (url) => {
-      outboundCalled = true
-      throw new Error('unexpected outbound call: ' + url)
-    },
-  })
-  const demoRes = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
-  const demoCookie = readCookie(demoRes, 'encore_session')!
-  const keys = await createRoom(stack, demoCookie)
-  const rotate = async () =>
-    (
-      await stack.api(
-        makeRequest('/api/party/rotation', {
-          method: 'POST',
-          cookie: demoCookie,
-          token: keys.guest,
-          body: { genre: 'house', offset: 0 },
-        }),
-      )
-    ).json()
-  const first = await rotate()
-  assert.equal(first.track.title, 'Solar Echoes')
-  const queued = await stack.api(
-    makeRequest('/api/party/requests', {
-      method: 'POST',
-      cookie: demoCookie,
-      token: keys.guest,
-      body: { track: first.track },
-    }),
-  )
-  assert.equal(queued.status, 200)
-  const second = await rotate()
-  assert.notEqual(second.track.id, first.track.id, 'a queued sample is not picked again')
-  assert.equal(outboundCalled, false)
 })
 
 test('active room persists across server restart and host authority is recovered on reload', async () => {
@@ -3035,33 +2859,6 @@ test('POST /api/insights returns verified Musical DNA when sharing is permitted'
   assert.ok(Array.isArray(body.dna.patterns))
   // Two distinct artists with one track each: descriptive summary only.
   assert.deepEqual(body.dna.patterns, [])
-})
-
-test('POST /api/insights returns simulated Musical DNA in evaluator demo mode', async () => {
-  const stack = setup()
-  const demoResponse = await stack.api(makeRequest('/api/auth/demo', { method: 'POST' }))
-  assert.equal(demoResponse.status, 302)
-  const sessionCookie = readCookie(demoResponse, 'encore_session')!
-  assert.ok(sessionCookie)
-
-  const response = await stack.api(
-    makeRequest('/api/insights', {
-      method: 'POST',
-      cookie: sessionCookie,
-      body: { kind: 'dna' },
-    }),
-  )
-  assert.equal(response.status, 200)
-  const body = await response.json()
-  assert.equal(body.status, 'ready')
-  assert.equal(body.origin, 'demo')
-  assert.equal(body.method, 'rules')
-  assert.ok(body.dna)
-  assert.ok(body.dna.totalTracks >= 2)
-  assert.ok(body.dna.uniqueArtists >= 2)
-  const kinds = body.dna.patterns.map((pattern: { kind: string }) => pattern.kind)
-  assert.ok(kinds.includes('repeated_artist'))
-  assert.ok(kinds.includes('genre_breadth'))
 })
 
 // Phase 8 MU3: unexpected track connection discovery.
