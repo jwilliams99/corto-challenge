@@ -32,4 +32,7 @@ Run `make deploy home` from a development checkout to build and start a pinned E
 
 ## Evidence
 
-Pending implementation and verification.
+- 2026-12-26: `bash -n` and ShellCheck passed for both deployment scripts.
+- 2026-12-26: `make -n deploy home` selected the home helper; an invalid deployment target showed the usage error; the dirty-checkout guard rejected local edits before contacting SSH.
+- 2026-12-26: `npm ci` and `npm run check` passed in the isolated worktree against the local PostgreSQL service; the suite reported 525 passing tests and a successful production build.
+- Live deployment with the new target, independent PR review, and merge remain pending.

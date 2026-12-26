@@ -12,7 +12,7 @@ BOLD    := \033[1m
 
 # Intercept positional service argument for multi-target commands
 # Examples: make up db, make down api, make restart ui, make logs db
-SUPPORTED_CMD_ARGS := up down restart build logs
+SUPPORTED_CMD_ARGS := up down restart build logs deploy
 ifeq ($(filter $(firstword $(MAKECMDGOALS)),$(SUPPORTED_CMD_ARGS)),$(firstword $(MAKECMDGOALS)))
   SERVICE_RAW := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
   ifneq ($(strip $(SERVICE_RAW)),)
@@ -31,7 +31,10 @@ endef
 
 TARGET_SERVICE := $(call resolve_compose_service,$(firstword $(SERVICE_RAW)))
 
-.PHONY: help up down restart build ps reset env clean db-shell db-status db-migrate db-rollback logs status app-shell check test e2e lint scan-secrets scan-duplication
+.PHONY: help up down restart build deploy ps reset env clean db-shell db-status db-migrate db-rollback logs status app-shell check test e2e lint scan-secrets scan-duplication
+
+HOME_DEPLOY_SSH ?= encore-home
+export HOME_DEPLOY_SSH
 
 ## check: Run Prettier, ESLint, TypeScript, duplication scan, unit tests, and production build
 check:
@@ -58,6 +61,7 @@ help:
 	@printf "    $(GREEN)%-16s$(RESET) Stop stack or service $(MAGENTA)(services: ui, api, db)$(RESET) $(DIM)[default: all]$(RESET)\n" "down [service]"
 	@printf "    $(GREEN)%-16s$(RESET) Restart stack or service $(MAGENTA)(services: ui, api, db)$(RESET) $(DIM)[default: all]$(RESET)\n" "restart [svc]"
 	@printf "    $(GREEN)%-16s$(RESET) Build container image $(MAGENTA)(services: api, ui)$(RESET) $(DIM)[default: all]$(RESET)\n" "build [service]"
+	@printf "    $(GREEN)%-16s$(RESET) Deploy a clean committed release to the configured home Docker host\n" "deploy home"
 	@printf "    $(GREEN)%-16s$(RESET) Display container status, ports, and health checks\n" "ps"
 	@printf "    $(GREEN)%-16s$(RESET) Full teardown $(DIM)(including database volumes)$(RESET) and fresh rebuild\n" "reset"
 	@printf "\n"
@@ -87,6 +91,7 @@ help:
 	@printf "    $(DIM)make restart api        # Restart only the Encore app$(RESET)\n"
 	@printf "    $(DIM)make logs api           # Stream logs only from Encore$(RESET)\n"
 	@printf "    $(DIM)make build              # Rebuild container images$(RESET)\n"
+	@printf "    $(DIM)make deploy home        # Deploy committed HEAD over SSH$(RESET)\n"
 	@printf "\n"
 
 ## env: Initialise .env from .env.example with secure generated tokens if unset
@@ -176,6 +181,14 @@ else
 	@printf "$(CYAN)Building Encore application image...$(RESET)\n"
 	@docker compose build encore
 	@printf "$(GREEN)✓ Encore image build complete$(RESET)\n"
+endif
+
+## deploy: Deploy committed HEAD to the home Docker host (make deploy home)
+deploy:
+ifeq ($(SERVICE_RAW),home)
+	@./scripts/deploy-home.sh
+else
+	@printf "$(YELLOW)Error: Expected 'make deploy home'.$(RESET)\n" && exit 2
 endif
 
 ## ps: Display container status, ports, and health checks
