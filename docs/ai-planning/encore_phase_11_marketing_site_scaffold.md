@@ -6,7 +6,7 @@ Approved date: 2026-12-26 Australia/Sydney (owner request to implement repositor
 
 ## Outcome
 
-Establish an independent, static marketing site for `hitsbyencore.com` in this monorepo, ready for a later design implementation and Cloudflare Pages deployment.
+Establish an independent, static marketing site for `hitsbyencore.com` and `www.hitsbyencore.com` in this monorepo, ready for Cloudflare Pages deployment.
 
 ## Scope
 
@@ -15,6 +15,7 @@ Establish an independent, static marketing site for `hitsbyencore.com` in this m
 - Implement the approved, people-led homepage composition with editorial typography, a warm hero photograph, a queue vignette and three product features.
 - Add a shared footer with About, Terms of Service, Privacy, Accessibility and Contact pages.
 - Add marketing-only GitHub Actions automation to publish the static output to Cloudflare Pages after site changes merge to `main`.
+- Use `hitsbyencore.com` as the canonical URL for both Pages custom domains.
 - Document the site build command and Cloudflare Pages output directory.
 
 ## Boundaries and risks
@@ -26,7 +27,7 @@ Establish an independent, static marketing site for `hitsbyencore.com` in this m
 - Advanced interactions are a later phase; this site is not a production launch.
 - Legal pages use conspicuously fictional sample operator and contact details at the owner's request. The owner accepted their temporary publication; replace them before relying on these pages as final legal and contact information.
 - Cloudflare Web Analytics is the only planned analytics tool. Do not embed a beacon without a project configuration or claim tracking is active before it is enabled.
-- Publishing uses scoped Cloudflare credentials from GitHub secrets. Project creation and apex-domain cutover are separate one-time setup steps; do not change the existing tunnel or legacy Terraform in this phase.
+- Publishing uses scoped Cloudflare credentials from GitHub secrets. Project creation and cutover of the apex and `www` custom domains are separate one-time setup steps; do not change the existing tunnel or legacy Terraform in this phase.
 - Coordinate merge order with branches that also change the root npm workspace files.
 
 ## Phase 11 · Static scaffold
@@ -50,4 +51,5 @@ Establish an independent, static marketing site for `hitsbyencore.com` in this m
 - 2026-12-26: The approved homepage was rendered at desktop and mobile widths. Browser navigation to every footer page and in-page section passed; no app link or mobile horizontal overflow was found. Built logo, favicon and hero assets matched their source bytes.
 - 2026-12-26: The marketing-only Pages workflow passed `actionlint`. Cloudflare credentials, project creation and domain cutover remain outstanding.
 - 2026-12-26: Owner explicitly directed automatic publication on site changes merged to `main` and accepted temporary publication of the visibly fictional legal details. The legal-content deployment guard was removed from scope.
+- 2026-12-26: Owner specified `hitsbyencore.com` and `www.hitsbyencore.com` as the marketing site's two public hostnames. The apex is canonical; both custom domains attach to the same Pages project.
 - Independent review and merge remain pending. Cloudflare Pages was not configured or deployed.
