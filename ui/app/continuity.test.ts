@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { trackCompletion, rotation } from './continuity.ts'
+import { DJ_TOP_UP_RETRY_MS, needsDjTopUp, trackCompletion, rotation } from './continuity.ts'
 
 test('only a natural SDK completion advances once, never a pause or another track', () => {
   const end = trackCompletion('uri')
@@ -32,4 +32,22 @@ test('the most specific matching genre wins, by whole words', () => {
   assert.equal(rotation('Thrash metal').genre, 'thrash metal')
   assert.equal(rotation('Electronic / Pop').genre, 'electronic')
   assert.equal(rotation('Emotional ballads').genre, 'dance', 'emo needs the whole word')
+})
+
+test('the DJ tops up whenever the host has the room open, until the queue holds its depth', () => {
+  const room = (requests: number, queueDepth?: number) => ({
+    requests: Array.from({ length: requests }, (_, i) => `sp-${i}`),
+    ...(queueDepth ? { queueDepth } : {}),
+  })
+  // Playing, paused, stopped or just reloaded: the state of playback is irrelevant.
+  assert.equal(needsDjTopUp(room(0), false), true)
+  assert.equal(needsDjTopUp(room(4), false), true)
+  assert.equal(needsDjTopUp(room(5), false), false, 'the default depth is five songs')
+  assert.equal(needsDjTopUp(room(6), false), false)
+  assert.equal(needsDjTopUp(room(2, 3), false), true)
+  assert.equal(needsDjTopUp(room(3, 3), false), false)
+  // Guests never ask the DJ for picks, and there is nothing to fill without a room.
+  assert.equal(needsDjTopUp(room(0), true), false)
+  assert.equal(needsDjTopUp(undefined, false), false)
+  assert.ok(DJ_TOP_UP_RETRY_MS > 0)
 })

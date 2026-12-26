@@ -23,7 +23,6 @@ import {
   DEFAULT_COVER_INTERVAL_MINUTES,
   type MusicalDna,
   type PlaybackEventKind,
-  DEFAULT_DJ_QUEUE_DEPTH,
   DJ_VOICE_DUCK_RATIO,
 } from '@encore/contracts'
 import {
@@ -46,7 +45,7 @@ import {
 } from './transport'
 import { cancelAnnouncement } from './announcements'
 import { playDjVoice, stopDjVoice } from './dj-voice'
-import { type RotationMemory, rotation } from './continuity'
+import { DJ_TOP_UP_RETRY_MS, type RotationMemory, needsDjTopUp, rotation } from './continuity'
 import { PLAYBACK_POLL_MS, trackObserver, transportLabel } from './completion'
 import { ChatPane } from './chat-pane'
 import { DEFAULT_HERO_TINT, sampleHeroTint } from './tint'
@@ -172,6 +171,7 @@ export default function Home() {
   const [connection, setConnection] = useState<ConnectionStatus>()
   const [heroTint, setHeroTint] = useState(DEFAULT_HERO_TINT)
   const [suggestionBusy, setSuggestionBusy] = useState(false)
+  const [topUpAttempt, setTopUpAttempt] = useState(0)
   const [mobilePane, setMobilePane] = useState<'chat' | 'queue'>('chat')
   const [accountOpen, setAccountOpen] = useState(false)
   const [spotifyRecent, setSpotifyRecent] = useState<ListeningResponse | null>(null)
@@ -539,29 +539,23 @@ export default function Home() {
     }
   }, [session, tab])
 
-  // Keep the DJ's songs queued: while playing, add one DJ pick at a time until
-  // the queue holds the server's queueDepth. Each pick changes the room
-  // revision, which runs this effect again for the next. The server queues
-  // people's requests ahead of DJ picks.
+  // Keep the DJ's songs queued: whenever the host has the room open (playing,
+  // paused, stopped or just reloaded), add one DJ pick at a time until the
+  // queue holds the server's queueDepth. Each pick changes the room revision,
+  // which runs this effect again for the next; a failed pick is retried after
+  // DJ_TOP_UP_RETRY_MS. The server queues people's requests ahead of DJ picks.
+  // Topping up never starts playback.
   useEffect(() => {
-    const session = playbackRef.current
-    if (
-      guest ||
-      !party ||
-      !playing ||
-      !session?.pause ||
-      party.requests.length >= (party.queueDepth ?? DEFAULT_DJ_QUEUE_DEPTH) ||
-      party.current !== lastPlayedTrackId.current
-    )
-      return
+    if (!party || !needsDjTopUp(party, guest)) return
     let cancelled = false
+    let retry: ReturnType<typeof setTimeout> | undefined
     const room = party
     setRotationStatus('Preparing the next song…')
     const active = () =>
-      !cancelled &&
-      playbackRef.current === session &&
-      partyRef.current?.revision === room.revision &&
-      partyRef.current.id === room.id
+      !cancelled && partyRef.current?.revision === room.revision && partyRef.current.id === room.id
+    const retryLater = () => {
+      retry = setTimeout(() => setTopUpAttempt((n) => n + 1), DJ_TOP_UP_RETRY_MS)
+    }
     const prepare = async () => {
       const pick = rotation(style, cursors.current.get(preferenceKey))
       const { track } = await call<{ track: RoomTrack | null }>('party/rotation', room.id, pick)
@@ -575,18 +569,23 @@ export default function Home() {
         if (active() && applyRoom(queued)) cursors.current.set(preferenceKey, pick)
         return
       }
-      if (active())
+      if (active()) {
         setRotationStatus(
           'No matching DJ pick was available. Ask the DJ in chat to keep music playing.',
         )
+        retryLater()
+      }
     }
     preparing.current = prepare().catch(() => {
-      if (active()) setRotationStatus('Could not prepare the next song. Check the queue.')
+      if (!active()) return
+      setRotationStatus('Could not prepare the next song. Check the queue.')
+      retryLater()
     })
     return () => {
       cancelled = true
+      if (retry) clearTimeout(retry)
     }
-  }, [guest, roomId, party?.revision, playing, style, preferenceKey])
+  }, [guest, roomId, party?.revision, style, preferenceKey, topUpAttempt])
 
   // Song packages: ask the server to prepare the next songs (and a due DJ
   // announcement with its voice) ahead of time. The server only generates

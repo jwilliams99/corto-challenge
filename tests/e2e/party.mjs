@@ -1436,6 +1436,9 @@ try {
   assert.deepEqual(guestOpens, [], 'revocation must not switch the guest to an owned room')
 
   // Without an opener, Play follows the queue but only the host can start it.
+  // The DJ now tops up any open room, so the mock DJ has nothing to offer here:
+  // these steps check the host's own queue.
+  rotationAvailable = false
   await hostPage.getByRole('button', { name: 'End party' }).click()
   const freshOpened = hostPage.waitForResponse(
     (res) => res.request().method() === 'PUT' && res.url() === `${base}/api/party`,

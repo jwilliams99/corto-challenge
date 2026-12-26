@@ -1,4 +1,16 @@
-import { rotationGenres, ROTATION_WINDOW } from '@encore/contracts'
+import { DEFAULT_DJ_QUEUE_DEPTH, rotationGenres, ROTATION_WINDOW } from '@encore/contracts'
+
+// The DJ keeps the queue topped up whenever the host has the room open,
+// whatever the state of playback; a failed pick is retried after this wait.
+export const DJ_TOP_UP_RETRY_MS = 30_000
+
+export function needsDjTopUp(
+  room: { requests: readonly string[]; queueDepth?: number } | undefined,
+  guest: boolean,
+): boolean {
+  if (guest || !room) return false
+  return room.requests.length < (room.queueDepth ?? DEFAULT_DJ_QUEUE_DEPTH)
+}
 type Genre = (typeof rotationGenres)[number]
 export type RotationMemory = { genre: Genre; offset: number }
 
