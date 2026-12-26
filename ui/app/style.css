@@ -151,6 +151,11 @@ small {
   color: var(--bg);
   font-weight: 800;
 }
+.play:disabled {
+  background: rgb(255 255 255 / 16%);
+  color: inherit;
+  opacity: 0.75;
+}
 .pill {
   background: var(--panel-2);
   color: var(--cream);
@@ -1053,6 +1058,9 @@ nav button.soon:first-of-type {
   font-weight: 700;
   background: var(--panel-2);
 }
+.dj-style-tag {
+  background: var(--panel);
+}
 .badge {
   background: var(--violet);
   color: #fff;
@@ -1316,6 +1324,7 @@ nav button.soon:first-of-type {
   }
   .room[data-pane='chat'] .queue,
   .room[data-pane='chat'] .dj,
+  .room[data-pane='chat'] .end-party,
   .room[data-pane='queue'] .chat-pane {
     display: none;
   }
