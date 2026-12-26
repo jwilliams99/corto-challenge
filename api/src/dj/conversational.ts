@@ -313,7 +313,10 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
         return { text: 'Spotify lookup failed. Please retry with the title and artist.' }
       }
       return {
-        text: 'I couldn’t confirm that recording on Spotify. Can you check the title, artist and version?',
+        text: notFoundTemplate(
+          { kind: 'song', title: request.data.title, artist: request.data.artist },
+          input.message.id,
+        ),
       }
     }
 
@@ -441,10 +444,8 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
           }
         } else {
           // The reply may claim the unconfirmed song is playing, so it is not
-          // posted; say which song could not be found instead.
-          return {
-            text: `I couldn’t find ${title} by ${artist} on Spotify. Can you give me the exact title, artist and version?`,
-          }
+          // posted; the DJ says, in character, that it can't find it.
+          return { text: await notFoundReply(input, { kind: 'song', title, artist }) }
         }
       } else if (modelOutput.adaptation?.type === 'cover_lookup') {
         return await answerCoverQuestion(input, modelOutput.adaptation.artist)
@@ -627,6 +628,67 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
     }
   }
 
+  /**
+   * The DJ, in character, telling the listener it can't find a song or an
+   * artist's covers on Spotify at the moment. A reply that claims anything is
+   * playing or queued is never posted; varied templates cover the rest.
+   */
+  const notFoundReply = async (input: ConversationalDjInput, miss: Miss): Promise<string> => {
+    const template = notFoundTemplate(miss, input.message.id)
+    if (!openRouter.apiKey || !openRouter.model) return template
+    const { systemPrompt, userContext } = composeLayeredPrompt({
+      operatorPrompt,
+      djStyle: input.djStyle,
+      djPrompt: input.djPrompt,
+      outputContract: '{"reply": "<one or two short in-character sentences>"}',
+    })
+    const payload = {
+      userContext,
+      task: [
+        `In character, tell ${input.message.senderName} conversationally that you can't find`,
+        miss.kind === 'covers'
+          ? `any covers by ${miss.artist} on Spotify at the moment.`
+          : `${miss.title} by ${miss.artist} on Spotify at the moment.`,
+        'Invite them to try another title or artist.',
+        'Do not say that anything is playing, queued or coming up, and do not name other songs.',
+        'One or two short sentences, no bracketed cues.',
+      ].join(' '),
+      miss,
+      userMessage: input.message.text,
+    }
+    try {
+      const response = await fetcher('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${openRouter.apiKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: openRouter.model,
+          temperature: 0.9,
+          max_tokens: 150,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: JSON.stringify(payload) },
+          ],
+        }),
+        signal: AbortSignal.timeout(openRouter.timeoutMs ?? config().dj.openRouterTimeoutMs),
+      })
+      if (!response.ok) return template
+      const data = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string } }>
+      }
+      const content = data.choices?.[0]?.message?.content
+      if (!content) return template
+      const parsed = notFoundOutputSchema.safeParse(parseJsonContent(content))
+      if (!parsed.success) return template
+      const reply = chatSafe(sanitizeDjOutput(parsed.data.reply, operatorPrompt))
+      return reply && !CLAIMS_PLAYBACK.test(reply) ? reply : template
+    } catch {
+      return template
+    }
+  }
+
   /** A checked answer to "what covers has this artist recorded?". */
   const answerCoverQuestion = async (
     input: ConversationalDjInput,
@@ -652,9 +714,7 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
       if (found && !finds.some((entry) => entry.track.id === found.track.id)) finds.push(found)
     }
     if (finds.length === 0) {
-      return {
-        text: `I couldn’t confirm any covers by ${artist} on Spotify, so I won’t guess. If you know one, ask me to play it by title and artist.`,
-      }
+      return { text: await notFoundReply(input, { kind: 'covers', artist }) }
     }
     const listed = finds
       .map((find) => {
@@ -683,6 +743,45 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
     commentary,
     coverIdeas,
   }
+}
+
+type Miss = { kind: 'song'; title: string; artist: string } | { kind: 'covers'; artist: string }
+
+// A plain reply only: anything carrying an adaptation is not a not-found line.
+const notFoundOutputSchema = z.object({ reply: z.string().trim().min(1).max(400) }).strict()
+const CLAIMS_PLAYBACK =
+  /\b(now playing|playing now|i'?ve queued|queued (it|up|that)|added (it |that )?to the queue|coming up next|up next)\b/i
+const chatSafe = (text: string) =>
+  text
+    .replace(/\[[a-z][a-z -]{0,24}\]/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 400)
+
+const NOT_FOUND_SONG = [
+  (title: string, artist: string) =>
+    `No luck finding ${title} by ${artist} on Spotify right now. Got another title I can try?`,
+  (title: string, artist: string) =>
+    `I've dug through the crates and ${title} by ${artist} isn't turning up on Spotify at the moment. Want to try a different version?`,
+  (title: string, artist: string) =>
+    `Spotify's coming up empty for ${title} by ${artist} just now. Any chance you've got the exact title?`,
+]
+const NOT_FOUND_COVERS = [
+  (artist: string) =>
+    `I've had a dig and can't find any covers by ${artist} on Spotify at the moment. Know one I should look for?`,
+  (artist: string) =>
+    `Nothing's turning up for ${artist} covers on Spotify right now. If you know one, tell me the title!`,
+  (artist: string) =>
+    `Came up empty hunting for ${artist} covers on Spotify just now. Got a title in mind?`,
+]
+
+/** A conversational "can't find it" line, varied by `seed` (the message id). */
+export function notFoundTemplate(miss: Miss, seed: string): string {
+  let hash = 0
+  for (const char of seed) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
+  return miss.kind === 'covers'
+    ? NOT_FOUND_COVERS[hash % NOT_FOUND_COVERS.length](miss.artist)
+    : NOT_FOUND_SONG[hash % NOT_FOUND_SONG.length](miss.title, miss.artist)
 }
 
 const MAX_COVER_IDEAS = 5

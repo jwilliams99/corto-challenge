@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { RoomTrack } from '@encore/contracts'
 import { resetConfigForTesting, setConfigForTesting } from '../config/index.ts'
-import { createConversationalDjEngine } from './conversational.ts'
+import { createConversationalDjEngine, notFoundTemplate } from './conversational.ts'
 import {
   coverIntervalFor,
   createCoverScout,
@@ -286,11 +286,17 @@ const chat = (text: string) => ({
   roomOwnerId: 'owner',
 })
 
-// A model that answers chat with `chatReply` and cover lists with `covers`.
-const modelFetcher = (chatReply: unknown, covers: unknown) =>
+// A model that answers chat with `chatReply`, cover lists with `covers` and
+// "can't find it" lines with `notFound`.
+const modelFetcher = (chatReply: unknown, covers: unknown, notFound: unknown = chatReply) =>
   (async (_url: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> }
-    const content = body.messages[0].content.includes('"covers"') ? covers : chatReply
+    const [system, user] = body.messages.map((message) => message.content)
+    const content = user.includes('"miss"')
+      ? notFound
+      : system.includes('"covers"')
+        ? covers
+        : chatReply
     return Response.json({ choices: [{ message: { content: JSON.stringify(content) } }] })
   }) as typeof fetch
 
@@ -320,36 +326,62 @@ test('asking the DJ about an artist’s covers lists the ones Spotify confirms, 
   })
 })
 
-test('a cover question with nothing confirmed says so plainly instead of guessing', async () => {
+test('a cover question with nothing confirmed gets an in-character reply, never a guess', async () => {
   const engine = createConversationalDjEngine({
     openRouter: { apiKey: 'test', model: 'mock' },
     fetcher: modelFetcher(
       { reply: 'Hmm!', adaptation: { type: 'cover_lookup', artist: 'Slipknot' } },
       { covers: [{ title: 'Imaginary Cover', originalArtist: 'Someone Else' }] },
+      { reply: 'Crates are bare for Slipknot covers tonight! Got one in mind?' },
     ),
     resolveTrack: finder,
   })
   const reply = await engine.handleMessage(chat('have slipknot recored ay covers?'))
-  assert.match(reply?.text ?? '', /couldn’t confirm any covers by Slipknot on Spotify/)
+  assert.equal(reply?.text, 'Crates are bare for Slipknot covers tonight! Got one in mind?')
   assert.equal(reply?.actionCard, undefined)
 })
 
-test('a suggested song Spotify can’t confirm is named in the clarification, never claimed', async () => {
+test('a not-found reply that claims something is playing falls back to a conversational line', async () => {
+  const engine = createConversationalDjEngine({
+    openRouter: { apiKey: 'test', model: 'mock' },
+    fetcher: modelFetcher(
+      { reply: 'Hmm!', adaptation: { type: 'cover_lookup', artist: 'Slipknot' } },
+      { covers: [] },
+      { reply: 'Now playing Duality instead!' },
+    ),
+    resolveTrack: finder,
+  })
+  const reply = await engine.handleMessage(chat('any slipknot covers?'))
+  assert.equal(reply?.text, notFoundTemplate({ kind: 'covers', artist: 'Slipknot' }, 'm1'))
+})
+
+test('not-found lines vary, name the artist and never claim playback', () => {
+  const lines = new Set<string>()
+  for (const seed of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']) {
+    const covers = notFoundTemplate({ kind: 'covers', artist: 'Slipknot' }, seed)
+    const song = notFoundTemplate({ kind: 'song', title: 'Duality', artist: 'Slipknot' }, seed)
+    assert.match(covers, /Slipknot/)
+    assert.match(song, /Duality by Slipknot/)
+    assert.doesNotMatch(covers + song, /playing|queued/i)
+    lines.add(covers)
+  }
+  assert.ok(lines.size > 1, 'the DJ does not repeat one stock line')
+})
+
+test('a suggested song Spotify can’t confirm is never claimed; the DJ says it can’t find it', async () => {
   const engine = createConversationalDjEngine({
     openRouter: { apiKey: 'test', model: 'mock' },
     fetcher: modelFetcher(
       {
-        reply: 'Slipknot mostly play their own material, but try this one.',
+        reply: 'Playing Nowhere Song now!',
         adaptation: { type: 'queue_suggestion', title: 'Nowhere Song', artist: 'Slipknot' },
       },
       { covers: [] },
+      { reply: 'Can’t track down Nowhere Song by Slipknot right now. Another title?' },
     ),
     resolveTrack: async () => null,
   })
   const reply = await engine.handleMessage(chat('anything like slipknot?'))
-  assert.equal(
-    reply?.text,
-    'I couldn’t find Nowhere Song by Slipknot on Spotify. Can you give me the exact title, artist and version?',
-  )
+  assert.equal(reply?.text, 'Can’t track down Nowhere Song by Slipknot right now. Another title?')
   assert.equal(reply?.actionCard, undefined)
 })
