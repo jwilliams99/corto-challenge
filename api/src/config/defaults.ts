@@ -13,7 +13,6 @@ import {
   MAX_PENDING_OAUTH_STATES,
   MAX_TOTAL_ACTIVE_ROOMS,
   OPENROUTER_TIMEOUT_MS,
-  PARTY_SHARING_TTL_MS,
   PENDING_RECOMMENDATION_TTL_MS,
   PLAYBACK_EVENT_RETENTION_MS,
   PLAYER_TOKEN_RATE_LIMIT_PER_MINUTE,
@@ -53,7 +52,6 @@ export function defaultConfig(): EncoreConfig {
       invitationTtlMs: INVITATION_TTL_MS,
       maxTotalActive: MAX_TOTAL_ACTIVE_ROOMS,
       pendingRecommendationTtlMs: PENDING_RECOMMENDATION_TTL_MS,
-      partySharingTtlMs: PARTY_SHARING_TTL_MS,
     },
     chat: {
       presenceGraceMs: PRESENCE_SETTLE_GRACE_MS,

@@ -3931,155 +3931,21 @@ test('the retired connection insight and cross-participant endpoint are gone', a
   assert.equal(party.status, 404)
 })
 
-test('POST /api/party/sharing lets joined members opt in and rejects non-members', async () => {
-  const stack = setup({ handler: listeningHandler('ok') })
-  const host = await signIn(stack, 'share-host')
-  const guest = await signIn(stack, 'share-guest')
-  const outsider = await signIn(stack, 'share-outsider')
-  const room = await createRoom(stack, host.sessionCookie)
-
-  // Guest must join before sharing.
-  await stack.api(makeRequest('/api/party', { cookie: guest.sessionCookie, token: room.guest }))
-
-  const guestShare = await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: guest.sessionCookie,
-      token: room.guest,
-      body: { optedIn: true, itemKeys: ['lb-1'] },
-    }),
-  )
-  assert.equal(guestShare.status, 200)
-  const grant = await guestShare.json()
-  assert.equal(grant.optedIn, true)
-  assert.deepEqual(grant.itemKeys, ['lb-1'])
-  assert.equal(grant.accountId, guest.account.id)
-
-  const invalid = await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: guest.sessionCookie,
-      token: room.guest,
-      body: { optedIn: 'yes' },
-    }),
-  )
-  assert.equal(invalid.status, 400)
-
-  const outsiderShare = await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: outsider.sessionCookie,
-      body: { optedIn: true },
-    }),
-  )
-  assert.equal(outsiderShare.status, 404)
-})
-
-test('POST /api/party/consensus ranks shared taste without mutating the queue', async () => {
-  const stack = setup({ handler: listeningHandler('ok') })
-  const host = await signIn(stack, 'consensus-host')
-  const guest = await signIn(stack, 'consensus-guest')
-  const silent = await signIn(stack, 'consensus-silent')
-  // Seed room with current red + a night candidate that shares Afterhours credit.
-  const room = await createRoom(stack, host.sessionCookie, {
-    dj: 'Roxy',
-    current: realTrack(),
-  })
-  await stack.api(
-    makeRequest('/api/party/requests', {
-      method: 'POST',
-      cookie: host.sessionCookie,
-      token: room.guest,
-      body: {
-        track: realTrack({
-          id: 'sp-night-1',
-          uri: 'spotify:track:spnight1',
-          title: 'Two Past Midnight',
-          artist: 'The Afterhours',
-          genre: 'house',
-        }),
-      },
-    }),
-  )
-
-  await stack.api(makeRequest('/api/party', { cookie: guest.sessionCookie, token: room.guest }))
-  await stack.api(makeRequest('/api/party', { cookie: silent.sessionCookie, token: room.guest }))
-
-  await connectListenBrainz(stack, host.sessionCookie, true)
-  await connectListenBrainz(stack, guest.sessionCookie, true)
-  await connectListenBrainz(stack, silent.sessionCookie, true)
-
-  await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: host.sessionCookie,
-      token: room.guest,
-      body: { optedIn: true },
-    }),
-  )
-  await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: guest.sessionCookie,
-      token: room.guest,
-      body: { optedIn: true },
-    }),
-  )
-  // Silent guest refuses room sharing despite ListenBrainz consent.
-  await stack.api(
-    makeRequest('/api/party/sharing', {
-      method: 'POST',
-      cookie: silent.sessionCookie,
-      token: room.guest,
-      body: { optedIn: false },
-    }),
-  )
-
-  const before = await (
-    await stack.api(makeRequest('/api/party', { cookie: host.sessionCookie, token: room.guest }))
-  ).json()
-
-  const consensusRes = await stack.api(
-    makeRequest('/api/party/consensus', {
-      method: 'POST',
-      cookie: host.sessionCookie,
-      token: room.guest,
-      body: {},
-    }),
-  )
-  assert.equal(consensusRes.status, 200)
-  const consensus = await consensusRes.json()
-  assert.equal(consensus.status, 'ready')
-  assert.equal(consensus.consensusTrack?.id, 'sp-night-1')
-  assert.equal(consensus.rankedCandidates[0]?.votes, 2)
-  assert.equal(consensus.activeContributorsCount, 2)
-  const rotate = await stack.api(
-    makeRequest('/api/party/invitations', { method: 'POST', cookie: host.sessionCookie, body: {} }),
-  )
-  const { token } = await rotate.json()
-  await stack.api(makeRequest('/api/party', { cookie: guest.sessionCookie, token }))
-  const contributors = async (cookie: string) => {
+test('the retired room sharing and consensus endpoints are gone', async () => {
+  const stack = setup()
+  const host = await signIn(stack, 'retired-host')
+  const keys = await createRoom(stack, host.sessionCookie)
+  for (const path of ['/api/party/sharing', '/api/party/consensus']) {
     const response = await stack.api(
-      makeRequest('/api/party/consensus', { method: 'POST', cookie, body: {} }),
+      makeRequest(path, {
+        method: 'POST',
+        cookie: host.sessionCookie,
+        token: keys.guest,
+        body: { optedIn: true },
+      }),
     )
-    assert.equal(response.status, 200)
-    return (await response.json()).activeContributorsCount
+    assert.equal(response.status, 404, path)
   }
-  assert.equal(await contributors(host.sessionCookie), 1, 'a new invitation needs new consent')
-  stack.advance(4 * 60 * 60 * 1000)
-  const renewed = await signIn(stack, 'consensus-host')
-  assert.equal(await contributors(renewed.sessionCookie), 0, 'old room consent must expire')
-  assert.deepEqual(consensus.rankedCandidates[0]?.contributorLabels, ['Guest 1', 'Guest 2'])
-  assert.ok(!JSON.stringify(consensus).includes(host.account.id))
-  assert.ok(!JSON.stringify(consensus).includes(guest.account.id))
-  assert.ok(!JSON.stringify(consensus).includes(silent.account.id))
-
-  const after = await (
-    await stack.api(makeRequest('/api/party', { cookie: renewed.sessionCookie }))
-  ).json()
-  assert.equal(after.current, before.current)
-  assert.deepEqual(after.requests, before.requests)
-  assert.equal(after.revision, before.revision)
 })
 
 test('host-only rotation resolves by genre, excluding current, without sending user or room metadata', async () => {

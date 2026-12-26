@@ -33,8 +33,6 @@ import {
   resolveTrackInputSchema,
   playSpotifyInputSchema,
   playerTokenResponseSchema,
-  partySharingInputSchema,
-  roomConsensusSchema,
   type Evidence,
   type MusicalDna,
   type PlaybackActorClass,
@@ -58,7 +56,6 @@ import {
 import { extractFacts, verifyClaims } from './insights/verifier.ts'
 import { renderVerifiedReason } from './insights/renderer.ts'
 import { computeMusicalDna } from './insights/dna.ts'
-import { rankConsensusCandidates, type ConsensusContributor } from './insights/room-consensus.ts'
 import { createMetaBrainz, type MetaBrainzOptions } from './musicbrainz.ts'
 import {
   isPlayableRoomTrack,
@@ -137,7 +134,6 @@ export { ensureInitialCustomDj, INITIAL_CUSTOM_DJ }
 
 type ListeningConnection = { username: string; shareForAi: boolean }
 // Process-local and limited to one admission, even if the room lasts for years.
-type PartySharingGrant = { accessId: string; expires: number; itemKeys?: string[] }
 // Per-account minute bucket for the player-token exchange (MU0b); buckets from
 // elapsed minutes are pruned on use (#162).
 export type PlayerTokenBucket = { minute: number; count: number }
@@ -360,9 +356,7 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     options.chatMessageRepo ?? new InMemoryChatMessageRepository(roomRepo, invitationRepo)
   const listeningEventRepo = options.listeningEventRepo ?? new InMemoryListeningEventRepository()
   const listening = new Map<string, ListeningConnection>()
-  const partySharing = new Map<string, PartySharingGrant>()
   const initializedDemoAccounts = new Set<string>()
-  const partySharingKey = (roomId: string, accountId: string) => `${roomId}:${accountId}`
   // Accounts already considered for first-time custom DJ seeding. Prevents
   // re-seeding after the user intentionally deletes every custom DJ.
   const initialDjSeededAccounts = new Set<string>()
@@ -1075,7 +1069,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
     if (req.method === 'POST' && !isJson(req)) return error(415, 'Send JSON')
     const now = clock()
     prunePendingStates(pendingRecommendations, now, config().rooms.maxTotalActive)
-    prunePendingStates(partySharing, now, partySharing.size)
     if (path === '/api/party' && (req.method === 'PUT' || req.method === 'POST')) {
       const reuseLatest = req.method === 'PUT'
       if (
@@ -1203,9 +1196,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
       // Room-scoped chat purge on party close (privacy invariant).
       await chatMessageRepo.deleteByRoom(room.id)
       pendingRecommendations.delete(room.id)
-      for (const key of partySharing.keys()) {
-        if (key.startsWith(`${room.id}:`)) partySharing.delete(key)
-      }
       await roomRepo.delete(room.id)
       return Response.json({ closed: true })
     }
@@ -1755,103 +1745,6 @@ export function createApi(auth: Auth, options: ApiOptions = {}) {
         return respondRecommendation(room.id, staleFallback, now)
       }
       return respondRecommendation(room.id, recommendation, now)
-    }
-    // Phase 8 MU7: per-room session sharing grant. Joined members opt in to
-    // share selected listening items with the room DJ for consensus scoring.
-    if (path === '/api/party/sharing' && req.method === 'POST') {
-      const parsed = partySharingInputSchema.safeParse(await readJson(req))
-      if (!parsed.success) return error(400, 'Invalid party sharing input')
-      const key = partySharingKey(room.id, account.id)
-      if (parsed.data.optedIn) {
-        const accessId = await roomAccessId(room, account.id, invitationRepo, now)
-        if (!accessId) return missing()
-        partySharing.set(key, {
-          accessId,
-          expires: now + config().rooms.partySharingTtlMs,
-          itemKeys: parsed.data.itemKeys,
-        })
-      } else {
-        partySharing.delete(key)
-      }
-      return Response.json({ roomId: room.id, accountId: account.id, ...parsed.data })
-    }
-    // Phase 8 MU7: multi-participant consensus discovery. Does not mutate the
-    // queue; host confirmation via POST /api/party/current remains authoritative.
-    if (path === '/api/party/consensus' && req.method === 'POST') {
-      const members = await invitationRepo.findMembershipsByRoom(room.id, now)
-      const roomRecords = await roomTrackRepo.findByRoom(room.id)
-      const currentRecord = roomRecords.find((record) => record.id === room.currentTrack)
-      const currentTrack = currentRecord ? toRoomTrack(currentRecord) : undefined
-      const activeMuted = await mutedTrackRepo.findActiveMuted(room.ownerId, now)
-      const mutedTrackIds = new Set(activeMuted.map((m) => m.trackId))
-      const candidatePool = roomRecords.map(toRoomTrack)
-
-      const contributors: ConsensusContributor[] = []
-      for (const member of members) {
-        const grant = partySharing.get(partySharingKey(room.id, member.accountId))
-        if (!grant || grant.accessId !== (member.invitationId ?? 'host')) continue
-        const connection = listening.get(member.accountId)
-        if (!connection || !connection.shareForAi) continue
-
-        let evidence: Evidence[] = []
-        try {
-          if (connection.username === 'evaluator-demo') {
-            evidence = demoListenbrainzRecent.map((item) => ({
-              ...item,
-              source: 'listenbrainz' as const,
-            }))
-          } else {
-            evidence = (await listenbrainzRecent(connection.username, fetcher)).map((item) => ({
-              ...item,
-              source: 'listenbrainz' as const,
-            }))
-          }
-        } catch {
-          evidence = []
-        }
-        if (grant.itemKeys && grant.itemKeys.length > 0) {
-          const allowed = new Set(grant.itemKeys)
-          evidence = evidence.filter((item) => allowed.has(item.id))
-        }
-        if (evidence.length === 0) continue
-
-        // Prefer room-scoped playback/request events; fall back to account plays.
-        let lastRepresentedMs = 0
-        try {
-          const events = await playbackEventRepo.findByAccount(member.accountId, 50)
-          for (const event of events) {
-            if (event.roomId !== room.id) continue
-            const ts = Date.parse(event.createdAt)
-            if (Number.isFinite(ts) && ts > lastRepresentedMs) lastRepresentedMs = ts
-          }
-          if (lastRepresentedMs === 0) {
-            const plays = await trackPlayRepo.findByAccount(member.accountId, 1)
-            const playedAt = plays[0]?.playedAt
-            if (playedAt) {
-              const ts = Date.parse(playedAt)
-              if (Number.isFinite(ts)) lastRepresentedMs = ts
-            }
-          }
-        } catch {
-          lastRepresentedMs = 0
-        }
-
-        contributors.push({
-          accountId: member.accountId,
-          evidence,
-          optedIn: true,
-          lastRepresentedMs,
-        })
-      }
-
-      const consensus = rankConsensusCandidates(
-        room.id,
-        candidatePool,
-        contributors,
-        currentTrack,
-        { mutedTrackIds },
-      )
-      return Response.json(roomConsensusSchema.parse(consensus))
     }
     return missing()
   }

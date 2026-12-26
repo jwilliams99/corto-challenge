@@ -285,9 +285,9 @@ export async function initiateTrackPlayback(options: PlaybackOptions): Promise<P
         return {
           mode: 'spotify-sdk',
           playing: true,
-          label: data.demo
-            ? 'Playing in Evaluator Demo Mode (Simulated Spotify Playback)'
-            : 'Playing via Spotify Web Playback (Premium)',
+          // Full Spotify playback needs no status line; only limited or
+          // simulated playback is labelled.
+          label: data.demo ? 'Playing in Evaluator Demo Mode (Simulated Spotify Playback)' : '',
           ...(device
             ? {
                 pause: () => device.pause(),

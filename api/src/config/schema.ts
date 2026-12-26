@@ -94,7 +94,6 @@ export const configSchema = z
         invitationTtlMs: positiveInt,
         maxTotalActive: positiveInt,
         pendingRecommendationTtlMs: positiveInt,
-        partySharingTtlMs: positiveInt,
       })
       .strict(),
     chat: z

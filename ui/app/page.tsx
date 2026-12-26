@@ -23,7 +23,6 @@ import {
   DEFAULT_COVER_INTERVAL_MINUTES,
   type MusicalDna,
   type PlaybackEventKind,
-  type RoomConsensus,
   DEFAULT_DJ_QUEUE_DEPTH,
   DJ_VOICE_DUCK_RATIO,
 } from '@encore/contracts'
@@ -177,11 +176,6 @@ export default function Home() {
   const [busy, wait] = useState(false)
   const [recommendation, setRecommendation] = useState<Recommendation>()
   const [recommendBusy, setRecommendBusy] = useState(false)
-  const [roomShareOptIn, setRoomShareOptIn] = useState(false)
-  const [roomShareBusy, setRoomShareBusy] = useState(false)
-  const [consensus, setConsensus] = useState<RoomConsensus | null>(null)
-  const [consensusBusy, setConsensusBusy] = useState(false)
-  const [consensusDismissed, setConsensusDismissed] = useState(false)
   const [connection, setConnection] = useState<ConnectionStatus>()
   const [spotifyRecent, setSpotifyRecent] = useState<ListeningResponse | null>(null)
   const [spotifyError, setSpotifyError] = useState('')
@@ -280,7 +274,6 @@ export default function Home() {
     if (!current || current.id !== room.id || current.revision > room.revision) return false
     if (current.dj !== room.dj || current.current !== room.current) {
       setRecommendation(undefined)
-      setConsensus(null)
     }
     partyRef.current = room
     update(room)
@@ -990,9 +983,6 @@ export default function Home() {
     setRecommendation(undefined)
     setSdkArt(undefined)
     setFailedArt(undefined)
-    setConsensus(null)
-    setRoomShareOptIn(false)
-    setConsensusDismissed(false)
     setRequestTitle('')
     setRequestArtist('')
     tell('')
@@ -1148,59 +1138,6 @@ export default function Home() {
     }
   }
 
-  async function toggleRoomSharing() {
-    if (!roomId) return
-    const next = !roomShareOptIn
-    setRoomShareOptIn(next)
-    setRoomShareBusy(true)
-    try {
-      await call('party/sharing', roomId, { optedIn: next })
-      tell(
-        next
-          ? 'Sharing your taste with the room DJ for this session.'
-          : 'Stopped sharing your taste with the room DJ.',
-      )
-    } catch {
-      setRoomShareOptIn(!next)
-      tell('Could not update room sharing.')
-    } finally {
-      setRoomShareBusy(false)
-    }
-  }
-
-  async function readRoomConsensus() {
-    if (!party || guest) return
-    setConsensusBusy(true)
-    setConsensusDismissed(false)
-    try {
-      const result = await call<RoomConsensus>('party/consensus', party.id, {})
-      if (
-        partyRef.current?.id !== party.id ||
-        partyRef.current.dj !== party.dj ||
-        partyRef.current.current !== party.current
-      )
-        return
-      setConsensus(result)
-      if (result.status === 'ready') {
-        tell('Group consensus pick is ready.')
-      } else if (result.status === 'insufficient_contributors') {
-        tell('Need at least two consenting contributors to read the room.')
-      } else {
-        tell('No common ground found among consenting contributors.')
-      }
-    } catch (err: unknown) {
-      tell((err as Error).message || 'Could not read the room.')
-    } finally {
-      setConsensusBusy(false)
-    }
-  }
-
-  async function queueConsensusTrack() {
-    const track = consensus?.consensusTrack
-    if (!track || !(await change(track))) return
-    setConsensus(null)
-    tell(`Queued consensus pick: ${track.title}.`)
-  }
   async function refreshListenbrainz() {
     try {
       setListenbrainzError('')
@@ -2138,69 +2075,11 @@ export default function Home() {
                       ))}
                 </div>
               )}
-              <div className="room-share">
-                <label className="listen-check">
-                  <input
-                    type="checkbox"
-                    checked={roomShareOptIn}
-                    disabled={roomShareBusy}
-                    aria-label="Share my taste with room DJ"
-                    onChange={() => void toggleRoomSharing()}
-                  />
-                  <span>Share my taste with room DJ</span>
-                </label>
-                <small>Opt-in for this room only. You can withdraw at any time.</small>
-              </div>
               {!guest && (
                 <div className="dj-ai">
                   <button className="next" disabled={recommendBusy} onClick={() => askDj()}>
                     {recommendBusy ? 'Asking DJ…' : 'Ask DJ for next'}
                   </button>
-                  <button
-                    className="pill"
-                    disabled={consensusBusy}
-                    onClick={() => void readRoomConsensus()}
-                  >
-                    {consensusBusy ? 'Reading the room…' : 'Read the room'}
-                  </button>
-                  {consensus && consensus.status === 'ready' && !consensusDismissed && (
-                    <div
-                      className="recommendation consensus-card"
-                      role="region"
-                      aria-label="Group consensus pick"
-                    >
-                      <span className="eyebrow">Group consensus pick</span>
-                      <p>
-                        <strong>{consensus.consensusTrack?.title}</strong>
-                        {' · '}
-                        {consensus.consensusTrack?.artist}
-                      </p>
-                      <p>{consensus.rankedCandidates[0]?.reason}</p>
-                      <small>
-                        {consensus.rankedCandidates[0]?.votes ?? 0} consenting contributor
-                        {(consensus.rankedCandidates[0]?.votes ?? 0) === 1 ? '' : 's'}
-                      </small>
-                      <div className="consensus-actions">
-                        <button
-                          className="play"
-                          disabled={isQueuing || isAnnouncing}
-                          onClick={() => void queueConsensusTrack()}
-                        >
-                          Queue consensus track
-                        </button>
-                        <button
-                          type="button"
-                          className="pill"
-                          onClick={() => {
-                            setConsensusDismissed(true)
-                            setConsensus(null)
-                          }}
-                        >
-                          Dismiss
-                        </button>
-                      </div>
-                    </div>
-                  )}
                   {recommendation && (
                     <div className="recommendation">
                       <span className="eyebrow">

@@ -14,7 +14,6 @@ export const MAX_TRACK_TEXT_LENGTH = 255
 export const MAX_LISTENING_TEXT_LENGTH = 200
 export const INVITATION_TTL_MS = 4 * 60 * 60 * 1000
 export const PENDING_RECOMMENDATION_TTL_MS = 4 * 60 * 60 * 1000
-export const PARTY_SHARING_TTL_MS = 4 * 60 * 60 * 1000
 export const MAX_PENDING_OAUTH_STATES = 1000
 export const MAX_ACTIVE_ROOMS_PER_OWNER = 2
 export const MAX_TOTAL_ACTIVE_ROOMS = 100
@@ -774,40 +773,6 @@ export const insightRequestSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('dna') }).strict(),
 ])
 export type InsightRequest = z.infer<typeof insightRequestSchema>
-
-// Phase 8 MU7: multi-participant room consensus taste reading.
-// Guests opt in per room session; consensus awards at most one vote per
-// consenting contributor with a verified credit or genre connection.
-export const partySharingInputSchema = z
-  .object({
-    optedIn: z.boolean(),
-    itemKeys: z.array(z.string().max(128)).max(MAX_PROVIDER_RECENT_ITEMS).optional(),
-  })
-  .strict()
-export type PartySharingInput = z.infer<typeof partySharingInputSchema>
-
-export const consensusCandidateSchema = z
-  .object({
-    track: roomTrackSchema,
-    votes: z.number().int().min(1),
-    // Anonymous display labels only — never raw account IDs.
-    contributorLabels: z.array(z.string().max(64)).min(1),
-    verifiedFactIds: z.array(z.string().max(64)),
-    reason: z.string().max(300),
-  })
-  .strict()
-export type ConsensusCandidate = z.infer<typeof consensusCandidateSchema>
-
-export const roomConsensusSchema = z
-  .object({
-    roomId: z.string().max(64),
-    consensusTrack: roomTrackSchema.nullable(),
-    rankedCandidates: z.array(consensusCandidateSchema),
-    activeContributorsCount: z.number().int().min(0),
-    status: z.enum(['ready', 'insufficient_contributors', 'no_common_ground']),
-  })
-  .strict()
-export type RoomConsensus = z.infer<typeof roomConsensusSchema>
 
 export const ROTATION_WINDOW = 100
 export const rotationGenres = [
