@@ -59,9 +59,11 @@ const layout = await readFile(resolve(siteRoot, 'src/layout.html'), 'utf8')
 
 for (const { slug, title, description, source } of pages) {
   const content = await readFile(resolve(siteRoot, 'src/pages', source), 'utf8')
+  const canonicalUrl = `https://hitsbyencore.com/${slug ? `${slug}/` : ''}`
   const html = layout
     .replaceAll('{{TITLE}}', title)
     .replaceAll('{{DESCRIPTION}}', description)
+    .replaceAll('{{CANONICAL_URL}}', canonicalUrl)
     .replaceAll('{{CONTENT}}', content.trim())
   const outputFile = resolve(outputRoot, slug, 'index.html')
   await mkdir(dirname(outputFile), { recursive: true })

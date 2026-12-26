@@ -1,6 +1,6 @@
 # Encore marketing site
 
-`site/` is the independent static website for `hitsbyencore.com`. It follows the approved people-led homepage concept, with a shared footer and supporting pages. Advanced interactions will follow separately.
+`site/` is the independent static website for `hitsbyencore.com` and `www.hitsbyencore.com`. The apex domain is canonical on every page. The site follows the approved people-led homepage concept, with a shared footer and supporting pages. Advanced interactions will follow separately.
 
 From the repository root, run `npm ci` and `npm run build:site`. The build writes `site/dist`, ready for Cloudflare Pages with:
 
@@ -22,7 +22,7 @@ One-time setup:
 
 1. Create a Cloudflare Pages project for **Direct Upload** with production branch `main`. Leave its Git build integration disabled so GitHub Actions is the sole publisher.
 2. In the GitHub `marketing-pages` environment, set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` secrets and an `ENCORE_PAGES_PROJECT` variable containing the exact Pages project name. The token needs **Account → Cloudflare Pages → Edit** for the relevant Cloudflare account.
-3. Run `npm run check:publish --workspace @encore/site` after the build to verify all expected pages exist and none links to the application. The workflow runs this check automatically. The draft legal pages do not block publication.
-4. Attach `hitsbyencore.com` as a Pages custom domain. Reconcile any existing apex DNS record that points to the legacy tunnel before cutover. Keep `app.hitsbyencore.com` and its tunnel route separate.
+3. Run `npm run check:publish --workspace @encore/site` after the build to verify all expected pages exist, use the apex canonical URL and contain no application link. The workflow runs this check automatically. The draft legal pages do not block publication.
+4. Attach both `hitsbyencore.com` and `www.hitsbyencore.com` as custom domains on the same Pages project. Reconcile any existing apex DNS record that points to the legacy tunnel before cutover, and ensure `www` points to Pages too. Keep `app.hitsbyencore.com` and its tunnel route separate. The site advertises the apex as canonical, while both hostnames can serve it.
 
 The workflow does not create or change DNS records. See [Cloudflare's Direct Upload CI guide](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/) and [custom-domain guide](https://developers.cloudflare.com/pages/configuration/custom-domains/) for the account setup.
