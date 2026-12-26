@@ -7,3 +7,6 @@ coverage
 Encore-Handoff.md
 results.sarif
 *.sarif
+
+# Supplied brand pack: keep its files exactly as delivered
+brand/

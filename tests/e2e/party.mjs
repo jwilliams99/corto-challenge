@@ -790,7 +790,7 @@ try {
   })
   await invalidPage.goto(`${base}/#invite=malformed`)
   await invalidPage.getByRole('link', { name: /Continue with Spotify/ }).click()
-  await invalidPage.getByText('User invalid-invite').waitFor()
+  await invalidPage.getByRole('button', { name: 'Account menu for User invalid-invite' }).waitFor()
   await invalidPage
     .getByText('This invitation is invalid or has expired.')
     .waitFor({ timeout: 5000 })
@@ -817,7 +817,7 @@ try {
   )
   await hostPage.getByRole('link', { name: /Continue with Spotify/ }).click()
   await hostPage.getByRole('button', { name: 'Listening room', exact: true }).waitFor()
-  await hostPage.getByText('Host Account').waitFor()
+  await hostPage.getByRole('button', { name: 'Account menu for Host Account' }).waitFor()
   await hostPage.getByText('Could not open the listening room.').waitFor({ timeout: 5000 })
   assert.equal(await hostPage.locator('.chat-pane').count(), 0)
   const opened = hostPage.waitForResponse(
@@ -832,7 +832,7 @@ try {
   const initialRoom = await response.json()
   assert.equal(initialRoom.currentTrack, null)
   assert.ok(initialRoom.id)
-  await hostPage.getByRole('heading', { name: 'Up next' }).waitFor()
+  await hostPage.getByRole('heading', { name: 'Coming up' }).waitFor()
   await hostPage.getByLabel('Chat message').waitFor()
   // The add-a-song form is gone; with nothing on deck, Play asks the DJ.
   assert.equal(await hostPage.getByLabel('Song title', { exact: true }).count(), 0)
@@ -884,7 +884,7 @@ try {
   await hostPage.getByText('Queue revision conflict').waitFor()
   await hostPage.locator('.queue .track').getByText('Sun Room').waitFor()
 
-  await hostPage.locator('nav').getByRole('button', { name: 'Music', exact: true }).click()
+  await hostPage.locator('nav').getByRole('button', { name: 'My music', exact: true }).click()
   await hostPage.getByText('Spotify Song').waitFor()
   await hostPage.getByText('Recent tracks').waitFor()
   await hostPage.getByLabel(/Share my recent listens/).check()
@@ -914,8 +914,8 @@ try {
   await hostPage.getByRole('heading', { name: 'Merch' }).waitFor()
   await hostPage.getByText('Coming soon').waitFor()
 
-  await hostPage.locator('nav').getByRole('button', { name: 'Profile & DJs', exact: true }).click()
-  await hostPage.getByRole('heading', { name: 'Profile & DJs' }).waitFor()
+  await hostPage.locator('nav').getByRole('button', { name: 'My DJs', exact: true }).click()
+  await hostPage.getByRole('heading', { name: 'My DJs' }).waitFor()
   await hostPage.getByRole('heading', { name: 'Taste fingerprint' }).waitFor()
   await hostPage.getByRole('heading', { name: 'Custom DJs' }).waitFor()
   // First-time login seeds exactly one editable custom DJ (1 / 3 slots).
@@ -1141,12 +1141,16 @@ try {
   })
   await guestPage.goto(`${base}/#invite=${invite}`)
   await guestPage.getByRole('link', { name: /Continue with Spotify/ }).click()
-  await guestPage.getByText('Guest Account').waitFor({ state: 'attached' })
-  await guestPage.getByRole('heading', { name: 'Up next' }).waitFor()
+  await guestPage
+    .getByRole('button', { name: 'Account menu for Guest Account' })
+    .waitFor({ state: 'attached' })
+  await guestPage.getByRole('tab', { name: /^Coming up/ }).click() // phone layout: the queue is a tab
+  await guestPage.getByRole('heading', { name: 'Coming up' }).waitFor()
   assert.equal(await guestPage.getByLabel('Request title').count(), 0, 'no request form')
   assert.equal(await guestPage.evaluate(() => sessionStorage.getItem('encore-invite')), null)
   await guestPage.reload()
-  await guestPage.getByRole('heading', { name: 'Up next' }).waitFor()
+  await guestPage.getByRole('tab', { name: /^Coming up/ }).click() // phone layout: the queue is a tab
+  await guestPage.getByRole('heading', { name: 'Coming up' }).waitFor()
   await expectCover(guestPage, nightCover)
   assert.deepEqual(guestOpens, [], 'an admitted guest must never open an owner room or SDK')
   // Issue #139: the guest sees the room hosted by the custom DJ.
@@ -1181,12 +1185,13 @@ try {
   await hostPage.locator('.queue').getByText('Red Lights').waitFor()
 
   // A provider redirect must preserve the guest room without replaying the invitation.
-  await guestPage.locator('nav').getByRole('button', { name: 'Music', exact: true }).click()
+  await guestPage.locator('nav').getByRole('button', { name: 'My music', exact: true }).click()
   await guestPage.getByLabel(/Share my recent listens/).check()
   await guestPage.getByRole('link', { name: 'Connect with MetaBrainz' }).click()
   await guestPage.getByText('ListenBrainz connected with AI sharing on.').waitFor()
   await guestPage.getByRole('button', { name: 'Listening room', exact: true }).click()
-  await guestPage.getByRole('heading', { name: 'Up next' }).waitFor()
+  await guestPage.getByRole('tab', { name: /^Coming up/ }).click() // phone layout: the queue is a tab
+  await guestPage.getByRole('heading', { name: 'Coming up' }).waitFor()
   await guestPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
   await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
   await hostPage.locator('.hero h1').getByText('Two Past Midnight').waitFor()
@@ -1269,6 +1274,7 @@ try {
   // MU4: Interactive room chat pane UI
   // 1. Host and guest both see the live chat pane beside the player
   await hostPage.locator('.chat-pane').waitFor()
+  await guestPage.getByRole('tab', { name: 'Room chat' }).click() // phone layout: chat is a tab
   await guestPage.locator('.chat-pane').waitFor()
 
   // 2. Host sends a greeting
@@ -1331,7 +1337,7 @@ try {
   await hostPage.locator('.chat-message-human').getByText('Reconnected and ready!').waitFor()
 
   // Custom DJ deletion coverage, now with a live room hosted by Steel DJ.
-  await hostPage.locator('nav').getByRole('button', { name: 'Profile & DJs', exact: true }).click()
+  await hostPage.locator('nav').getByRole('button', { name: 'My DJs', exact: true }).click()
   await hostPage.getByRole('button', { name: 'Delete' }).click()
   await hostPage.getByText('DJ deleted.').waitFor()
   await hostPage.getByText(/0 \/ 20 DJ slots used/).waitFor()
@@ -1468,6 +1474,7 @@ try {
   await hostPage.getByRole('button', { name: /Invite friends/ }).click()
   const waitingGuest = await guestContext.newPage()
   await waitingGuest.goto(await hostPage.getByLabel('Invite link').inputValue())
+  await waitingGuest.getByRole('tab', { name: /^Coming up/ }).click() // phone layout
   await waitingGuest.locator('.queue .track').getByText('Red Lights').waitFor()
   assert.ok(await waitingGuest.getByRole('button', { name: '▶ Play' }).isDisabled())
   await waitingGuest.close()
@@ -1717,8 +1724,8 @@ try {
   const scopedPage = await scopedContext.newPage()
   await scopedPage.goto(base + '/')
   await scopedPage.getByRole('link', { name: /Continue with Spotify/ }).click()
-  await scopedPage.getByText('User scoped').waitFor()
-  await scopedPage.getByRole('heading', { name: 'Up next' }).waitFor()
+  await scopedPage.getByRole('button', { name: 'Account menu for User scoped' }).waitFor()
+  await scopedPage.getByRole('heading', { name: 'Coming up' }).waitFor()
   await queueSong(scopedPage, null, 'Red Lights', 'The Afterhours')
   await scopedPage.locator('.queue .track').getByText('Red Lights').waitFor()
   await expectCover(scopedPage, redCover)
@@ -1749,6 +1756,7 @@ try {
   assert.equal(await scopedPage.locator('.hero img.album-art').count(), 0)
 
   // MU0b: sign-out disposes the host SDK device cleanly.
+  await hostPage.getByRole('button', { name: /^Account menu for / }).click()
   await hostPage.getByRole('button', { name: 'Sign out' }).click()
   await hostPage.getByText('Signed out of Encore.').waitFor()
   assert.equal(
@@ -1772,8 +1780,8 @@ try {
   await demoPage.goto(base + '/')
   await demoPage.getByRole('button', { name: /Evaluator demo mode/ }).click()
   await demoPage.getByRole('button', { name: 'Listening room', exact: true }).waitFor()
-  await demoPage.getByText('Evaluator Demo').waitFor()
-  await demoPage.locator('nav').getByRole('button', { name: 'Music', exact: true }).click()
+  await demoPage.getByRole('button', { name: 'Account menu for Evaluator Demo' }).waitFor()
+  await demoPage.locator('nav').getByRole('button', { name: 'My music', exact: true }).click()
   await demoPage.getByText('Solar Echoes').waitFor()
   await demoPage.getByText('Connected as').getByText('evaluator-demo').waitFor()
   await demoPage.getByText('AI sharing on').waitFor()

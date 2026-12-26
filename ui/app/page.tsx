@@ -54,6 +54,7 @@ import { playDjVoice, stopDjVoice } from './dj-voice'
 import { type RotationMemory, rotation } from './continuity'
 import { PLAYBACK_POLL_MS, trackObserver, transportLabel } from './completion'
 import { ChatPane } from './chat-pane'
+import { DEFAULT_HERO_TINT, sampleHeroTint } from './tint'
 import {
   authMessage,
   connectedMessage,
@@ -77,8 +78,8 @@ type Tab = 'room' | 'listening' | 'profile' | Feature
 type SessionInfo = { authenticated: boolean; user: { id: string; name: string } | null }
 const titles = {
   room: 'Listening room',
-  listening: 'Music',
-  profile: 'Profile & DJs',
+  listening: 'My music',
+  profile: 'My DJs',
   concerts: 'Concerts',
   merch: 'Merch',
 }
@@ -175,6 +176,9 @@ export default function Home() {
   const [recommendation, setRecommendation] = useState<Recommendation>()
   const [recommendBusy, setRecommendBusy] = useState(false)
   const [connection, setConnection] = useState<ConnectionStatus>()
+  const [heroTint, setHeroTint] = useState(DEFAULT_HERO_TINT)
+  const [mobilePane, setMobilePane] = useState<'chat' | 'queue'>('chat')
+  const [accountOpen, setAccountOpen] = useState(false)
   const [spotifyRecent, setSpotifyRecent] = useState<ListeningResponse | null>(null)
   const [spotifyError, setSpotifyError] = useState('')
   const [listenbrainzRecent, setListenbrainzRecent] = useState<ListeningResponse | null>(null)
@@ -1298,6 +1302,22 @@ export default function Home() {
     setTab('room')
   }
 
+  const tintSource =
+    playerTrack?.albumArtUrl ?? (sdkArt && sdkArt.uri === playerTrack?.uri ? sdkArt.url : null)
+  useEffect(() => {
+    if (!tintSource || tintSource === failedArt) {
+      setHeroTint(DEFAULT_HERO_TINT)
+      return
+    }
+    let live = true
+    void sampleHeroTint(tintSource).then((tint) => {
+      if (live) setHeroTint(tint ?? DEFAULT_HERO_TINT)
+    })
+    return () => {
+      live = false
+    }
+  }, [tintSource, failedArt])
+
   async function signOut() {
     queueGeneration.current += 1
     try {
@@ -1333,21 +1353,21 @@ export default function Home() {
       <main className="welcome">
         <header>
           <a className="brand" href="/">
-            <span aria-hidden="true">✳</span> encore
+            <img src="/brand/encore-horizontal.svg" alt="encore" width={124} height={34} />
           </a>
-          <span className="welcome-label">Your music, together</span>
+          <span className="welcome-label">Already have a room link? Open it to join.</span>
         </header>
         <section className="welcome-panel">
           <div className="welcome-copy">
-            <span className="eyebrow">The listening room starts here</span>
+            <span className="eyebrow">Listening rooms with an AI DJ</span>
             <h1>
-              One room.
+              Your music.
               <br />
-              <em>Every taste.</em>
+              <em>Your DJ.</em>
             </h1>
             <p>
-              Bring friends into the mix, make requests and let your DJ find the next connection.
-              Sign in to create your Encore account and enter the room.
+              Start a room, invite your friends and listen together. Your DJ picks the songs, takes
+              requests in the chat and keeps the night going.
             </p>
             {message && (
               <p role="status" className="auth-message">
@@ -1359,7 +1379,7 @@ export default function Home() {
             ) : (
               <div className="signin-actions">
                 <a className="signin" href="/api/auth/spotify/start">
-                  Continue with Spotify <span aria-hidden="true">↗</span>
+                  Continue with Spotify
                 </a>
                 <form action="/api/auth/demo" method="POST">
                   <button type="submit" className="signin-demo">
@@ -1369,22 +1389,27 @@ export default function Home() {
               </div>
             )}
             <small>
-              Spotify sign-in is required for hosts and guests. Music data for AI recommendations is
-              connected separately.
+              Everyone signs in with Spotify, hosts and guests alike. Sharing your listening with
+              the DJ is a separate choice you can make later in My music.
             </small>
           </div>
           <div className="welcome-art" aria-hidden="true">
             <div className="welcome-record">
-              <div />
+              <img src="/brand/encore-symbol-amber.svg" alt="" />
             </div>
-            <span className="welcome-sticker">
-              ENCORE
-              <br />
-              SESSIONS · 001
-            </span>
+            <div className="welcome-card">
+              <i />
+              <span>
+                <small>Now playing in your room</small>
+                <strong>Your DJ’s first pick</strong>
+              </span>
+            </div>
+            <div className="welcome-bubble">
+              <b>Your DJ</b>
+              Doors are open. What are we in the mood for?
+            </div>
           </div>
         </section>
-        <footer>Real Spotify tracks · Shared moments · Your room</footer>
       </main>
     )
 
@@ -1392,12 +1417,13 @@ export default function Home() {
     <main>
       <header>
         <a className="brand" href="/">
-          <span aria-hidden="true">✳</span> encore
+          <img src="/brand/encore-horizontal.svg" alt="encore" width={117} height={32} />
         </a>
         <nav aria-label="Main">
           {(['room', 'listening', 'profile', ...features] as const).map((key) => (
             <button
               key={key}
+              className={key === 'concerts' || key === 'merch' ? 'soon' : undefined}
               aria-current={tab === key ? 'page' : undefined}
               onClick={() => setTab(key)}
             >
@@ -1406,17 +1432,39 @@ export default function Home() {
           ))}
         </nav>
         <div className="account-actions">
-          <span title="Encore account">{user?.name}</span>
-          <button onClick={signOut}>Sign out</button>
           {guest ? (
             <a href="/" className="pill" onClick={leaveInvitation}>
               Leave party
             </a>
           ) : (
             <button className="pill" disabled={!party || busy} onClick={invite}>
-              {invitation ? 'Copy invite' : '＋ Invite friends'}
+              {invitation ? 'Copy invite' : 'Invite friends'}
             </button>
           )}
+          <div className="account-menu">
+            <button
+              className="avatar"
+              aria-label={`Account menu for ${user?.name ?? 'your account'}`}
+              title={user?.name}
+              aria-expanded={accountOpen}
+              onClick={() => setAccountOpen((open) => !open)}
+            >
+              {(user?.name ?? '?').trim().charAt(0).toUpperCase()}
+            </button>
+            {accountOpen && (
+              <div className="account-popover">
+                <span title="Encore account">{user?.name}</span>
+                <button
+                  onClick={() => {
+                    setAccountOpen(false)
+                    void signOut()
+                  }}
+                >
+                  Sign out
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
       <div role="status" className="message">
@@ -1435,11 +1483,11 @@ export default function Home() {
       {tab === 'profile' ? (
         <section className="profile-page">
           <div className="profile-head">
-            <span className="eyebrow">Taste & Personalities</span>
-            <h1>Profile & DJs</h1>
+            <span className="eyebrow">Your taste and your DJs</span>
+            <h1>My DJs</h1>
             <p>
-              Your musical fingerprint derives strictly from permitted listening data and in-app
-              play history. Manage up to 3 custom AI DJs to host your room.
+              Give each DJ a style and a personality, then pick one to host your room. You can have
+              up to {MAX_CUSTOM_DJS_PER_ACCOUNT} DJs.
             </p>
           </div>
           {djMessage && (
@@ -1670,8 +1718,8 @@ export default function Home() {
       ) : tab === 'listening' ? (
         <section className="listening">
           <div className="listening-head">
-            <span className="eyebrow">Connected data</span>
-            <h1>Music</h1>
+            <span className="eyebrow">Your listening</span>
+            <h1>My music</h1>
             <p>
               Spotify recent plays are for your eyes only and are never sent to a model.
               ListenBrainz listens can be shared as evidence only when you opt in.
@@ -1901,9 +1949,9 @@ export default function Home() {
       ) : !party ? (
         <p role="status">Opening listening room…</p>
       ) : (
-        <>
-          <div className="player-stage">
-            <section className="hero">
+        <div className="room" data-pane={mobilePane}>
+          <div className="room-main">
+            <section className="hero" style={{ background: heroTint }}>
               <div className="art large" aria-hidden="true">
                 {activeAlbumArt && activeAlbumArt !== failedArt ? (
                   <img
@@ -2041,16 +2089,97 @@ export default function Home() {
                 )}
               </div>
             </section>
-            <ChatPane
-              key={`${party.id}:${activeDj}`}
-              room={party}
-              callApi={call}
-              onPartyUpdated={applyRoom}
-              onAnnouncement={guest ? undefined : speakAnnouncement}
-              isHost={!guest}
-            />
-          </div>
-          <div className="columns">
+            <div className="room-tabs" role="tablist" aria-label="Room sections">
+              <button
+                role="tab"
+                aria-selected={mobilePane === 'chat'}
+                onClick={() => setMobilePane('chat')}
+              >
+                Room chat
+              </button>
+              <button
+                role="tab"
+                aria-selected={mobilePane === 'queue'}
+                onClick={() => setMobilePane('queue')}
+              >
+                Coming up · {requestTracks.length}
+              </button>
+            </div>
+            <section className="queue">
+              <div className="heading">
+                <h3>Coming up</h3>
+                <small>
+                  {requestTracks.length} {requestTracks.length === 1 ? 'song' : 'songs'}
+                  {!guest && requestTracks.length > 1 ? ' · drag to reorder' : ''}
+                </small>
+              </div>
+              {!guest && playing && !requestTracks.length && rotationStatus && (
+                <p role="status">{rotationStatus}</p>
+              )}
+              {requestTracks.map((track, i) => (
+                <div
+                  key={track.id}
+                  className={`track ${draggedIndex === i ? 'dragging' : ''}`}
+                  draggable={!guest}
+                  onDragStart={(e) => {
+                    if (guest) return
+                    e.dataTransfer.setData('text/plain', String(i))
+                    setDraggedIndex(i)
+                  }}
+                  onDragOver={(e) => {
+                    if (guest) return
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = 'move'
+                  }}
+                  onDrop={(e) => {
+                    if (guest) return
+                    e.preventDefault()
+                    const fromIdx = Number(e.dataTransfer.getData('text/plain'))
+                    if (!Number.isNaN(fromIdx) && fromIdx !== i) {
+                      void handleReorder(fromIdx, i)
+                    }
+                    setDraggedIndex(null)
+                  }}
+                  onDragEnd={() => setDraggedIndex(null)}
+                  onClick={() => !guest && change(track)}
+                >
+                  {!guest && (
+                    <i
+                      className="drag-handle"
+                      aria-hidden="true"
+                      title="Drag to reorder"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      ⋮⋮
+                    </i>
+                  )}
+                  {track.albumArtUrl ? (
+                    <img className="track-art" src={track.albumArtUrl} alt="" />
+                  ) : (
+                    <i className="track-art" aria-hidden="true" />
+                  )}
+                  <span>
+                    {track.title}
+                    <small>{track.artist}</small>
+                  </span>
+                  {!guest && (
+                    <button
+                      type="button"
+                      className="pill queue-remove-btn"
+                      title="Remove from queue"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void removeQueuedTrack(track.id)
+                      }}
+                    >
+                      Remove
+                    </button>
+                  )}
+                  {track.genre && <small className="style">{track.genre}</small>}
+                  <b>{guest ? 'Requested' : 'Play now'}</b>
+                </div>
+              ))}
+            </section>
             <section className="dj">
               <span className="eyebrow">{customDjs.length > 0 ? 'Your DJs' : 'DJ presets'}</span>
               <h3>{activeDj}’s mix</h3>
@@ -2178,86 +2307,25 @@ export default function Home() {
                   )}
                 </div>
               )}
-              <small>Real resolved tracks · Grounded AI evidence · Deterministic fallback.</small>
             </section>
-            <section className="queue">
-              <div className="heading">
-                <h3>Up next</h3>
-                <small>{requestTracks.length} tracks</small>
+            {!guest && (
+              <div className="end-party">
+                <small>Ending the party clears the room, its queue and chat for everyone.</small>
+                <button disabled={busy} onClick={close}>
+                  End party
+                </button>
               </div>
-              {!guest && playing && !requestTracks.length && rotationStatus && (
-                <p role="status">{rotationStatus}</p>
-              )}
-              {requestTracks.map((track, i) => (
-                <div
-                  key={track.id}
-                  className={`track ${draggedIndex === i ? 'dragging' : ''}`}
-                  draggable={!guest}
-                  onDragStart={(e) => {
-                    if (guest) return
-                    e.dataTransfer.setData('text/plain', String(i))
-                    setDraggedIndex(i)
-                  }}
-                  onDragOver={(e) => {
-                    if (guest) return
-                    e.preventDefault()
-                    e.dataTransfer.dropEffect = 'move'
-                  }}
-                  onDrop={(e) => {
-                    if (guest) return
-                    e.preventDefault()
-                    const fromIdx = Number(e.dataTransfer.getData('text/plain'))
-                    if (!Number.isNaN(fromIdx) && fromIdx !== i) {
-                      void handleReorder(fromIdx, i)
-                    }
-                    setDraggedIndex(null)
-                  }}
-                  onDragEnd={() => setDraggedIndex(null)}
-                  onClick={() => !guest && change(track)}
-                >
-                  {!guest && (
-                    <i
-                      className="drag-handle"
-                      aria-hidden="true"
-                      title="Drag to reorder"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      ⋮⋮
-                    </i>
-                  )}
-                  <small>0{i + 1}</small>
-                  <span>
-                    {track.title}
-                    <small>{track.artist}</small>
-                  </span>
-                  {!guest && (
-                    <button
-                      type="button"
-                      className="pill queue-remove-btn"
-                      title="Remove from queue"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void removeQueuedTrack(track.id)
-                      }}
-                    >
-                      Remove
-                    </button>
-                  )}
-                  {track.genre && <small className="style">{track.genre}</small>}
-                  <b>{guest ? 'Requested' : 'Play next ↗'}</b>
-                </div>
-              ))}
-            </section>
+            )}
           </div>
-          {!guest && (
-            <div className="invite">
-              <small>Ending the party clears the room, its queue and chat for everyone.</small>
-              <button disabled={busy} onClick={close}>
-                End party
-              </button>
-            </div>
-          )}
-        </>
+          <ChatPane
+            key={`${party.id}:${activeDj}`}
+            room={party}
+            callApi={call}
+            onPartyUpdated={applyRoom}
+            onAnnouncement={guest ? undefined : speakAnnouncement}
+            isHost={!guest}
+          />
+        </div>
       )}
     </main>
   )
