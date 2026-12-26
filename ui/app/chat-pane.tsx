@@ -28,8 +28,9 @@ export type ChatPaneProps = {
   isHost?: boolean
   // Host controls shown at the right of the toolbar, beside the mention chip.
   toolbarEnd?: ReactNode
-  // Shown just above the message box, e.g. the DJ's suggested next song.
-  aboveInput?: ReactNode
+  // A DJ message shown only on this device, after the shared messages:
+  // the DJ's suggested song with its Queue button (host only).
+  localDjMessage?: ReactNode
 }
 
 function formatChatTime(createdAt: string): string {
@@ -76,7 +77,7 @@ export function ChatPane({
   onAnnouncement,
   isHost = false,
   toolbarEnd,
-  aboveInput,
+  localDjMessage,
 }: ChatPaneProps) {
   const { id: roomId, dj: djName } = room
   const [messages, setMessages] = useState<DjChatMessage[]>([])
@@ -152,7 +153,7 @@ export function ChatPane({
   // Auto-scroll to bottom as new messages arrive or typing changes
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, isDjTyping])
+  }, [messages, isDjTyping, localDjMessage])
 
   const handleSend = (e: FormEvent) => {
     e.preventDefault()
@@ -206,7 +207,7 @@ export function ChatPane({
         aria-live="polite"
         aria-label="Party chat stream"
       >
-        {messages.length === 0 ? (
+        {messages.length === 0 && !localDjMessage ? (
           <p className="chat-empty">No messages yet. Say hello or mention @{djName}!</p>
         ) : (
           messages.map((msg) => {
@@ -296,6 +297,9 @@ export function ChatPane({
             )
           })
         )}
+        {localDjMessage && (
+          <div className="chat-message chat-message-dj chat-message-local">{localDjMessage}</div>
+        )}
         {isDjTyping && (
           <div className="chat-typing-indicator" role="status" aria-live="polite">
             <span className="typing-dots" aria-hidden="true">
@@ -310,7 +314,6 @@ export function ChatPane({
       </div>
 
       <form className="chat-input-form" onSubmit={handleSend}>
-        {aboveInput}
         <div className="chat-input-toolbar">
           <button
             type="button"

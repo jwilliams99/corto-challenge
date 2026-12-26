@@ -2236,48 +2236,58 @@ export default function Home() {
                 </button>
               )
             }
-            aboveInput={
-              guest
-                ? undefined
-                : recommendation && (
-                    <div className="recommendation">
-                      <span className="eyebrow">
-                        {recommendationSourceLabel(recommendation.source)}
-                      </span>
-                      <p>{recommendation.reason}</p>
-                      {recommendationEvidenceLabel(
-                        recommendation.source,
-                        recommendation.evidenceIds,
-                      ) && (
-                        <small>
-                          {recommendationEvidenceLabel(
-                            recommendation.source,
-                            recommendation.evidenceIds,
-                          )}
-                        </small>
-                      )}
-                      {recommendation.spotifyUri && (
-                        <p className="spotify-resolved-badge">
-                          <a
-                            href={spotifyTrackUrl(recommendation.spotifyUri)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            Resolved on Spotify ↗
-                          </a>
-                        </p>
-                      )}
-                      {recommendedTrack && (
-                        <button
-                          className="play"
-                          disabled={suggestionBusy}
-                          onClick={() => queueSuggestion(recommendation)}
+            localDjMessage={
+              guest || !recommendation ? undefined : (
+                <>
+                  <div className="chat-message-header">
+                    <span className="chat-sender-name">{recommendation.dj}</span>
+                    <span className="dj-badge">DJ</span>
+                  </div>
+                  <p className="chat-text">{recommendation.reason}</p>
+                  <div className="chat-action-card recommendation">
+                    <span className="action-card-label eyebrow">
+                      {recommendationSourceLabel(recommendation.source)}
+                    </span>
+                    {recommendedTrack && (
+                      <div className="action-card-track">
+                        <strong>{recommendedTrack.title}</strong>
+                        <span className="action-card-artist">{recommendedTrack.artist}</span>
+                      </div>
+                    )}
+                    {recommendationEvidenceLabel(
+                      recommendation.source,
+                      recommendation.evidenceIds,
+                    ) && (
+                      <small className="action-card-reason">
+                        {recommendationEvidenceLabel(
+                          recommendation.source,
+                          recommendation.evidenceIds,
+                        )}
+                      </small>
+                    )}
+                    {recommendation.spotifyUri && (
+                      <p className="spotify-resolved-badge">
+                        <a
+                          href={spotifyTrackUrl(recommendation.spotifyUri)}
+                          target="_blank"
+                          rel="noopener noreferrer"
                         >
-                          {suggestionBusy ? 'Queuing…' : `Queue ${recommendedTrack.title}`}
-                        </button>
-                      )}
-                    </div>
-                  )
+                          Resolved on Spotify ↗
+                        </a>
+                      </p>
+                    )}
+                    {recommendedTrack && (
+                      <button
+                        className="play chat-action-button"
+                        disabled={suggestionBusy}
+                        onClick={() => queueSuggestion(recommendation)}
+                      >
+                        {suggestionBusy ? 'Queuing…' : `Queue ${recommendedTrack.title}`}
+                      </button>
+                    )}
+                  </div>
+                </>
+              )
             }
           />
           {!guest && (

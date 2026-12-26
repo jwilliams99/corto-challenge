@@ -1003,7 +1003,11 @@ try {
     .waitFor()
 
   await hostPage.getByRole('button', { name: 'Request suggestion' }).click()
-  await hostPage.locator('.recommendation .eyebrow').getByText('DJ pick').waitFor()
+  // The suggestion arrives as a DJ message in the chat stream.
+  await hostPage
+    .locator('.chat-pane-messages .chat-message-dj .recommendation .eyebrow')
+    .getByText('DJ pick')
+    .waitFor()
   await hostPage
     .getByText('Shares artist credit "The Afterhours" with recent listen "Red Lights".')
     .waitFor()

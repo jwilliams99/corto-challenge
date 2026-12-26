@@ -591,28 +591,12 @@ nav button.soon:first-of-type {
   }
 }
 
-/* The DJ's suggested next song, shown above the chat message box */
-.recommendation {
-  background: var(--panel);
-  border-radius: 18px;
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.recommendation p {
+/* The DJ's suggested next song, shown as a DJ message in the chat */
+.recommendation .spotify-resolved-badge {
   margin: 0;
-}
-.recommendation .eyebrow {
-  color: var(--violet-2);
 }
 .recommendation .spotify-resolved-badge a {
   color: var(--muted);
-}
-.recommendation .play {
-  align-self: flex-start;
-  min-height: 38px;
-  padding: 8px 16px;
 }
 .end-party {
   display: flex;
