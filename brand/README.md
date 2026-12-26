@@ -1,23 +1,66 @@
 # Encore | Brand assets
 
-**v1.0 — approved monochrome design; vector conversion and production assets**
+**v1.1 — colour palette, typography and colour logo variants added to the approved v1.0 monochrome design**
 
 The approved reference is preserved byte-for-byte at `reference/approved-logo.png`. The master artwork contains outlined vector paths, including the original wordmark, so no font install is required. No symbol geometry was redesigned. The traced silhouette is a close conversion, not a mathematically identical reconstruction: at the source resolution the thresholded black-pixel intersection-over-union is 99.61%. See `reference/vector-proof.svg` for the source-size proof.
 
 ## Contents
 
 - **master/** – outlined symbol, wordmark, stacked (approved lockup), horizontal (new arrangement), and stacked alias `encore-logo.svg`.
-- **variants/** – black/white transparent SVG and PNG; white-on-black and black-on-white icons and stacked locks.
+- **variants/** – black/white transparent SVG and PNG; white-on-black and black-on-white icons and stacked locks; **colour/** holds the v1.1 colour lockups and single-colour symbols.
 - **web/** – favicon (SVG, dark SVG and legacy multi-size ICO), Apple touch icon, PWA icons and maskable icon, manifest icon snippet.
 - **android/res/** – adaptive launcher and themed icon layers, API 26/33 adaptive-icon definitions, traditional and round launcher icons at five densities, splash vector and night variant, tintable status vector and colour resources.
 - **android/notification-png/** – optional notification bitmap densities for older integration paths.
 - **android/play-store/** – app icon and feature artwork.
 - **android/previews/** – previews only; not Android resources.
 - **marketing/** – open graph artwork.
-- **guidelines/** – usage guide.
+- **guidelines/** – v1.0 usage guide (PDF). Its logo geometry, clear space and minimum sizes still apply; for colour and typography, the v1.1 sections below take precedence.
 - **scripts/** – reproducible generation from vector masters plus validation.
 
-The approved colour system is monochrome only (#000000, #FFFFFF). No accent palette or application typeface is selected. The original wordmark is traced into outlines; it is not a font identification. Marketing tagline “Your music. Your DJ.” and the new horizontal lockup are proposed derivatives for review, not separately approved brand decisions.
+Version 1.0 approved a monochrome system (#000000, #FFFFFF) with no accent palette or typeface. Version 1.1 (owner-approved direction, 26 December 2026) adds the warm colour palette and typography below, which the Encore app now uses. Monochrome logos remain valid wherever colour is unavailable or inappropriate. The original wordmark is traced into outlines; it is not a font identification. The tagline “Your music. Your DJ.” and the horizontal lockup are in use in the app.
+
+## Colour (v1.1)
+
+Encore should feel like listening at a friend's place late at night: a deep purple room, warm light, and one bright colour for the thing to press.
+
+| Role | Name | Hex | Use |
+| --- | --- | --- | --- |
+| Background | Aubergine | `#1C1029` | App background; text on amber or cream |
+| Surface | Plum | `#2B1A3D` | Cards, panels, inputs |
+| Surface, raised | Grape | `#3F2A57` | Hover rows, secondary buttons, menus on dark |
+| Conversation | Lavender | `#44345F` | The room chat panel and other social areas |
+| Text | Cream | `#FCEBD5` | Body text and headings on dark |
+| Text, secondary | Lilac grey | `#BBA9D6` | Supporting text on dark |
+| Brand accent | Violet | `#6A4BD6` | Default now-playing card, badges, selected genres |
+| Brand accent, light | Soft violet | `#9B7BFF` | Emphasis in headings, avatars, focus on inputs |
+| Primary action | Amber | `#FFB547` | One main action per view: Play, Invite friends, Send, Save, focus rings |
+| Warm accents | Terracotta `#D9673F`, Rose `#E8A598`, Mint `#9FE3C1` | | Album art placeholders and avatars only |
+
+Rules:
+
+- **Amber is for doing, not decorating.** Keep it to the primary action and the live indicator, so it always means “press this”.
+- **Purple is the foundation.** Surfaces step up from aubergine to plum to grape; avoid pure black and pure white in the interface.
+- **The now-playing card may take its colour from the album art.** The app darkens the sampled colour until white text on it reaches at least 4.5:1, and falls back to violet. Everything around it stays purple.
+- **Contrast:** body text must meet WCAG AA (4.5:1). Cream on aubergine, plum and lavender, and aubergine on amber, all pass.
+
+## Typography (v1.1)
+
+- **Display:** Fraunces (variable, weight 800) for headings and song titles, with italics in soft violet for emphasis, as in “Your music. *Your DJ.*”
+- **Interface:** Figtree (variable) for everything else, at 600–800 weight for buttons and labels.
+- Both are open-source (SIL OFL) and bundled with the app through Fontsource, so nothing loads from a third-party font service.
+- The wordmark itself stays the outlined artwork; never re-set “encore” in either typeface.
+
+## Logo colour (v1.1)
+
+| File (in `variants/colour/`) | Use on |
+| --- | --- |
+| `encore-horizontal-on-dark`, `encore-stacked-on-dark` | Aubergine or plum: amber symbol, cream wordmark. The app header and welcome screen use this. |
+| `encore-horizontal-on-light`, `encore-stacked-on-light` | Cream or white: violet symbol, aubergine wordmark |
+| `encore-symbol-amber`, `-violet`, `-lavender`, `-cream` | Single-colour symbol for avatars, badges and small marks |
+
+- Use only these combinations; don't recolour the symbol and wordmark in other pairs, and don't put a two-colour logo on a photo or on the album-tinted card (use the cream symbol there).
+- Clear space, minimum sizes and the do-nots from v1.0 still apply, including never joining the play triangle to the stroke.
+- App icons, favicons and Android resources remain monochrome until colour versions are reviewed.
 
 ## Web integration
 
@@ -74,7 +117,7 @@ bash scripts/generate-assets.sh
 python3 scripts/verify-assets.py
 ```
 
-The verification script uses Pillow and checks raster sizes/format, XML validity, SVG vector-only master integrity and multi-size favicon. It does not replace building/validating the Android project with Gradle/aapt2. Do not manually edit derived assets. If the design is deliberately revised, replace the canonical `master/encore-symbol.svg` and/or `master/encore-wordmark.svg`, review the stacked positioning and regenerate the variants and layout masters. The supplied layout masters correspond to this approved version.
+The verification script uses Pillow and checks raster sizes/format, XML validity, SVG vector-only master integrity and multi-size favicon. It does not replace building/validating the Android project with Gradle/aapt2. Do not manually edit derived assets. Colour variants come from the `COLOUR_LOCKUPS` and single-colour symbol lists in `generate-assets.py`; change colours there, not in the SVGs. If the design is deliberately revised, replace the canonical `master/encore-symbol.svg` and/or `master/encore-wordmark.svg`, review the stacked positioning and regenerate the variants and layout masters. The supplied layout masters correspond to this approved version.
 
 ## References
 

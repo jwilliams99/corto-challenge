@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate monochrome brand derivatives from the immutable, outlined SVG masters.
+"""Generate brand derivatives (monochrome and the v1.1 colour set) from the immutable, outlined SVG masters.
 Requires Python 3, Inkscape CLI and ImageMagick 7 (magick).
 """
 from pathlib import Path
@@ -24,15 +24,17 @@ def rect(w,h,c):
     return f'<rect width="{w}" height="{h}" fill="{c}"/>'
 def fit(w,h,d,ow,oh,frac=0.85,color="#000000"):
     s=min(w*frac/ow,h*frac/oh);return path(d,color,(w-ow*s)/2,(h-oh*s)/2,s)
-def lockup(kind,fill):
+def lockup(kind,fill,word=None):
+    # word: optional separate wordmark colour (v1.1 colour lockups); defaults to fill.
+    word=word or fill
     if kind=="symbol": return svg(sw,sh,path(symbol,fill))
-    if kind=="wordmark": return svg(ww,wh,path(wordmark,fill))
+    if kind=="wordmark": return svg(ww,wh,path(wordmark,word))
     if kind=="stacked":
         # Exact relative positions from traced approved artwork.
-        return svg(805,1021,path(symbol,fill,0,0)+path(wordmark,fill,7,876))
+        return svg(805,1021,path(symbol,fill,0,0)+path(wordmark,word,7,876))
     # New layout; same outlined symbol and wordmark, no distortion.
     s=200/sh; t=92/wh; mw=sw*s; w=mw+36+ww*t
-    return svg(round(w,3),200,path(symbol,fill,0,0,s)+path(wordmark,fill,mw+36,54,t))
+    return svg(round(w,3),200,path(symbol,fill,0,0,s)+path(wordmark,word,mw+36,54,t))
 jobs=[]
 def render(svgtext,out,w=None,h=None,opaque=False):
     jobs.append((svgtext,out,w,h,opaque))
@@ -46,6 +48,21 @@ for kind in ("symbol","wordmark","stacked","horizontal"):
         r=ET.fromstring(body); w=float(r.attrib["width"]); h=float(r.attrib["height"])
         scale=1200/max(w,h)
         render(body,f"variants/{variant}/encore-{kind}.png",round(w*scale),round(h*scale))
+# v1.1 colour set (transparent): amber symbol with cream wordmark for the aubergine
+# app background; violet symbol with aubergine wordmark for cream or white; and
+# single-colour symbols. Colours match the palette table in README.md.
+COLOUR_LOCKUPS=(("on-dark","#FFB547","#FCEBD5"),("on-light","#6A4BD6","#1C1029"))
+for variant,fill,word in COLOUR_LOCKUPS:
+    for kind in ("stacked","horizontal"):
+        body=lockup(kind,fill,word)
+        put(f"variants/colour/encore-{kind}-{variant}.svg",body)
+        r=ET.fromstring(body); w=float(r.attrib["width"]); h=float(r.attrib["height"])
+        scale=1200/max(w,h)
+        render(body,f"variants/colour/encore-{kind}-{variant}.png",round(w*scale),round(h*scale))
+for name,fill in (("amber","#FFB547"),("violet","#6A4BD6"),("lavender","#C3B1FF"),("cream","#FCEBD5")):
+    body=lockup("symbol",fill)
+    put(f"variants/colour/encore-symbol-{name}.svg",body)
+    render(body,f"variants/colour/encore-symbol-{name}.png",round(sw*1200/sh),1200)
 # Light/dark backgrounds (separate from transparent variants).
 for theme,fg,bg in (("light","#000000","#ffffff"),("dark","#ffffff","#000000")):
     body=square(1024,.77,fg,bg)
