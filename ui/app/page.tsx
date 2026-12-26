@@ -1091,14 +1091,16 @@ export default function Home() {
   // Muting adds to the host's private list; the server removes the DJ's
   // queued picks it covers (people's requests stay) and the DJ never picks
   // them again. The DJ then tops the queue back up.
-  async function mute(path: string, body: object, done: string) {
+  async function mute(path: string, body: object, done: string): Promise<boolean> {
     try {
       await call(path, undefined, body)
       tell(done)
       const room = partyRef.current
       if (room) applyRoom(await call<Party>('party', room.id))
+      return true
     } catch (err: unknown) {
       tell((err as Error).message || 'Could not update your mute list.')
+      return false
     }
   }
   const muteSong = (track: RoomTrack) =>
@@ -1107,6 +1109,19 @@ export default function Home() {
       { trackId: track.id, title: track.title, artist: track.artist },
       `Muted ${track.title}. The DJ won't pick it again.`,
     )
+  // Mute on the now-playing card: mute the song playing, then move on to the
+  // next song in Coming up (or stop, with nothing queued).
+  async function muteCurrent() {
+    const track = partyRef.current?.currentTrack
+    if (!track || guest) return
+    if (!(await muteSong(track))) return
+    const upNext = nextTrack(partyRef.current?.requestTracks ?? [])
+    if (upNext) await change(upNext)
+    else stopTransport()
+    // Moving on shows "Starting playback…"; say what was muted once more, so
+    // the confirmation is the message left showing.
+    tell(`Muted ${track.title}. The DJ won't pick it again.`)
+  }
   const muteArtist = (track: RoomTrack) =>
     mute(
       'library/muted-artists',
@@ -2260,6 +2275,16 @@ export default function Home() {
                   {!guest && (
                     <button className="next" disabled={!next} onClick={() => next && change(next)}>
                       Next ↠
+                    </button>
+                  )}
+                  {!guest && (
+                    <button
+                      className="next"
+                      disabled={!currentTrack}
+                      title="Mute this song: the DJ won't pick it again"
+                      onClick={() => void muteCurrent()}
+                    >
+                      Mute
                     </button>
                   )}
                   {guest && (

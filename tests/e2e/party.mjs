@@ -1496,6 +1496,36 @@ try {
   await hostPage.locator('.hero h1').getByText('Red Lights').waitFor({ timeout: 5000 })
   await expectCover(hostPage, redCover)
   assert.equal(playRequests, playsBeforeFinish + 1, 'the handover stays armed for the next track')
+  // Mute on the now-playing card mutes the song playing and moves on to the
+  // next song in Coming up.
+  await queueSong(hostPage, initialRoom.id, 'Open Highway', 'The Cartographers')
+  await hostPage.locator('.queue .track').first().getByText('Open Highway').waitFor()
+  const muteButton = hostPage
+    .locator('.hero .controls')
+    .getByRole('button', { name: 'Mute', exact: true })
+  assert.equal(await muteButton.getAttribute('class'), 'next', 'Mute is styled like Next')
+  assert.equal(
+    await guestPage
+      .locator('.hero .controls')
+      .getByRole('button', { name: 'Mute', exact: true })
+      .count(),
+    0,
+  )
+  await muteButton.click()
+  await hostPage
+    .locator('.message')
+    .getByText("Muted Red Lights. The DJ won't pick it again.")
+    .waitFor()
+  await hostPage.locator('.hero h1').getByText('Open Highway').waitFor({ timeout: 5000 })
+  const mutedNow = await hostPage.evaluate(() =>
+    fetch('/api/library/muted').then((response) => response.json()),
+  )
+  assert.ok(
+    mutedNow.muted.some((song) => song.trackId === 'sp-red-1'),
+    'Red Lights is on the mute list',
+  )
+  // Unmute it again so the rest of the journey is unaffected.
+  await hostPage.evaluate(() => fetch('/api/library/muted/sp-red-1', { method: 'DELETE' }))
   const revoked = await hostPage.evaluate(async (id) => {
     const response = await fetch(`/api/party/invitations?room=${encodeURIComponent(id)}`, {
       method: 'DELETE',
@@ -1518,7 +1548,8 @@ try {
   await hostPage.getByText('DJ deleted.').waitFor()
   await hostPage.getByText(/0 \/ 20 DJ slots used/).waitFor()
   await hostPage.locator('nav').getByRole('button', { name: 'Listening room', exact: true }).click()
-  await hostPage.locator('.hero h1').getByText('Red Lights').waitFor()
+  // Open Highway plays since Mute skipped Red Lights.
+  await hostPage.locator('.hero h1').getByText('Open Highway').waitFor()
 
   await hostPage.getByRole('button', { name: 'End party' }).click()
   const freshOpened = hostPage.waitForResponse(
