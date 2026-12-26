@@ -45,5 +45,8 @@ Establish an independent, static marketing site for `hitsbyencore.com` in this m
 - 2026-12-26: Owner supplied the approved people-led homepage concept and directed implementation to follow it; the no-app-link requirement continues to apply.
 - 2026-12-26: Owner requested automated publication to Cloudflare for this marketing site. This authorisation is site-specific and does not cover Encore app deployments.
 - 2026-12-26: `npm ci --offline`, `npm run build:site` and byte-for-byte comparison of the built logo and favicon with `brand/` passed.
-- 2026-12-26: `npm run check` passed with 536 tests, a successful Encore production build and the static site build. The first sandboxed run could not reach local PostgreSQL; the full suite then passed with loopback access.
+- 2026-12-26: The initial scaffold's `npm run check` passed with 536 tests, a successful Encore production build and the static site build. The first sandboxed run could not reach local PostgreSQL; the full suite then passed with loopback access.
+- 2026-12-26: After the supporting pages were added, `npm run check` passed with 536 tests and `npm run test:e2e` passed the existing browser journey.
+- 2026-12-26: The approved homepage was rendered at desktop and mobile widths. Browser navigation to every footer page and in-page section passed; no app link or mobile horizontal overflow was found. Built logo, favicon and hero assets matched their source bytes.
+- 2026-12-26: The marketing-only Pages workflow passed `actionlint`. The publish-readiness command rejected the fictional legal details as intended. Cloudflare credentials, project creation and domain cutover remain outstanding.
 - Independent review and merge remain pending. Cloudflare Pages was not configured or deployed.
