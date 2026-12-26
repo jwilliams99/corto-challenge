@@ -100,6 +100,9 @@ const invalidInvitation = 'This invitation is invalid or has expired.'
 const closedRoom = 'Party closed. The link has expired.'
 const syncError = 'Could not refresh the room. Retrying…'
 
+// How often the rate-limit countdown in the status bar updates.
+const SPOTIFY_LIMIT_TICK_MS = 5000
+
 function leaveInvitation() {
   sessionStorage.removeItem('encore-invite')
   sessionStorage.removeItem('encore-guest-room')
@@ -210,6 +213,27 @@ export default function Home() {
     )
     return () => clearTimeout(timer)
   }, [status.seq, status.text])
+  // When Spotify is rate-limiting the app, the status bar counts down to the
+  // end (updated every 5 seconds) whenever no other message is showing.
+  const [spotifyLimitUntil, setSpotifyLimitUntil] = useState(0)
+  const [clockNow, setClockNow] = useState(() => Date.now())
+  const noteSpotifyLimit = useCallback((retryAfterMs: number) => {
+    const until = Date.now() + retryAfterMs
+    setClockNow(Date.now())
+    setSpotifyLimitUntil((current) => Math.max(current, until))
+  }, [])
+  useEffect(() => {
+    if (!spotifyLimitUntil) return
+    const tick = setInterval(() => {
+      const now = Date.now()
+      setClockNow(now)
+      if (now >= spotifyLimitUntil) setSpotifyLimitUntil(0)
+    }, SPOTIFY_LIMIT_TICK_MS)
+    return () => clearInterval(tick)
+  }, [spotifyLimitUntil])
+  const statusText =
+    message ||
+    (spotifyLimitUntil > clockNow ? spotifyLimitMessage(spotifyLimitUntil, clockNow) : '')
   const [invitation, setInvitation] = useState<{ url: string; expiresAt: number }>()
   const [busy, wait] = useState(false)
   const [recommendation, setRecommendation] = useState<Recommendation>()
@@ -661,7 +685,7 @@ export default function Home() {
       setDjSearching(false)
       // Spotify is rate-limiting the app: wait as long as it asks.
       if (err.retryAfterMs) {
-        tell(spotifyLimitMessage(err.retryAfterMs))
+        noteSpotifyLimit(err.retryAfterMs)
         retryLater(err.retryAfterMs)
         return
       }
@@ -1273,7 +1297,9 @@ export default function Home() {
       setRecommendation(rec)
       tell('DJ recommendation ready.')
     } catch (err: unknown) {
-      tell((err as Error).message || 'The DJ could not propose a next track.')
+      const { retryAfterMs, message } = err as Error & { retryAfterMs?: number }
+      if (retryAfterMs) noteSpotifyLimit(retryAfterMs)
+      else tell(message || 'The DJ could not propose a next track.')
     } finally {
       setRecommendBusy(false)
     }
@@ -1628,7 +1654,7 @@ export default function Home() {
         </div>
       </header>
       <div role="status" className="message">
-        {message}
+        {statusText}
       </div>
       {tab === 'profile' ? (
         <section className="profile-page">
@@ -2521,6 +2547,7 @@ export default function Home() {
             callApi={call}
             onPartyUpdated={applyRoom}
             onStatus={tell}
+            onSpotifyLimited={noteSpotifyLimit}
             onAnnouncement={guest ? undefined : speakAnnouncement}
             isHost={!guest}
             toolbarEnd={

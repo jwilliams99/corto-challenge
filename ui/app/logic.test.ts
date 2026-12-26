@@ -243,15 +243,28 @@ test('the room DJ menu lists custom DJs then presets, each with its genre', () =
   assert.deepEqual(roomDjOptions([{ name: 'Blank', style: '  ' }])[0], { name: 'Blank', genre: '' })
 })
 
-test('the rate-limit message gives the clock time Spotify will accept calls again', () => {
-  const now = new Date(2026, 11, 26, 18, 30, 0)
+test('the rate-limit countdown gives the end date and time, then hours and minutes left', () => {
+  const now = new Date(2026, 11, 26, 19, 23, 40).getTime()
+  const until = now + 44_146_000 // 27 Dec 2026, 07:39:26
   assert.equal(
-    spotifyLimitMessage(12 * 60_000, now),
-    'Spotify is rate-limiting Encore until 6:42 pm.',
+    spotifyLimitMessage(until, now),
+    'Spotify is rate limited until 27-Dec-2026 07:39: 12h 15m until the rate limit ends.',
   )
-  // Under two minutes away, the seconds matter.
+  // Under an hour, minutes only; in the last minute, seconds.
   assert.equal(
-    spotifyLimitMessage(45_000, now),
-    'Spotify is rate-limiting Encore until 6:30:45 pm.',
+    spotifyLimitMessage(until, until - 20 * 60_000 - 5_000),
+    'Spotify is rate limited until 27-Dec-2026 07:39: 20m until the rate limit ends.',
+  )
+  assert.equal(
+    spotifyLimitMessage(until, until - 40_000),
+    'Spotify is rate limited until 27-Dec-2026 07:39: 40s until the rate limit ends.',
+  )
+  // An afternoon end uses the 24-hour clock.
+  assert.equal(
+    spotifyLimitMessage(
+      new Date(2026, 0, 5, 15, 4).getTime(),
+      new Date(2026, 0, 5, 13, 0).getTime(),
+    ),
+    'Spotify is rate limited until 05-Jan-2026 15:04: 2h 4m until the rate limit ends.',
   )
 })

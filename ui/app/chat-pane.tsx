@@ -18,7 +18,6 @@ import {
   type ChatConnectionStatus,
 } from './chat'
 import { addRequest, type RoomApiCall } from './transport'
-import { spotifyLimitMessage } from './logic'
 import { listItemSong, parseDjText, type DjListSong, type DjSpan } from './dj-text'
 
 // A DJ message laid out for reading: paragraphs, lists and bold, all as text.
@@ -100,6 +99,8 @@ export type ChatPaneProps = {
   localDjMessage?: ReactNode
   // Shows a message in the page's one status bar.
   onStatus?: (text: string) => void
+  // Spotify is rate-limiting the app for this long: the page counts it down.
+  onSpotifyLimited?: (retryAfterMs: number) => void
 }
 
 function formatChatTime(createdAt: string): string {
@@ -148,6 +149,7 @@ export function ChatPane({
   toolbarEnd,
   localDjMessage,
   onStatus,
+  onSpotifyLimited,
 }: ChatPaneProps) {
   const { id: roomId, dj: djName } = room
   const [messages, setMessages] = useState<DjChatMessage[]>([])
@@ -265,9 +267,8 @@ export function ChatPane({
       return true
     } catch (err) {
       const { retryAfterMs, message } = err as Error & { retryAfterMs?: number }
-      onStatus?.(
-        retryAfterMs ? spotifyLimitMessage(retryAfterMs) : message || `Couldn't add ${named}.`,
-      )
+      if (retryAfterMs) onSpotifyLimited?.(retryAfterMs)
+      else onStatus?.(message || `Couldn't add ${named}.`)
       return false
     }
   }

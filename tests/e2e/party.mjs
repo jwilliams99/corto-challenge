@@ -1476,21 +1476,31 @@ try {
   releaseSearch()
   await searchingRow.waitFor({ state: 'detached', timeout: 5000 })
 
-  // When Spotify rate-limits the app, the status bar says until when.
+  // When Spotify rate-limits the app, the status bar counts down to the end
+  // (updated every 5 seconds) until it passes, then clears.
   await hostPage.route(
     rotationUrl,
     (route) =>
       route.fulfill({
         status: 503,
         contentType: 'application/json',
-        body: JSON.stringify({ error: 'Spotify is busy.', retryAfterMs: 1000 }),
+        body: JSON.stringify({ error: 'Spotify is busy.', retryAfterMs: 9000 }),
       }),
     { times: 1 },
   )
-  await hostPage
+  const countdown = hostPage
     .locator('.message')
-    .getByText(/^Spotify is rate-limiting Encore until \d{1,2}:\d{2}:\d{2} (am|pm)\.$/)
-    .waitFor({ timeout: 10000 })
+    .getByText(
+      /^Spotify is rate limited until \d{2}-[A-Z][a-z]{2}-\d{4} \d{2}:\d{2}: \d+s until the rate limit ends\.$/,
+    )
+  await countdown.waitFor({ timeout: 10000 })
+  const first = await countdown.innerText()
+  await hostPage.waitForFunction(
+    (text) => document.querySelector('.message')?.textContent !== text,
+    first,
+    { timeout: 7000 },
+  )
+  await countdown.waitFor({ state: 'detached', timeout: 12000 })
 
   // A queued listener request takes precedence. After natural completion the
   // next DJ pick should already be queued while the new song is still playing.

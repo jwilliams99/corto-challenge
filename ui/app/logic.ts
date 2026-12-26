@@ -142,14 +142,31 @@ export function primaryArtist(credit: string): string {
   return credit.split(',')[0].trim()
 }
 
-// Spotify is rate-limiting the app: the status bar says until when, as a
-// clock time (with seconds when it is under two minutes away).
-export function spotifyLimitMessage(retryAfterMs: number, now = new Date()): string {
-  const until = new Date(now.getTime() + retryAfterMs)
-  const time = until.toLocaleTimeString('en-AU', {
-    hour: 'numeric',
-    minute: '2-digit',
-    ...(retryAfterMs < 120_000 ? { second: '2-digit' as const } : {}),
-  })
-  return `Spotify is rate-limiting Encore until ${time}.`
+// Spotify is rate-limiting the app: the status bar counts down to the end,
+// "until 27-Dec-2026 07:39: 12h 15m until the rate limit ends", written out
+// here so it never depends on the browser's locale data.
+export function spotifyLimitMessage(until: number, now = Date.now()): string {
+  const end = new Date(until)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ]
+  const when = `${pad(end.getDate())}-${months[end.getMonth()]}-${end.getFullYear()} ${pad(end.getHours())}:${pad(end.getMinutes())}`
+  const left = Math.max(0, until - now)
+  const hours = Math.floor(left / 3_600_000)
+  const minutes = Math.floor((left % 3_600_000) / 60_000)
+  const remaining =
+    hours > 0 ? `${hours}h ${minutes}m` : minutes > 0 ? `${minutes}m` : `${Math.ceil(left / 1000)}s`
+  return `Spotify is rate limited until ${when}: ${remaining} until the rate limit ends.`
 }
