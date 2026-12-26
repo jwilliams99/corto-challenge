@@ -24,6 +24,7 @@
     "test": "node --env-file-if-exists=.env --test \"api/src/**/*.test.ts\" \"shared/src/**/*.test.ts\" \"ui/app/**/*.test.ts\"",
     "test:e2e": "npm run build && node tests/e2e/party.mjs",
     "eval:dj": "node scripts/evaluate-dj.mjs",
+    "voice:audition": "node --env-file-if-exists=.env scripts/voice-audition.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "migrate:latest": "npm run migrate:latest --workspace @encore/api",

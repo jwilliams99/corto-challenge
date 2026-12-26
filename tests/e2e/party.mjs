@@ -8,6 +8,9 @@ import { createApi } from '../../api/src/api.ts'
 import { createEncoreServer } from '../../api/src/http.ts'
 import { createPartyChat } from '../../api/src/chat.ts'
 import { createConversationalDjEngine } from '../../api/src/dj/conversational.ts'
+import { createSongPackager } from '../../api/src/dj/song-packages.ts'
+import { chatText } from '../../api/src/dj/voice-profile.ts'
+import { setConfigForTesting } from '../../api/src/config/index.ts'
 import { InMemoryRoomRepository } from '../../api/src/repositories/room-repository.ts'
 import { InMemoryQueueRepository } from '../../api/src/repositories/queue-repository.ts'
 import {
@@ -337,8 +340,45 @@ const auth = createAuth({
   authorizeUrl: base + '/api/auth/mock/authorize',
   fetcher: authFetcher,
 })
+// Timed DJ commentary is off until the scenario that exercises it.
+setConfigForTesting({ dj: { commentaryIntervalMs: 0 } })
+// A short silent WAV stands in for the DJ's rendered voice clip.
+function voiceClipWav(ms = 400, rate = 8000) {
+  const samples = Math.round((rate * ms) / 1000)
+  const wav = Buffer.alloc(44 + samples)
+  wav.write('RIFF', 0)
+  wav.writeUInt32LE(36 + samples, 4)
+  wav.write('WAVEfmt ', 8)
+  wav.writeUInt32LE(16, 16)
+  wav.writeUInt16LE(1, 20)
+  wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(rate, 24)
+  wav.writeUInt32LE(rate, 28)
+  wav.writeUInt16LE(1, 32)
+  wav.writeUInt16LE(8, 34)
+  wav.write('data', 36)
+  wav.writeUInt32LE(samples, 40)
+  wav.fill(128, 44)
+  return new Uint8Array(wav)
+}
+const renderedVoices = []
+const packager = createSongPackager({
+  writeComment: async ({ track }) => `[laughs] Here comes ${track.title} by ${track.artist}!`,
+  render: async (text) => {
+    renderedVoices.push(text)
+    return { bytes: voiceClipWav(), contentType: 'audio/wav' }
+  },
+  announce: async ({ roomId, dj, announcementId, text, audio }) => {
+    await partyChat?.sendDjMessage(roomId, {
+      dj,
+      text: chatText(text),
+      ...(audio ? { announcementId } : {}),
+    })
+  },
+})
 const encoreApi = createApi(auth, {
   fetcher: apiFetcher,
+  packager,
   openRouter: { apiKey: 'test-key', model: 'test/model' },
   metaBrainz: {
     clientId: 'mb-client',
@@ -1214,7 +1254,11 @@ try {
     .locator('.chat-message-dj')
     .getByText('Smooth sounds coming right up! Check out this track.')
     .waitFor()
-  await guestPage.locator('.dj-badge').getByText('DJ').waitFor()
+  await guestPage
+    .locator('.chat-message-dj', { hasText: 'Smooth sounds coming right up!' })
+    .locator('.dj-badge')
+    .getByText('DJ')
+    .waitFor()
   await hostPage
     .locator('.chat-message-dj')
     .getByText('Smooth sounds coming right up! Check out this track.')
@@ -1476,6 +1520,20 @@ try {
   assert.match(await upNext.nth(1).innerText(), /You Suffer Pt\. 2/)
   const playsBeforeShortSongs = playRequests
   rotationPool = true
+  // The DJ's next comment is due: it is prepared while "You Suffer" plays.
+  setConfigForTesting({ dj: { commentaryIntervalMs: 1 } })
+  const clipRequest = hostPage.waitForRequest(
+    (request) => /\/api\/party\/dj\/announcements\/[\w-]+\/audio/.test(request.url()),
+    { timeout: 20000 },
+  )
+  const guestClipRequests = []
+  guestPage.on('request', (request) => {
+    if (request.url().includes('/api/party/dj/announcements/'))
+      guestClipRequests.push(request.url())
+  })
+  const volumesBeforeVoice = await hostPage.evaluate(
+    () => window.__encorePlayerCalls.volumes.length,
+  )
   const playOf = (uri, timeout) =>
     hostPage.waitForRequest(
       (request) =>
@@ -1506,6 +1564,45 @@ try {
   await hostPage.evaluate((uri) => window.__encorePlayer.playSparse(uri, 4933), youSuffer)
   await secondShort
   await hostPage.locator('.hero h1').getByText('You Suffer Pt. 2').waitFor()
+
+  // Pt. 2's package was ready when it started: the DJ's comment appears in
+  // chat (cues removed) and only the host plays the voice clip,
+  // with the music lowered while the DJ talks and restored afterwards.
+  const comment = 'Here comes You Suffer Pt. 2 by Napalm Death!'
+  const djSaid = (page) =>
+    page.waitForFunction(
+      (text) =>
+        [...document.querySelectorAll('.chat-message-dj .chat-text')].some(
+          (line) => line.textContent === text,
+        ),
+      comment,
+      { timeout: 10000 },
+    )
+  // (The guest's invitation was revoked earlier, so only the host's chat is live here.)
+  await djSaid(hostPage)
+  await clipRequest
+  assert.ok(
+    renderedVoices.includes('[laughs] Here comes You Suffer Pt. 2 by Napalm Death!'),
+    'the voice gets the cues the chat text omits',
+  )
+  await hostPage.waitForFunction(
+    (from) => {
+      const volumes = window.__encorePlayerCalls.volumes.slice(from)
+      return volumes.length >= 2 && volumes.at(-1) > volumes.at(-2)
+    },
+    volumesBeforeVoice,
+    { timeout: 10000 },
+  )
+  const voiceVolumes = await hostPage.evaluate(
+    (from) => window.__encorePlayerCalls.volumes.slice(from),
+    volumesBeforeVoice,
+  )
+  assert.ok(
+    voiceVolumes.at(-2) <= voiceVolumes.at(-1) * 0.25 + 0.01,
+    'music lowered to a quarter while the DJ talks, then restored: ' + JSON.stringify(voiceVolumes),
+  )
+  assert.deepEqual(guestClipRequests, [], 'guests never fetch the DJ voice')
+  setConfigForTesting({ dj: { commentaryIntervalMs: 0 } })
 
   // While songs play, the DJ keeps queueDepth songs queued (default 5),
   // adding one pick at a time behind the host's requests and never repeating

@@ -42,7 +42,14 @@ export type PartyChatOptions = {
   djPipeline?: DjPipelineSink
 }
 
-type DjReply = { dj?: string; text: string; actionCard?: DjChatActionCard }
+// announcementId marks a live DJ announcement whose voice clip the host may
+// play; it travels on the frame only, so replayed history is never spoken.
+type DjReply = {
+  dj?: string
+  text: string
+  actionCard?: DjChatActionCard
+  announcementId?: string
+}
 
 export type PartyChat = {
   handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void
@@ -400,7 +407,11 @@ export function createPartyChat(options: PartyChatOptions): PartyChat {
         console.error('Encore: failed to persist DJ chat message:', err)
       }
     }
-    await broadcast(roomId, { type: 'message', message: parsed.data })
+    await broadcast(roomId, {
+      type: 'message',
+      message: parsed.data,
+      ...(input.announcementId ? { announcementId: input.announcementId } : {}),
+    })
     return true
   }
 

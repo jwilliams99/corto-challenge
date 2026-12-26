@@ -22,6 +22,8 @@ export type ChatPaneProps = {
   room: Party
   callApi: RoomApiCall
   onPartyUpdated?: (party: Party) => void
+  // Called for live DJ announcements that carry a voice clip.
+  onAnnouncement?: (announcementId: string) => void
 }
 
 function formatChatTime(createdAt: string): string {
@@ -61,7 +63,7 @@ function ActionCardButton({
   )
 }
 
-export function ChatPane({ room, callApi, onPartyUpdated }: ChatPaneProps) {
+export function ChatPane({ room, callApi, onPartyUpdated, onAnnouncement }: ChatPaneProps) {
   const { id: roomId, dj: djName } = room
   const [messages, setMessages] = useState<DjChatMessage[]>([])
   const [status, setStatus] = useState<ChatConnectionStatus>('disconnected')
@@ -73,6 +75,11 @@ export function ChatPane({ room, callApi, onPartyUpdated }: ChatPaneProps) {
   >({})
 
   const clientRef = useRef<ChatClient | null>(null)
+  // The latest handler, so a new callback never reconnects the chat socket.
+  const announcementRef = useRef(onAnnouncement)
+  useEffect(() => {
+    announcementRef.current = onAnnouncement
+  }, [onAnnouncement])
   const messagesEndRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
 
@@ -89,6 +96,11 @@ export function ChatPane({ room, callApi, onPartyUpdated }: ChatPaneProps) {
       onMessage: (msg) => {
         if (msg.roomId === roomId && (!msg.dj || msg.dj === djName)) {
           setMessages((prev) => mergeChatMessages(prev, [msg]))
+        }
+      },
+      onAnnouncement: (announcementId, msg) => {
+        if (msg.roomId === roomId && (!msg.dj || msg.dj === djName)) {
+          announcementRef.current?.(announcementId)
         }
       },
       onPresence: (count) => {

@@ -1,6 +1,7 @@
 import {
   CHAT_MESSAGE_RETENTION_MS,
   CHAT_RATE_LIMIT_PER_MINUTE,
+  DEFAULT_DJ_COMMENTARY_INTERVAL_MS,
   DEFAULT_DJ_QUEUE_DEPTH,
   DJ_INFERENCE_RATE_LIMIT_PER_ROOM_PER_MINUTE,
   DJ_INFERENCE_RATE_LIMIT_PER_USER_PER_MINUTE,
@@ -64,6 +65,20 @@ export function defaultConfig(): EncoreConfig {
       openRouterTimeoutMs: OPENROUTER_TIMEOUT_MS,
       playlistEvidenceEnabled: false,
       queueDepth: DEFAULT_DJ_QUEUE_DEPTH,
+      commentaryIntervalMs: DEFAULT_DJ_COMMENTARY_INTERVAL_MS,
+    },
+    voice: {
+      enabled: true,
+      model: 'elevenlabs/eleven-v3',
+      // ElevenLabs library voice chosen by the owner (26 December 2026).
+      voice: 'dSX8MUEljgxrFygPwhF5',
+      speed: 1,
+      instructions: '',
+      cueTags: true,
+      pronunciations: {},
+      timeoutMs: 30000,
+      ratePerMinute: 6,
+      djs: {},
     },
     providers: {
       timeoutMs: PROVIDER_TIMEOUT_MS,

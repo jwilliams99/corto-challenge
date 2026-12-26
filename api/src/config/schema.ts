@@ -2,6 +2,7 @@ import { z } from 'zod'
 import {
   MAX_CUSTOM_DJS_PER_ACCOUNT,
   MAX_DJ_QUEUE_DEPTH,
+  MAX_DJ_SPEECH_LENGTH,
   MAX_OPERATOR_PROMPT_LENGTH,
 } from '@encore/contracts'
 
@@ -19,6 +20,22 @@ const nonNegativeInt = z.number().int().nonnegative()
 const httpUrl = z.url({ protocol: /^https?$/ })
 // Blank strings are normalised away by the loader, so an unset value is ''.
 const optionalSecret = z.string()
+
+// One DJ's voice: provider model and voice (identity and accent), speed and
+// delivery instructions (personality, cadence, emotional range), whether
+// bracketed cues such as [laughs] or [pause] are performed, and spoken
+// respellings for names the voice gets wrong.
+export const voiceProfileSchema = z
+  .object({
+    model: z.string().min(1).max(128),
+    voice: z.string().min(1).max(128),
+    speed: z.number().min(0.25).max(4),
+    instructions: z.string().max(MAX_DJ_SPEECH_LENGTH),
+    cueTags: z.boolean(),
+    pronunciations: z.record(z.string().min(1).max(100), z.string().min(1).max(100)),
+  })
+  .strict()
+export type VoiceProfile = z.infer<typeof voiceProfileSchema>
 
 export const tierSchema = z
   .object({
@@ -95,6 +112,19 @@ export const configSchema = z
         playlistEvidenceEnabled: z.boolean(),
         // Songs the DJ keeps queued behind people's requests.
         queueDepth: positiveInt.max(MAX_DJ_QUEUE_DEPTH),
+        // At most one spoken chat comment per interval; 0 turns it off.
+        commentaryIntervalMs: nonNegativeInt,
+      })
+      .strict(),
+    // The DJ's spoken voice, through OpenRouter text-to-speech. `djs` gives
+    // individual DJs (by name) their own settings over these defaults.
+    voice: voiceProfileSchema
+      .extend({
+        enabled: z.boolean(),
+        timeoutMs: positiveInt,
+        // Clips rendered per room per minute, bounding provider spend.
+        ratePerMinute: positiveInt,
+        djs: z.record(z.string().min(1).max(64), voiceProfileSchema.partial()),
       })
       .strict(),
     providers: z

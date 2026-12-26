@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import {
   GENRE_CONTINUITY_PROMPT,
+  MAX_DJ_SPEECH_LENGTH,
   MAX_OPERATOR_PROMPT_LENGTH,
   MAX_PLAYLIST_EVIDENCE_SIGNALS,
   resolveTrackInputSchema,
@@ -473,7 +474,90 @@ export function createConversationalDjEngine(options: ConversationalDjOptions) {
     }
   }
 
+  // A spoken radio link about the song now starting, teasing the next one.
+  // Falls back to a factual template line when the model is unavailable, over
+  // budget or returns nothing usable, so a due comment is never lost.
+  const commentary = async (input: CommentaryInput): Promise<string> => {
+    const template = commentaryTemplate(input.track, input.next)
+    if (!openRouter.apiKey || !openRouter.model) return template
+    if (!(await checkRateLimits(input.roomOwnerId, input.roomId, input.roomOwnerId))) {
+      return template
+    }
+    const { systemPrompt, userContext } = composeLayeredPrompt({
+      operatorPrompt,
+      djStyle: input.djStyle,
+      djPrompt: input.djPrompt,
+    })
+    const payload = {
+      userContext,
+      task: [
+        'Write a short spoken radio link, live on air, introducing nowPlaying in character.',
+        input.next ? 'Tease upNext in a few words.' : '',
+        'One to three sentences, under 60 words. Put it in "reply" and return no adaptation.',
+        'Do not invent specific facts such as release years, chart positions or band history unless certain.',
+        input.cueTags
+          ? 'You may use up to two bracketed delivery cues from [excited], [laughs], [pause], [whispers], [shouts].'
+          : 'Do not use bracketed delivery cues.',
+      ]
+        .filter(Boolean)
+        .join(' '),
+      nowPlaying: { title: input.track.title, artist: input.track.artist },
+      ...(input.next ? { upNext: { title: input.next.title, artist: input.next.artist } } : {}),
+    }
+    try {
+      const response = await fetcher('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${openRouter.apiKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: openRouter.model,
+          temperature: 0.8,
+          max_tokens: 300,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: JSON.stringify(payload) },
+          ],
+        }),
+        signal: AbortSignal.timeout(openRouter.timeoutMs ?? config().dj.openRouterTimeoutMs),
+      })
+      if (!response.ok) return template
+      const data = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string } }>
+      }
+      const content = data.choices?.[0]?.message?.content
+      if (!content) return template
+      const reply = sanitizeDjOutput(
+        rawModelOutputSchema.parse(parseJsonContent(content)).reply,
+        operatorPrompt,
+      )
+        .trim()
+        .slice(0, MAX_DJ_SPEECH_LENGTH)
+      return reply || template
+    } catch {
+      return template
+    }
+  }
+
   return {
     handleMessage,
+    commentary,
   }
+}
+
+export type CommentaryInput = {
+  roomId: string
+  roomOwnerId: string
+  djName: string
+  djStyle?: string
+  djPrompt?: string | null
+  track: RoomTrack
+  next?: RoomTrack | null
+  cueTags: boolean
+}
+
+export function commentaryTemplate(track: RoomTrack, next?: RoomTrack | null): string {
+  const now = `Now spinning ${track.title} by ${track.artist}.`
+  return next ? `${now} Coming up next: ${next.title} by ${next.artist}.` : now
 }

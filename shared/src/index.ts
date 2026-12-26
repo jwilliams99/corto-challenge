@@ -138,6 +138,15 @@ export const updateCurrentSchema = z
 export const DEFAULT_DJ_QUEUE_DEPTH = 5
 export const MAX_DJ_QUEUE_DEPTH = 20
 
+// Spoken DJ announcements. The DJ comments on the music in chat at most once
+// per interval (0 turns commentary off); the host's music is lowered to the
+// duck ratio while the DJ's voice plays.
+export const DEFAULT_DJ_COMMENTARY_INTERVAL_MS = 10 * 60 * 1000
+export const MAX_DJ_SPEECH_LENGTH = 1000
+export const DJ_VOICE_DUCK_RATIO = 0.25
+// Song packages are prepared for at most this many upcoming songs.
+export const MAX_PREPARED_SONG_PACKAGES = 2
+
 export const partySchema = z
   .object({
     // Stable room id so room-scoped clients (insights, telemetry) target the
@@ -151,9 +160,26 @@ export const partySchema = z
     revision: z.number().int().nonnegative(),
     // How many songs the DJ keeps queued; the host page tops the queue up.
     queueDepth: z.number().int().min(1).max(MAX_DJ_QUEUE_DEPTH).optional(),
+    // True when the server voices DJ announcements (no browser speech needed).
+    djVoice: z.boolean().optional(),
   })
   .strict()
 export type Party = z.infer<typeof partySchema>
+
+// The host asks the server to prepare upcoming song packages, saying how soon
+// the next song is expected to start.
+export const prepareSongsSchema = z
+  .object({
+    startsInMs: z
+      .number()
+      .int()
+      .min(0)
+      .max(24 * 60 * 60 * 1000)
+      .optional(),
+    // The host's DJ voice switch: when off, announcements are text only.
+    voice: z.boolean().optional(),
+  })
+  .strict()
 
 export const listeningItemSchema = z.object({
   id: z.string().min(1).max(40),
@@ -529,6 +555,8 @@ export const djChatResponseSchema = z.discriminatedUnion('type', [
     .object({
       type: z.literal('message'),
       message: djChatMessageSchema,
+      // A live DJ announcement with a voice clip the host may play.
+      announcementId: z.string().min(1).max(64).optional(),
     })
     .strict(),
   z

@@ -84,6 +84,8 @@ export type ChatClientOptions = {
   djName: string
   WebSocketClass?: typeof WebSocket
   onMessage?: (msg: DjChatMessage) => void
+  // A live DJ announcement with a voice clip to play (never for history).
+  onAnnouncement?: (announcementId: string, msg: DjChatMessage) => void
   onPresence?: (humans: number) => void
   onStatusChange?: (status: ChatConnectionStatus) => void
   onTypingChange?: (typing: boolean) => void
@@ -211,6 +213,7 @@ export class ChatClient {
 
     if (frame.type === 'message') {
       this.options.onMessage?.(frame.message)
+      if (frame.announcementId) this.options.onAnnouncement?.(frame.announcementId, frame.message)
       if (frame.message.sender === 'dj') {
         this.clearTyping()
       }
